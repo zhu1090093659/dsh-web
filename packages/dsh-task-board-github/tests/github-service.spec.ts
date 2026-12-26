@@ -387,8 +387,7 @@ describe('GitHub sync service', () => {
     expect(readTaskGitHubMetadata(settled)?.remoteState).toBe('open')
   })
 
-  it('operator deleting a synchronized card sees the next sync re-import it as a fresh card', async () => {
-    // Given a synchronized card the operator then deletes
+  it('operator deleting a synchronized card sees the issue skipped on later syncs until unskipped', async () => {
     // Given a synchronized card the operator then deletes
     const board = new FakeBoard()
     const backend = new FakeGitHubBackend()
@@ -400,9 +399,19 @@ describe('GitHub sync service', () => {
     service.handleTaskDeleted(deleted.id)
     board.records.delete(deleted.id)
 
-    // When the repository is synchronized again
+    // When the repository is synchronized again while the tombstone stands
     await service.syncRepository('deepseek-ai', 'dsh')
 
+    // Then the deleted issue does not come back
+    expect(cards(board)).toHaveLength(0)
+    expect(service.skippedIssues()).toHaveLength(1)
+
+    // When the operator clears the skip tombstone and syncs again
+    const cleared = service.clearIssueSkip('deepseek-ai', 'dsh', 120)
+    await service.syncRepository('deepseek-ai', 'dsh')
+
+    // Then the issue can be imported once more as a fresh card
+    expect(cleared).toBe(true)
     expect(cards(board)).toHaveLength(1)
     expect(cards(board)[0]?.id).not.toBe(deleted.id)
     expect(readTaskGitHubMetadata(cards(board)[0])?.issueNumber).toBe(120)

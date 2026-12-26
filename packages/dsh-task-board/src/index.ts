@@ -61,6 +61,8 @@ export interface Config {
   cardDefaultPermission?: Volatile<TaskPermission | ''>
   cardDefaultModel?: Volatile<string>
   cardDefaultReasoningEffort?: Volatile<string>
+  /** Optional project directory whose .dsh/boards.json holds the shared card fields only. */
+  sharedBoardProjectDir?: string
 }
 
 export interface ConfigInput {
@@ -80,6 +82,7 @@ export interface ConfigInput {
   cardDefaultPermission?: TaskPermission | ''
   cardDefaultModel?: string
   cardDefaultReasoningEffort?: string
+  sharedBoardProjectDir?: string
 }
 
 export const Config: z<ConfigInput, Config> = z.object({
@@ -99,6 +102,7 @@ export const Config: z<ConfigInput, Config> = z.object({
   cardDefaultPermission: z.union([...TASK_PERMISSIONS, '']).default('').volatile(),
   cardDefaultModel: z.string().default('').volatile(),
   cardDefaultReasoningEffort: z.string().default('').volatile(),
+  sharedBoardProjectDir: z.string().default(''),
 })
 
 declare module '@deepseek-ai/cordis' {
@@ -327,6 +331,7 @@ function applyImpl(ctx: Context, config?: Config): void {
     modelInfo: () => resolveModelInfoReader(ctx),
     legacyAgentTeams,
     timers: resolveHostTimers(ctx),
+    sharedBoardProjectDir: config?.sharedBoardProjectDir,
     commandDispatcher: {
       async execute(sessionId, line, signal) {
         const agent = await resolveExecutionAgent(ctx, sessionId)

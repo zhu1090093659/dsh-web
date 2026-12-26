@@ -224,7 +224,7 @@ function normalizeRemoteClose(value: unknown): GitHubTaskMetadata['remoteClose']
   if (state !== 'auto-done' && state !== 'overridden' && state !== 'deferred' && state !== 'settled') return undefined
   const executionId = typeof candidate.executionId === 'string' && candidate.executionId !== '' ? candidate.executionId : undefined
   const status = candidate.settledStatus
-  const settledStatus = status === 'backlog' || status === 'todo' || status === 'running' || status === 'done' || status === 'failed' ? status : undefined
+  const settledStatus = status === 'backlog' || status === 'todo' || status === 'running' || status === 'review' || status === 'done' || status === 'failed' ? status : undefined
   if (state === 'settled' && settledStatus === undefined) return undefined
   return {
     state,

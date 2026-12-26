@@ -7,7 +7,9 @@ import { isValidCron, isValidTimeZone, nextRunAtMs, resolveHostTimeZone } from '
 import { isTaskRecord, parseLedgerRows } from './core/store.ts'
 import { DEFAULT_SPEND_BUDGET_TOKENS, spendCapMessage, spendCapReached } from './core/spend-budget.ts'
 import { usedTokensToday } from './host-spend.ts'
-import { canMoveManually, hasOpenExecution, retainRecentExecutions, scheduleExhausted, scheduleRunBudget, settleExecution, settledStatus, startExecution, withSchedule, withStatus, type ExecutionOutcome, type ExecutionRecord, type ExecutionRework, type ExecutionSummary, type ScheduleMode, type ScheduleStopReason, type TaskRecord } from './core/tasks.ts'
+import { chatStopHoldStatus, chatStopReviewStatus, normalizeLastReply, normalizeParallel, placeTaskInColumn } from './core/board-rules.ts'
+import { type GatherPlanItem } from './core/gather.ts'
+import { canMoveManually, createTask, hasOpenExecution, retainRecentExecutions, scheduleExhausted, scheduleRunBudget, settleExecution, settledStatus, startExecution, withSchedule, withStatus, type ExecutionOutcome, type ExecutionRecord, type ExecutionRework, type ExecutionSummary, type ScheduleMode, type ScheduleStopReason, type TaskRecord } from './core/tasks.ts'
 import {
   DEFAULT_SUBTASK_DEPTH,
   ancestorChain,
@@ -47,6 +49,7 @@ type ParsedLedgerDocument = Omit<Partial<LedgerDocument>, 'schemaVersion'> & { s
 interface LedgerDocument {
   schemaVersion: typeof TASK_BOARD_SCHEMA_VERSION
   revision: number
+  parallel?: number
   tasks: TaskRecord[]
   scheduler: PersistedScheduler
   recentRequests: PersistedRequest[]
@@ -431,6 +434,10 @@ export class HostTaskLedger {
     return this.depthLimit
   }
 
+  get parallel(): number {
+    return this.document.parallel ?? 0
+  }
+
   setMaxSubtaskDepth(depth: number): void {
     const next = normalizeSubtaskDepth(depth)
     if (next === this.depthLimit) return
@@ -484,9 +491,11 @@ export class HostTaskLedger {
     }
     const openExecutions: OpenExecutionReference[] = []
     const openSessionIds: string[] = []
+    let trackedFollowing = 0
     for (const task of this.document.tasks) {
       if (task.archivedAt === undefined && task.schedule?.enabled === true) armedSchedules += 1
       if (task.status === 'running') runningCards += 1
+      if (task.trackedSessionId !== undefined && task.archivedAt === undefined && (task.status === 'running' || task.status === 'review')) trackedFollowing += 1
       for (const execution of task.executions) {
         if (execution.endedAt !== undefined) continue
         if (execution.sessionId !== undefined) openSessionIds.push(execution.sessionId)
@@ -506,7 +515,7 @@ export class HostTaskLedger {
       armedSchedules,
       openExecutions,
       openSessionIds,
-      needsSessionState: openExecutions.length > 0 || runningCards > 0,
+      needsSessionState: openExecutions.length > 0 || runningCards > 0 || trackedFollowing > 0,
     }
   }
 
@@ -813,7 +822,7 @@ export class HostTaskLedger {
   }
 
   /** Inherits a decisive root verdict for descendants the root did not execute, idempotently. */
-  private inheritVerdictForDescendants(taskId: string, executionId: string, groupId: string, now: number): boolean {
+  private inheritVerdictForDescendants(taskId: string, executionId: string, groupId: string, now: number, chatStop = false): boolean {
     const root = this.document.tasks.find(item => item.id === taskId)
     if (root === undefined) return false
     const execution = root.executions.find(entry => entry.id === executionId)
@@ -848,12 +857,130 @@ export class HostTaskLedger {
       }
       return {
         ...task,
-        status: settledStatus(task, verdict),
+        status: chatStop ? chatStopReviewStatus(verdict) : settledStatus(task, verdict),
         updatedAt: now,
         executions: retainRecentExecutions([...task.executions, inherited]),
       }
     })
     return changed
+  }
+
+  settleChatStop(taskId: string, executionId: string, outcome: ExecutionOutcome, error?: string, summary?: ExecutionSummary): void {
+    const now = this.now()
+    const task = this.document.tasks.find(item => item.id === taskId)
+    const execution = task?.executions.find(entry => entry.id === executionId)
+    if (task === undefined || execution === undefined || execution.endedAt !== undefined) return
+    if (outcome === 'failed') {
+      this.settle(taskId, executionId, outcome, error, summary)
+      return
+    }
+    const groupId = execution.runGroupId
+    if (groupId === undefined) {
+      this.document.tasks = this.document.tasks.map(item => item.id === taskId
+        ? { ...settleExecution(item, executionId, outcome, now, error, summary, 'running'), needsYou: undefined }
+        : item)
+      this.commit()
+      return
+    }
+    let changed = false
+    if (execution.ownResult === undefined) {
+      this.document.tasks = this.document.tasks.map(item => item.id !== taskId ? item : {
+        ...item,
+        updatedAt: now,
+        executions: item.executions.map(entry => entry.id === executionId
+          ? { ...entry, ownResult: outcome, ownError: error, ...(summary === undefined ? {} : { summary }) }
+          : entry),
+      })
+      changed = true
+    }
+    if (this.settleCascade(taskId, groupId, now, true)) changed = true
+    if (this.inheritVerdictForDescendants(taskId, executionId, groupId, now, true)) changed = true
+    if (changed) this.commit()
+  }
+
+  settleChatBlocked(taskId: string, executionId: string, reasonText: string, summary?: ExecutionSummary): boolean {
+    const now = this.now()
+    const task = this.document.tasks.find(item => item.id === taskId)
+    const execution = task?.executions.find(entry => entry.id === executionId)
+    if (task === undefined || execution === undefined || execution.endedAt !== undefined || task.archivedAt !== undefined) return false
+    this.document.tasks = this.document.tasks.map(item => {
+      if (item.id !== taskId) return item
+      return {
+        ...item,
+        status: 'running',
+        updatedAt: now,
+        needsYou: true,
+        ...(execution.sessionId === undefined ? {} : { trackedSessionId: execution.sessionId }),
+        executions: item.executions.map(entry => entry.id === executionId
+          ? {
+            ...entry,
+            endedAt: now,
+            result: 'cancelled',
+            error: reasonText,
+            ...(entry.runGroupId === undefined ? {} : { ownResult: 'cancelled' }),
+            ...(summary === undefined ? {} : { summary }),
+          }
+          : entry),
+      }
+    })
+    this.commit()
+    return true
+  }
+
+  setTaskNeedsYou(taskId: string, value: boolean): boolean {
+    const task = this.document.tasks.find(item => item.id === taskId)
+    if (task === undefined || task.archivedAt !== undefined) return false
+    const next = value ? true : undefined
+    if (task.needsYou === next) return false
+    this.document.tasks = this.document.tasks.map(item => item.id === taskId ? { ...item, needsYou: next } : item)
+    this.commit()
+    return true
+  }
+
+  moveTrackedToDoing(taskId: string, needsYou: boolean): boolean {
+    const task = this.document.tasks.find(item => item.id === taskId)
+    if (task === undefined || task.archivedAt !== undefined || hasOpenExecution(task)) return false
+    if (task.status === 'running' && task.needsYou === (needsYou ? true : undefined)) return false
+    const now = this.now()
+    const placed = task.status === 'running'
+      ? this.document.tasks.map(item => item.id === taskId ? { ...item, needsYou: needsYou ? true : undefined } : item)
+      : placeTaskInColumn(this.document.tasks, taskId, 'running', now).map(item => item.id === taskId ? { ...item, needsYou: needsYou ? true : undefined } : item)
+    this.document.tasks = placed
+    this.commit()
+    return true
+  }
+
+  applyReviewMove(taskId: string, lastReply: string | undefined): boolean {
+    const task = this.document.tasks.find(item => item.id === taskId)
+    if (task === undefined || task.archivedAt !== undefined || task.status !== 'running' || hasOpenExecution(task)) return false
+    const placed = placeTaskInColumn(this.document.tasks, taskId, 'review', this.now())
+    const normalizedReply = normalizeLastReply(lastReply)
+    this.document.tasks = placed.map(item => item.id === taskId
+      ? { ...item, ...(normalizedReply === undefined ? {} : { lastReply: normalizedReply }), needsYou: undefined }
+      : item)
+    this.commit()
+    return true
+  }
+
+  setTaskError(taskId: string, message: string | undefined): boolean {
+    const task = this.document.tasks.find(item => item.id === taskId)
+    if (task === undefined || task.archivedAt !== undefined) return false
+    const trimmed = message?.trim()
+    const next = trimmed === undefined || trimmed === '' ? undefined : trimmed.slice(0, 500)
+    if (task.error === next) return false
+    this.document.tasks = this.document.tasks.map(item => item.id === taskId ? { ...item, error: next } : item)
+    this.commit()
+    return true
+  }
+
+  applySharedMerge(tasks: readonly TaskRecord[]): readonly TaskRecord[] {
+    const next = repairParentLinks(parseHostTasks(tasks as readonly unknown[])).map(task => ({
+      ...task,
+      executions: retainRecentExecutions(task.executions),
+    }))
+    this.document.tasks = next
+    this.commit()
+    return this.document.tasks
   }
 
   attachSession(taskId: string, executionId: string, sessionId: string): void {
@@ -874,6 +1001,24 @@ export class HostTaskLedger {
 
   getTask(id: string): TaskRecord | undefined {
     return this.document.tasks.find(item => item.id === id)
+  }
+
+  createGatheredTasks(plans: readonly GatherPlanItem[]): TaskRecord[] {
+    if (plans.length === 0) return []
+    const now = this.now()
+    const created = plans.map(plan => {
+      const base = createTask({ title: plan.title, description: '', prompt: '', status: plan.status }, now, crypto.randomUUID())
+      return {
+        ...base,
+        trackedSessionId: plan.sessionId,
+        tracked: true,
+        ...(plan.needsYou === true ? { needsYou: true } : {}),
+        ...(plan.lastReply === undefined ? {} : { lastReply: plan.lastReply }),
+      }
+    })
+    this.document.tasks = [...this.document.tasks, ...created]
+    this.commit()
+    return created
   }
 
   saveTaskRecord(task: TaskRecord): void {
@@ -945,6 +1090,9 @@ export class HostTaskLedger {
           ? action.patch
           : { ...action.patch, freeze: { ...action.patch.freeze, frozenBy: initiator } }
         this.document.tasks = [...applyUpdateTask(this.document.tasks, action.taskId, patch, now)]
+        if (hasContentPatch(action.patch)) {
+          this.document.tasks = this.document.tasks.map(item => item.id === action.taskId && item.error !== undefined ? { ...item, error: undefined } : item)
+        }
         break
       }
       case 'delete': {
@@ -964,13 +1112,19 @@ export class HostTaskLedger {
         this.document.tasks = [...result.tasks]
         break
       }
+      case 'set-parallel': {
+        const next = normalizeParallel(action.parallel)
+        if (next === 0) delete this.document.parallel
+        else this.document.parallel = next
+        break
+      }
       case 'move': {
         const task = this.document.tasks.find(item => item.id === action.taskId)
         if (task === undefined) throw new Error('task not found')
         if (task.archivedAt !== undefined) throw new Error('archived task is read-only')
         if (hasOpenExecution(task)) throw new Error('running task cannot be moved')
         if (!canMoveManually(task.status, action.status)) throw new Error('invalid manual status')
-        this.document.tasks = this.document.tasks.map(item => item.id === action.taskId ? withStatus(item, action.status, now) : item)
+        this.document.tasks = placeTaskInColumn(this.document.tasks, action.taskId, action.status, now)
         break
       }
       case 'archive': {
@@ -1201,7 +1355,7 @@ export class HostTaskLedger {
   }
 
   /** Finalizes ready historical run-group parents, folding child outcomes with failure before cancellation. */
-  private settleCascade(taskId: string, groupId: string, now: number): boolean {
+  private settleCascade(taskId: string, groupId: string, now: number, chatStop = false): boolean {
     let changed = false
     const visited = new Set<string>()
     let current: string | undefined = taskId
@@ -1223,7 +1377,9 @@ export class HostTaskLedger {
       }
       const combined = combineCascadeOutcome(entries)
       this.document.tasks = this.document.tasks.map(item => item.id === current
-        ? settleExecution(item, execution.id, combined.result, now, combined.error)
+        ? (chatStop
+          ? { ...settleExecution(item, execution.id, combined.result, now, combined.error, undefined, chatStopHoldStatus(combined.result)), needsYou: undefined }
+          : settleExecution(item, execution.id, combined.result, now, combined.error))
         : item)
       changed = true
       current = task.parentId
@@ -1416,6 +1572,7 @@ export class HostTaskLedger {
       schemaVersion: TASK_BOARD_SCHEMA_VERSION,
       revision: Number.isSafeInteger(parsed.revision) && (parsed.revision as number) >= 0 ? parsed.revision as number : 0,
       tasks,
+      ...(normalizeParallel(parsed.parallel) > 0 ? { parallel: normalizeParallel(parsed.parallel) } : {}),
       scheduler: {
         timeZone: timeZone(),
         ledgerId: typeof parsed.scheduler?.ledgerId === 'string' && parsed.scheduler.ledgerId !== '' ? parsed.scheduler.ledgerId : crypto.randomUUID(),

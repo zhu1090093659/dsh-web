@@ -182,6 +182,7 @@
 .statusDot[data-status='backlog'] { background: var(--dsw-alias-label-tertiary); }
 .statusDot[data-status='todo'] { background: var(--dsw-alias-state-business-primary); }
 .statusDot[data-status='running'] { background: var(--dsw-alias-state-warn-primary); }
+.statusDot[data-status='review'] { background: var(--dsw-alias-state-business-primary); }
 .statusDot[data-status='done'] { background: var(--dsw-alias-state-success-primary); }
 .statusDot[data-status='failed'] { background: var(--dsw-alias-state-error-primary); }
 
@@ -1174,6 +1175,11 @@
 .statusBadge[data-status='running'] {
   color: var(--dsw-alias-state-warn-primary);
   border-color: var(--dsw-alias-state-warn-primary);
+}
+
+.statusBadge[data-status='review'] {
+  color: var(--dsw-alias-state-business-primary);
+  border-color: var(--dsw-alias-state-business-primary);
 }
 
 .statusBadge[data-status='done'] {

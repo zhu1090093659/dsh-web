@@ -9,6 +9,7 @@ import { buildTaskBoardTools } from '../src/host/agent-tools.ts'
 import { PowerInhibitor } from '../src/power-inhibitor.ts'
 import type { TaskBoardExtensionLogger } from '../src/host/extension-registry.ts'
 import { startExecution, type TaskPermission, type TaskRecord, type TaskTag } from '../src/core/tasks.ts'
+import { splitBoardContext } from '../src/core/board-rules.ts'
 import {
   TASK_BOARD_API_VERSION,
   type TaskBoardLaunchContext,
@@ -195,7 +196,7 @@ describe('a launch nobody intercepts', () => {
 
     // Then the session asked for, the prompt queued and the run recorded are
     expect(creates).toEqual([{ workspaceId: 'workspace-fixture' }])
-    expect(prompts).toEqual([{ sessionId: 'session-1', text: UNTOUCHED_PROMPT, mode: 'queue' }])
+    expect(prompts.map(item => ({ ...item, text: splitBoardContext(item.text).body }))).toEqual([{ sessionId: 'session-1', text: UNTOUCHED_PROMPT, mode: 'queue' }])
     expect(recordOf(host, 'card')).toEqual({ sessionId: 'session-1', startedAt: NOW, initiatedBy: 'session-operator', promptSnapshot: 'do the work', titleSnapshot: 'Card' })
     expect(host.ledger.getTask('card')?.status).toBe('running')
     expect(host.ledger.getTask('card')?.updatedAt).toBe(NOW)
@@ -218,7 +219,7 @@ describe('a launch a provider keeps local', () => {
 
     // Then the board's own session launched it, and the prompt is the trimmed
     expect(creates).toHaveLength(1)
-    expect(prompts).toEqual([{
+    expect(prompts.map(item => ({ ...item, text: splitBoardContext(item.text).body }))).toEqual([{
       sessionId: 'session-1',
       text: 'Run this card against the lab host.\n\n' + UNTOUCHED_PROMPT,
       mode: 'queue',
@@ -239,7 +240,7 @@ describe('a local launch with nothing to say', () => {
     await flushLaunchChain()
 
     // Then the prompt is exactly the one an unintercepted run produces: no
-    expect(prompts).toEqual([{ sessionId: 'session-1', text: UNTOUCHED_PROMPT, mode: 'queue' }])
+    expect(prompts.map(item => ({ ...item, text: splitBoardContext(item.text).body }))).toEqual([{ sessionId: 'session-1', text: UNTOUCHED_PROMPT, mode: 'queue' }])
     host.dispose()
   })
 })
@@ -384,7 +385,7 @@ describe('a provider whose handler fails', () => {
 
     // Then the launch proceeded exactly as an unintercepted one, and the
     expect(creates).toHaveLength(1)
-    expect(prompts).toEqual([{ sessionId: 'session-1', text: UNTOUCHED_PROMPT, mode: 'queue' }])
+    expect(prompts.map(item => ({ ...item, text: splitBoardContext(item.text).body }))).toEqual([{ sessionId: 'session-1', text: UNTOUCHED_PROMPT, mode: 'queue' }])
     expect(log.errors).toEqual([
       '[dsh-task-board] extension "worker" launch handler failed; the launch proceeds unhandled',
     ])
@@ -438,7 +439,7 @@ describe('a provider that stops running', () => {
 
     // Then it was not consulted again and the card ran in the board's own session
     expect(recorded.seen.map(entry => entry.taskId)).toEqual(['card'])
-    expect(prompts).toEqual([{ sessionId: 'session-1', text: UNTOUCHED_PROMPT, mode: 'queue' }])
+    expect(prompts.map(item => ({ ...item, text: splitBoardContext(item.text).body }))).toEqual([{ sessionId: 'session-1', text: UNTOUCHED_PROMPT, mode: 'queue' }])
     expect(host.ledger.getTask('other')?.executions).toHaveLength(1)
     host.dispose()
   })
@@ -463,7 +464,7 @@ describe('a provider that stops running', () => {
 
     // Then its handler was released with the registration
     expect(recorded.seen.map(entry => entry.taskId)).toEqual(['card'])
-    expect(prompts).toEqual([{ sessionId: 'session-1', text: UNTOUCHED_PROMPT, mode: 'queue' }])
+    expect(prompts.map(item => ({ ...item, text: splitBoardContext(item.text).body }))).toEqual([{ sessionId: 'session-1', text: UNTOUCHED_PROMPT, mode: 'queue' }])
     host.dispose()
   })
 })

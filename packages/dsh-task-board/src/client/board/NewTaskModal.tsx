@@ -241,12 +241,19 @@ export function NewTaskModal({ controller, onClose, initialTask, initialDraft, d
     }
     setPending(true)
     const uploaded: TaskAttachment[] = []
+    const stagedIds: string[] = []
     for (const staged of attachments.staged) {
       setAttachments(current => markStaged(current, staged.id, { pending: true, error: undefined }))
       try {
-        const attachment = await controller.uploadAttachment(staged.file, staged.kind)
+        const stagedResult = typeof controller.uploadStagedAttachment === 'function'
+          ? await controller.uploadStagedAttachment(staged.file, staged.kind)
+          : undefined
+        const attachment = stagedResult !== undefined
+          ? stagedResult.attachment
+          : await controller.uploadAttachment(staged.file, staged.kind)
         if (attachment === undefined) throw new Error(t('new.attachments.unavailable'))
         uploaded.push(attachment)
+        if (stagedResult?.stagedId !== undefined) stagedIds.push(stagedResult.stagedId)
       } catch (uploadError) {
         const message = uploadError instanceof Error ? uploadError.message : String(uploadError)
         setAttachments(current => markStaged(current, staged.id, { pending: false, error: message }))
@@ -275,6 +282,7 @@ export function NewTaskModal({ controller, onClose, initialTask, initialDraft, d
         // answers with one identifier, and the card may claim it once.
         ? { attachments: dedupeAttachments([...attachments.persisted, ...uploaded]) }
         : {}),
+      ...(stagedIds.length > 0 ? { attach: stagedIds } : {}),
       schedule: scheduleEnabled
         ? scheduleMode === 'once'
           ? {

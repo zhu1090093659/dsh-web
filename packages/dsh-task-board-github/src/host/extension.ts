@@ -33,6 +33,7 @@ export interface GitHubExtensionOptions {
   setup?: GitHubSetup
   analyzer?: IssueAnalyzer
   defaultModel?: () => Promise<string | undefined>
+  stateFile?: string
     /** Proxy settings belong to the mount key because the client fixes its transport when built. */
   proxy?: () => ProxyConfiguration
 }
@@ -77,6 +78,7 @@ export function createGitHubExtension(options: GitHubExtensionOptions = {}): Tas
       workspaceRegistry: options.workspaceRegistry,
       analyzer: options.analyzer,
       defaultModel: options.defaultModel,
+      stateFile: options.stateFile,
     })
     return service
   }

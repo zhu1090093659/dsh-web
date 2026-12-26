@@ -20,6 +20,8 @@ The provider owns one explicit close cycle per card through optional `integratio
 
 The marker is normalized inside the provider's opaque payload. It adds no ledger schema version, agent-tool field, Host wire field or GitHub-specific board logic.
 
+Review-column and LWW alignment (see [Board column rules and shared-file boundary](2026-12-26-task-board-column-rules-and-shared-boundary.md)): a succeeded execution still in the board 4-second pre-review hold captures `review` as its settled column and stays `deferred`/`settled` while still `running` rather than marking `overridden`, completing once it reaches `review`; and a local move with `movedAt` newer than the remote issue `updated_at` wins over an older remote close move.
+
 ## Alternatives considered
 
 **Mirror every remote state directly into all five columns.** Rejected: GitHub cannot represent local execution sessions or permission gates, and a remote edit must never interrupt a running card.

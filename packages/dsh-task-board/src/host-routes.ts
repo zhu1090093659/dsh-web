@@ -371,11 +371,13 @@ export function makeTaskBoardRoutes(
           const limit = effectiveImageByteLimit(store)
           const bytes = await readRequestBytes(req, limit)
           const attachment = await storeImage(store, bytes, name, mediaType)
-          writeJson(res, 200, { ok: true, attachment }, { 'cache-control': 'no-store' })
+          const staged = service.stageAttachment?.(attachment)
+          writeJson(res, 200, { ok: true, ...(staged === undefined ? {} : { stagedId: staged.stagedId }), attachment }, { 'cache-control': 'no-store' })
           return
         }
         const stored = await storeFile(store, requestChunks(req), name, mediaType)
-        writeJson(res, 200, { ok: true, attachment: stored.attachment }, { 'cache-control': 'no-store' })
+        const staged = service.stageAttachment?.(stored.attachment)
+        writeJson(res, 200, { ok: true, ...(staged === undefined ? {} : { stagedId: staged.stagedId }), attachment: stored.attachment }, { 'cache-control': 'no-store' })
       } catch (error) {
         req.resume()
         const failure = error instanceof TaskBoardAttachmentError
@@ -419,7 +421,21 @@ export function makeTaskBoardRoutes(
   }
   // Task board routes enforce their own Host/Origin, DSH connection, and
   // paired-device trust fence and must stay reachable when webServer defaults routes to auth: 'required'.
-  return [state, action, events, parse, modelCatalog, attachmentUpload, attachmentImage].map(
+  const gather: WebRoute = {
+    kind: 'exact',
+    path: `${TASK_BOARD_API_PREFIX}/gather`,
+    handler: async (req, res): Promise<void> => {
+      if (req.method !== 'POST') return writeJson(res, 405, { ok: false, error: 'method-not-allowed' }, { 'cache-control': 'no-store' })
+      if (!guard(req, res)) return
+      try {
+        const result = await service.gatherSessions()
+        writeJson(res, 200, { ok: true, ...result }, { 'cache-control': 'no-store' })
+      } catch (error) {
+        writeJson(res, 503, { ok: false, error: error instanceof Error ? error.message : String(error) }, { 'cache-control': 'no-store' })
+      }
+    },
+  }
+  return [state, action, events, parse, modelCatalog, attachmentUpload, attachmentImage, gather].map(
     (route): WebRoute => ({ ...route, auth: 'anonymous' }),
   )
 }

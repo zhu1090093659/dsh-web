@@ -29,12 +29,19 @@ export function EditTaskModal({ controller, task, onClose, phase }: { controller
     setPending(true)
     const tagList = cleanTags(tags)
     const uploaded: TaskAttachment[] = []
+    const stagedIds: string[] = []
     for (const staged of attachments.staged) {
       setAttachments(current => markStaged(current, staged.id, { pending: true, error: undefined }))
       try {
-        const attachment = await controller.uploadAttachment(staged.file, staged.kind)
+        const stagedResult = typeof controller.uploadStagedAttachment === 'function'
+          ? await controller.uploadStagedAttachment(staged.file, staged.kind)
+          : undefined
+        const attachment = stagedResult !== undefined
+          ? stagedResult.attachment
+          : await controller.uploadAttachment(staged.file, staged.kind)
         if (attachment === undefined) throw new Error(t('new.attachments.unavailable'))
         uploaded.push(attachment)
+        if (stagedResult?.stagedId !== undefined) stagedIds.push(stagedResult.stagedId)
       } catch (uploadError) {
         const message = uploadError instanceof Error ? uploadError.message : String(uploadError)
         setAttachments(current => markStaged(current, staged.id, { pending: false, error: message }))
@@ -59,6 +66,7 @@ export function EditTaskModal({ controller, task, onClose, phase }: { controller
       ...(unchanged
         ? {}
         : (carried.length > 0 ? { attachments: carried } : { attachments: null })),
+      ...(stagedIds.length > 0 ? { attach: stagedIds } : {}),
     }
     if (await controller.updateTask(task.id, patch)) {
       onClose()

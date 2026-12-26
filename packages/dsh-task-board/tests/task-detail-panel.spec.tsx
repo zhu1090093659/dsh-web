@@ -222,7 +222,7 @@ describe('status moves behind one menu', () => {
     act(() => { trigger.click() })
 
     const items = [...container.querySelectorAll('[role="menuitem"]')]
-    expect(items.map(item => item.textContent)).toEqual(['移到待规划', '移到待办', '移到进行中', '移到已完成', '移到已失败'])
+    expect(items.map(item => item.textContent)).toEqual(['移到待规划', '移到待办', '移到进行中', '移到待验收', '移到已完成', '移到已失败'])
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
 
     act(() => { buttonOf(container.querySelector('[role="menu"]') as HTMLElement, '移到已完成').click() })

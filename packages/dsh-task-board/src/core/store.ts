@@ -8,6 +8,7 @@ import { sanitizeFreezeSnapshot } from './freeze-snapshot.ts'
 import { sanitizeHandover } from './handover.ts'
 import { normalizeTaskIntegrations } from './extension.ts'
 import { normalizeAttachments } from './attachment.ts'
+import { normalizeLastReply } from './board-rules.ts'
 
 export interface TaskStore {
   load(): TaskRecord[]
@@ -208,6 +209,13 @@ export function parseLedgerRows(parsed: readonly unknown[]): TaskRecord[] {
     task.integrations = normalizeTaskIntegrations(row.integrations)
     task.attachments = normalizeAttachments(row.attachments)
     task.hidden = row.hidden === true ? true : undefined
+    task.lastReply = normalizeLastReply(row.lastReply)
+    task.needsYou = row.needsYou === true ? true : undefined
+    task.movedAt = typeof row.movedAt === 'number' && Number.isFinite(row.movedAt) && row.movedAt >= 0 ? row.movedAt : undefined
+    task.order = typeof row.order === 'number' && Number.isInteger(row.order) && row.order >= 0 ? row.order : undefined
+    task.error = typeof row.error === 'string' && row.error.trim() !== '' ? row.error.trim().slice(0, 2000) : undefined
+    task.trackedSessionId = typeof row.trackedSessionId === 'string' ? normalizeTargetId(row.trackedSessionId) : undefined
+    task.tracked = row.tracked === true ? true : undefined
     tasks.push(task)
   }
   return tasks

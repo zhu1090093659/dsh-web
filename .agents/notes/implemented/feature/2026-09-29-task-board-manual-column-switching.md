@@ -36,6 +36,8 @@ Issue #1826 adds a second, record-backed way to reach the same two columns, for 
 
 The guardrails are the point. A card with an unsettled execution REFUSES an external outcome, because while this Host is running the card it is the only authority on it and a stale outside report must not race the session it claims to have replaced; an archived card refuses it too. `running` and `cancelled` are not in the wire union at all: `running` is the only state a real DSH session may produce, and `cancelled` is this Host's own bookkeeping for a run it closed. Both are rejected by the parser, not merely discouraged. The new record carries `external: true` and never a `sessionId`, which is the single field separating outside work from a Host run; no Host-side path (launch, settle, cascade folding, restart recovery) ever writes it.
 
+Current cross-reference: automatic chat-stop following on this board now settles non-failed session stops through a 4-second review hold into `review` (never automatic `done`/`todo`), and tracked session bindings (`trackedSessionId` from gather or a blocked turn) move between `running` and `review` on the Host without open executions; manual moves and explicit external-outcome commands remain owned as above. Owned by [Board column rules and shared-file boundary](2026-12-26-task-board-column-rules-and-shared-boundary.md).
+
 ## Alternatives considered
 
 **Keep the running column runner-owned and allow only the planning and verdict columns.** Rejected: it leaves work that is genuinely under way unrepresentable, which is exactly the case the change was asked for — an operator tracking work performed outside DSH could only pick a column that understates or overstates it.

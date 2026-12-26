@@ -1,6 +1,8 @@
 import { Fragment, createElement, useMemo, type ReactNode } from 'react'
 import { Lexer, type Token, type Tokens } from 'marked'
 import { EMPTY_FIELD, HEADING_COLON, SUMMARY_HEADING } from '../../core/issue-form.ts'
+import { splitBoardContext } from '../../core/board-rules.ts'
+import { t } from '../locales.ts'
 import css from './task-markdown.module.css'
 
 function safeHref(value: string): string | undefined {
@@ -86,7 +88,21 @@ function renderTokens(tokens: Token[]): ReactNode {
   })
 }
 
-export function TaskMarkdown({ source }: { source: string }) {
+function TaskMarkdownBody({ source }: { source: string }) {
   const content = useMemo(() => renderTokens(Lexer.lex(source, { gfm: true })), [source])
   return <div className={css.markdownRoot}>{content}</div>
+}
+
+export function TaskMarkdown({ source }: { source: string }) {
+  const split = useMemo(() => splitBoardContext(source), [source])
+  if (split.context === undefined) return <TaskMarkdownBody source={split.body} />
+  return (
+    <>
+      <TaskMarkdownBody source={split.body} />
+      <details className={css.boardContextFold} data-board-context-fold="">
+        <summary>{t('detail.boardContext')}</summary>
+        <TaskMarkdownBody source={split.context} />
+      </details>
+    </>
+  )
 }

@@ -107,3 +107,13 @@
   background: var(--dsw-alias-bg-subtle, rgba(0, 0, 0, 0.03));
   font-weight: 600;
 }
+
+.boardContextFold {
+  margin-top: 8px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+
+.boardContextFold summary {
+  cursor: pointer;
+}

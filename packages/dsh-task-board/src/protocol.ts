@@ -8,6 +8,8 @@ import { sanitizeHandover, type TaskHandoverInput } from './core/handover.ts'
 import { TASK_BOARD_MESSAGE_MAX_LENGTH, isTaskBoardExtensionPayload, normalizeTaskIntegrations, type TaskBoardExtensionPayload } from './core/extension.ts'
 import type { ModelCatalogView } from './core/model-catalog.ts'
 import { isTaskAttachmentList } from './core/attachment.ts'
+import { normalizeStagedIds } from './core/attachment-staging.ts'
+import { BOARD_PARALLEL_MAX } from './core/board-rules.ts'
 
 type FreezePayload = FreezeSnapshot & { redacted?: boolean; frozenBy?: string }
 
@@ -60,6 +62,8 @@ export interface TaskBoardSnapshot {
   sessionDefaultPermission?: TaskPermission
   maxSubtaskDepth?: number
   cardDefaults?: { mode?: string; permission?: TaskPermission; model?: string; reasoningEffort?: string }
+  /** Local-only auto-run concurrency; absent or 0 means manual starts only. */
+  parallel?: number
   /** Extension summaries are forwarded verbatim and remain opaque. */
   extensions?: Record<string, unknown>
   /** Extension revision lets browsers refetch state when summaries change without a ledger revision. */
@@ -112,10 +116,14 @@ export function isTaskParseDraft(value: unknown): value is TaskBoardParseDraft {
   return typeof record.title === 'string' && typeof record.description === 'string' && typeof record.prompt === 'string'
 }
 
+export type TaskBoardCreateInput = NewTaskInput & { attach?: string[] }
+export type TaskBoardUpdatePatch = TaskUpdatePatch & { attach?: string[] }
+
 export type TaskBoardAction =
   | { kind: 'import'; sourceId: string; tasks: TaskRecord[] }
-  | { kind: 'create'; id: string; input: NewTaskInput }
-  | { kind: 'update'; taskId: string; patch: TaskUpdatePatch }
+  | { kind: 'create'; id: string; input: TaskBoardCreateInput }
+  | { kind: 'update'; taskId: string; patch: TaskBoardUpdatePatch }
+  | { kind: 'set-parallel'; parallel: number }
   | { kind: 'delete'; taskId: string }
   | { kind: 'move'; taskId: string; status: TaskStatus }
   | { kind: 'archive'; taskId: string }
@@ -291,9 +299,10 @@ function handoverPayload(value: unknown): TaskHandoverInput | undefined {
   return sanitizeHandover(value)
 }
 
-function createInput(value: unknown): value is NewTaskInput {
+function createInput(value: unknown): value is TaskBoardCreateInput {
   const input = record(value)
-  if (input === undefined || !exactKeys(input, ['title', 'description', 'prompt', 'parentId', 'workspaceId', 'mode', 'permission', 'schedule', 'freeze', 'handover', 'model', 'reasoningEffort', 'applyCardDefaults', 'reuseSession', 'tags', 'integrations', 'attachments'])) return false
+  if (input === undefined || !exactKeys(input, ['title', 'description', 'prompt', 'parentId', 'workspaceId', 'mode', 'permission', 'schedule', 'freeze', 'handover', 'model', 'reasoningEffort', 'applyCardDefaults', 'reuseSession', 'tags', 'integrations', 'attachments', 'attach'])) return false
+  if (input.attach !== undefined && normalizeStagedIds(input.attach) === undefined) return false
   if (input.parentId !== undefined && (typeof input.parentId !== 'string' || input.parentId.trim() === '')) return false
   if (typeof input.title !== 'string' || typeof input.description !== 'string' || typeof input.prompt !== 'string') return false
   if (!optionalString(input.workspaceId) || !optionalString(input.mode) || !optionalString(input.model) || !optionalString(input.reasoningEffort)) return false
@@ -325,7 +334,8 @@ function createInput(value: unknown): value is NewTaskInput {
 
 function updatePatch(value: unknown): boolean {
   const patch = record(value)
-  if (patch === undefined || !exactKeys(patch, ['title', 'description', 'prompt', 'workspaceId', 'mode', 'permission', 'freeze', 'handover', 'model', 'reasoningEffort', 'reuseSession', 'tags', 'attachments'])) return false
+  if (patch === undefined || !exactKeys(patch, ['title', 'description', 'prompt', 'workspaceId', 'mode', 'permission', 'freeze', 'handover', 'model', 'reasoningEffort', 'reuseSession', 'tags', 'attachments', 'attach'])) return false
+  if (patch.attach !== undefined && normalizeStagedIds(patch.attach) === undefined) return false
   if (patch.reuseSession !== undefined && patch.reuseSession !== null && typeof patch.reuseSession !== 'boolean') return false
   for (const key of ['title', 'description', 'prompt', 'workspaceId', 'mode', 'model', 'reasoningEffort'] as const) {
     if (!optionalString(patch[key])) return false
@@ -391,7 +401,7 @@ function parseEnvelopeAction(value: unknown): TaskBoardActionEnvelope | undefine
     case 'create': {
       if (!exactKeys(action, ['kind', 'id', 'input'])) return undefined
       if (typeof action.id !== 'string' || action.id === '' || !createInput(action.input)) return undefined
-      const input = action.input as NewTaskInput
+      const input = action.input as TaskBoardCreateInput
       const freeze = input.freeze === undefined ? undefined : freezePayload(input.freeze)
       const handover = input.handover === undefined ? undefined : handoverPayload(input.handover)
       const sanitized = freeze === undefined && handover === undefined ? input : { ...input, ...(freeze === undefined ? {} : { freeze }), ...(handover === undefined ? {} : { handover }) }
@@ -400,7 +410,7 @@ function parseEnvelopeAction(value: unknown): TaskBoardActionEnvelope | undefine
     case 'update': {
       if (!exactKeys(action, ['kind', 'taskId', 'patch'])) return undefined
       if (taskId === undefined || !updatePatch(action.patch)) return undefined
-      const patch = action.patch as TaskUpdatePatch
+      const patch = action.patch as TaskBoardUpdatePatch
       const freeze = patch.freeze === undefined || patch.freeze === null ? patch.freeze : freezePayload(patch.freeze)
       const handover = patch.handover === undefined || patch.handover === null ? patch.handover : handoverPayload(patch.handover)
       const sanitized = ('freeze' in patch && freeze !== patch.freeze) || ('handover' in patch && handover !== patch.handover)
@@ -429,6 +439,11 @@ function parseEnvelopeAction(value: unknown): TaskBoardActionEnvelope | undefine
       if (!exactKeys(action, ['kind', 'taskId', 'patch'])) return undefined
       return taskId !== undefined && schedulePatch(action.patch)
         ? { requestId: envelope.requestId, action: action as unknown as Extract<TaskBoardAction, { kind: 'set-schedule' }> }
+        : undefined
+    case 'set-parallel':
+      if (!exactKeys(action, ['kind', 'parallel'])) return undefined
+      return typeof action.parallel === 'number' && Number.isInteger(action.parallel) && action.parallel >= 0 && action.parallel <= BOARD_PARALLEL_MAX
+        ? { requestId: envelope.requestId, action: { kind: 'set-parallel', parallel: action.parallel } }
         : undefined
     case 'move':
       if (!exactKeys(action, ['kind', 'taskId', 'status'])) return undefined

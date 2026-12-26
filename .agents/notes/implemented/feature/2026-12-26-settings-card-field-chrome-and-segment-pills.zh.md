@@ -10,12 +10,12 @@ Status: implemented
 
 ## Decision
 
-- **提示占满整行。** `.field` 改为 `grid-template-columns: minmax(0, 1fr) auto` 与 `grid-template-areas: "head control" "hint hint"`，`column-gap: 20px`、`row-gap: 6px`、`padding: 14px 0`。标签与控件保持同一居中行，提示落在两者下方，与官方设置卡一致。
+- **提示收进标签旁的 HelpHint（替代本条原先提示占满整行的决策）。** 依据 [HelpHint 气泡取代内联说明段落](../architecture/2026-12-26-help-hint-bubbles-for-explanations.md)，`.field` 使用 `grid-template-columns: minmax(0, 1fr) auto` 与 `grid-template-areas: "head control"`，`column-gap: 20px`、`row-gap: 6px`、`padding: 12px 0`。标签与控件保持同一居中行，提示文字由标签旁的 `HelpHint` 承载；只有校验错误 `.invalid` 占第 2 行。
 - **覆盖元信息紧贴标签。** `.head` 是可换行 flex 行（`gap: 4px 10px`），`.label` 取 `flex: 0 1 auto`、字重 500、行高 20px，`.badges` 取 `flex: none`。徽标去掉灰色胶囊底，按 12px 次级文本渲染；`.reset` 是 12px 次级文本链接，悬停时加下划线。`已修改 恢复默认` 从此读作挂在选项名旁的元信息，而不是另一个 chip。
 - **分段控件采用官方 `SegmentedControl` 的视觉语言。** `.segmentGroup` 使用 `background: var(--dsw-alias-interactive-bg-hover, ...)`、圆角 10px、内边距 3px、`corner-shape: round`，且不换行。`.segment` 为 13px/500、行高 20px，只做颜色过渡；激活滑块使用 `--dsw-alias-bg-layer-1` 与 `--dsw-elevation-soft`。在 `body[data-ds-dark-theme]` 下，滑块改用 `color-mix(in srgb, var(--dsw-alias-label-primary) 20%, var(--dsw-alias-bg-layer-2))` 加细描边，因为白色层级 token 在暗色表面上与底轨同值。
-- **宽分段集合在标签下整行铺开。** `PluginSettingsCard.tsx` 中的 `shouldStackSegmentOptions` 在选项数超过 3 或显示宽度单位合计超过 24（CJK 字符记 2 单位）时返回 `true`。`BooleanField` 与 `ChoiceField` 加上 `css.fieldWide`，把该行切为 `"head" "control" "hint"`，控件拉伸至 100%，`.segmentGroup` 变成整宽 `flex` 行，每个 `.segment` 可伸展（`flex: 1 1 auto; padding: 3px 10px`）。三个短选项（`继承` / `开` / `关`）保持紧凑右列布局；梁神的候选项集合（含 `子 Agent 全完成` 共四项）成为一条整宽轨道。
-- **控件宽度按用途取尺寸。** 下拉控件改为 248px（原 220px），自定义 listbox 触发器与梁神模型下拉都带完整标签的 `title`，路由截断时仍可发现。纯数字 `ValueField`（传 `numeric` 且无 `range`）加 `css.inputNumeric` 取 140px；带滑杆与文本输入保持 220px。在 `@container settings-card (max-width: 440px)` 下整行切为 `head / control / hint`，所有控件拉伸，分段填满可用宽度。
-- **梁神设置卡的具体项。** `PredictionModelField` 给原生下拉设置 `title` 为当前路由（为空时为继承标签），空闲收回步数字段传入 `numeric`。
+- **宽分段集合在标签下整行铺开。** `PluginSettingsCard.tsx` 中的 `shouldStackSegmentOptions` 在选项数超过 3 或显示宽度单位合计超过 24（CJK 字符记 2 单位）时返回 `true`。`BooleanField` 与 `ChoiceField` 加上 `css.fieldWide`，把该行切为 `"head" "control"`，控件拉伸至 100%，`.segmentGroup` 变成整宽 `flex` 行，每个 `.segment` 可伸展（`flex: 1 1 auto; padding: 3px 10px`）。三个短选项（`继承` / `开` / `关`）保持紧凑右列布局；梁神的候选项集合（含 `子 Agent 全完成` 共四项）成为一条整宽轨道。
+- **控件宽度按用途取尺寸。** 下拉控件改为 248px（原 220px），自定义 listbox 触发器与梁神模型下拉都带完整标签的 `title`，路由截断时仍可发现。纯数字 `ValueField`（传 `numeric` 且无 `range`）加 `css.inputNumeric` 取 140px；带滑杆与文本输入保持 220px。在 `@container settings-card (max-width: 440px)` 下整行切为 `head / control`，所有控件拉伸，分段填满可用宽度。
+- **梁神设置卡的具体项。** `PredictionModelField` 给原生下拉设置 `title` 为当前路由（为空时为继承标签），把静态 `props.hint` 放进标签旁 `HelpHint`，只在目录状态覆盖、重试按钮或校验错误时输出正文 `<p>`；空闲收回步数字段传入 `numeric`。
 - **测试与证据。** `shared/tests/plugin-settings-card.spec.tsx` 覆盖宽/短分段布局与 `shouldStackSegmentOptions` 边界、数字输入宽度类选择且不影响带滑杆字段、下拉触发器 `title`。`packages/dsh-liangshen/tests/settings-card.spec.tsx` 覆盖四项时机行使用 `fieldWide`、布尔行保持紧凑、已存路由暴露为下拉 `title`。渲染证据：构建包后在真实 GUI `http://127.0.0.1:8099` 截取桌面 1280x873 明暗两套、620px 窗口及 380px 卡片宽度（触发 440px 容器查询）。
 
 ## Alternatives considered
@@ -33,7 +33,7 @@ Status: implemented
 ## Consequences
 
 - 所有家族设置卡（梁神、智能体、任务看板、团队、用量、市场、真实浏览器、Web 扩展）共享新的行节奏、覆盖元信息样式、分段底轨与控件宽度；不传新参数的消费者继续渲染共享外壳。
-- 在窄容器查询下每个字段按标签、控件、提示堆叠，分段铺满整行；`card.field` / `card.head` / `card.label` 的外部消费者（任务看板团队、看板默认值）无需改标记，因为类名未变。
+- 在窄容器查询下每个字段按标签、控件堆叠（校验错误占满整行），分段铺满整行；`card.field` / `card.head` / `card.label` 的外部消费者（任务看板团队、看板默认值）无需改标记，因为类名未变。
 - 不改设置 schema、键、存储值与 locale 文案；共享副本经 `node scripts/sync-shared.mjs` 重新生成。
 - 本记录补充[家族设置卡的身份标记与单行文案](2026-10-01-family-settings-cards-identity-marks-and-copy.md)，其图标、嵌套密度与正文过渡决策保持不变。
 - 暗色主题滑块覆盖了 `.segmentGroup` 原先记录的白色透明度高亮，仅 `body[data-ds-dark-theme]` 选择器发生变化。

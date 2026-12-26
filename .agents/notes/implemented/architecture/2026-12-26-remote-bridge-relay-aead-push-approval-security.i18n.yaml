@@ -1,4 +1,4 @@
 # Bilingual-pair consistency record: the git blob hash of each side as of the
 # last confirmed-consistent state. Both languages carry equal authority.
-2026-12-26-remote-bridge-relay-aead-push-approval-security.md: 13c673a71705adeab7627bf8ea2d6ffb6664bf05
-2026-12-26-remote-bridge-relay-aead-push-approval-security.zh.md: 35c169cb5189ee6fd3ea0d2c713941c924209d81
+2026-12-26-remote-bridge-relay-aead-push-approval-security.md: 58849a8e9ba22e36fb6fb6565a298b7173f1912a
+2026-12-26-remote-bridge-relay-aead-push-approval-security.zh.md: cbfd00ef81a1e6eec2ee6f145ec6ed4c890f5c32

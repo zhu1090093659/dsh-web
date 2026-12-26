@@ -9,7 +9,7 @@ DSH Web GUI 的**技能中心**插件：侧边栏「技能中心」入口打开�
 ## 本包要点
 
 - host 半区（`src/index.ts` + `src/routes.ts` + `src/access.ts` +
-  `src/collect.ts` + `src/frontmatter.ts` + `src/provider-toggles.ts` +
+  `src/collect.ts` + `src/frontmatter.ts` + `src/provider-toggles.ts` + `src/skill-gate.ts` +
   `src/import.ts`）提供
   `/api/dsh-skill-explorer/*`
   路由族（list / set-enabled / set-provider-enabled / create / import / delete /
@@ -30,13 +30,24 @@ DSH Web GUI 的**技能中心**插件：侧边栏「技能中心」入口打开�
   派生逻辑是 `collect.ts` 的 `customSkillDirsFromLoader` + `normalizeSkillRoots`，
   由 `index.ts` 合成一个解析函数传给路由；写路由与 list 路由必须用同一个
   `panelCwd` 解析工作区，否则跨工作区会 409。改这里时保持两半一致。
-- **插件提供技能（provider-file）的开关是面板本地状态**：`provider-toggles.ts`
-  把 `(provider, 技能名)` 组合写入
-  `$DSH_HOME/dsh-skill-explorer/provider-toggles.json`（原子写），`collect.ts`
-  的 `applyProviderToggles` 在收集末尾据此把该行的 `modelInvocable` 置
-  false。停用要求最新收集仍能解析出 provider-file 行；启用只删记录、无条件
-  放行。它只改变面板的可调用视图，宿主注册表照旧加载该技能——文案与 README
-  必须如实说明，不要写成「模型收不到」。
+- **插件提供技能（provider-file）的开关写在 provider-toggles.json 并由模型技能门禁执行**：
+  `provider-toggles.ts` 把 `(provider, 技能名)` 组合原子写入
+  `$DSH_HOME/dsh-skill-explorer/provider-toggles.json`，并提供 `readProviderTogglesSync`
+  同步 stat 缓存读取（同进程 `setProviderSkillEnabled` 写入即时更新缓存）；`collect.ts`
+  的 `applyProviderToggles` 据此把面板行 `modelInvocable` 置 false，`skill-gate.ts`
+  则在模型侧拦截 `skill` 按名加载与 `<available_skills>` 展示。停用要求最新收集仍能解析出
+  provider-file 行；启用只删记录、无条件放行。手动 `/skill` 用户调用仍按官方
+  `userInvocable` 放行，不受模型开关拦截。
+- **模型技能门禁（`src/skill-gate.ts`）不可协商规则**：白名单 = 该 agent（`scope: agent` +
+  `cwd`）下 `modelInvocable === true` 且未被 provider 开关停用的技能，可被 `selection`
+  列表收窄或被 `defaultSkillSelection: 'none'` 置空；白名单为空时经
+  `agent.ctx.tools.restrict({ deny: ['skill'] })` 从下一步 `ToolStep` / `assembly.tools` /
+  PTC SDK 移除 `skill`，非空时保留 `skill` 并由 `ctx.tools.guard` 按白名单拒绝按名加载
+  （覆盖原生与 `run_code` 内层调用）。`restrict` 只允许在 `removeSkillTool` 布尔翻转时
+  安装/解除，禁止每次刷新重挂；`agent/pre-step` 过滤 `skill-catalog` 只改 `content` 文本块，
+  绝不改 `source.entries`（否则官方 `dsh-tool-skill` digest 失配每轮重发目录）；不拦截非
+  `skill` 工具，不动 `tool_activate` 活跃命名空间。写路由在返回 200 前 `await`
+  `afterSkillChange`（门禁 refresh，失败只 warn 不把已落盘写操作报成失败）。
 - client 半区（`src/client/`）经官方槽位注册**原生中栏面板**：`native-panel.tsx`
   往 shell 自己的面板列表（`sidebar.panellist`）贡献一行、往布局的 keyed
   `main` 槽贡献页面（`src/client/panel/`，`SkillPanel.tsx` 壳 + 技能/创建

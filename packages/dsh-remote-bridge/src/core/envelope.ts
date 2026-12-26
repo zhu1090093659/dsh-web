@@ -534,4 +534,3 @@ export class AeadSession {
     this.#options.onClose(code, reason)
   }
 }
-

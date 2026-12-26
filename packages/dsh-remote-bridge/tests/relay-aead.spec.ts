@@ -4,6 +4,7 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { inflateRawSync } from 'node:zlib'
 import { Duplex, PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
@@ -253,6 +254,7 @@ interface CarrierRig {
   readonly sentByClient: string[]
   readonly serverTexts: () => string[]
   readonly closeCodes: () => number[]
+  readonly bytes: () => Buffer
   readonly rawSend: (text: string) => void
   readonly attachClient: (secret: string) => ClientHandle
 }
@@ -289,6 +291,7 @@ function carrierRig(options: { required: boolean; auth?: { deviceId: string } })
     bootstrap,
     sentByClient,
     serverTexts,
+    bytes: () => Buffer.concat(chunks),
     closeCodes: () => parseServerFrames(Buffer.concat(chunks))
       .filter(frame => frame.opcode === 0x8)
       .map(frame => (frame.payload.length >= 2 ? frame.payload.readUInt16BE(0) : 1005)),
@@ -492,15 +495,37 @@ describe('relay AEAD over WebSocket carrier: public ingress enforcement', () => 
     expect(rig.serverTexts().some(text => text.includes(enrollment.deviceToken))).toBe(false)
   })
 
-  it('operator keeps direct loopback plaintext clients working when AEAD is optional', async () => {
-    // Given a non-relay route where AEAD is optional
-    const rig = carrierRig({ required: false })
-    // When a legacy plaintext client sends hello without running aead.hi
-    rig.rawSend(requestFrame(5, 'hello', { proto: 1 }))
-    await new Promise<void>(resolve => { setImmediate(resolve) })
-    // Then hello is answered in plain JSON without requiring keys
-    const answers = rig.serverTexts().map(text => JSON.parse(text) as { t: string; id?: number })
-    expect(answers.some(frame => frame.t === 'res' && frame.id === 5)).toBe(true)
+  it('operator keeps direct loopback plaintext clients working with deflate when AEAD is optional', async () => {
+    // Given a non-relay route where AEAD is optional and a gateway returning a large roster
+    const rig = carrierRig({ required: false, auth: { deviceId: 'dev_plain' } })
+    rig.hub.gateway.handler = async () => ({
+      items: Array.from({ length: 30 }, (_, index) => ({
+        sessionId: 'sess_' + String(index),
+        updatedAt: 1_735_689_600_000 + index,
+        running: index % 3 === 0,
+        cwd: '/tmp/workspace/session-' + String(index) + '-with-a-long-directory-name',
+        blank: false,
+      })),
+    })
+    // When a legacy plaintext client declares frame.deflate.v1 in hello and lists sessions without aead.hi
+    rig.rawSend(requestFrame(5, 'hello', { proto: 1, cap: ['frame.deflate.v1'] }))
+    for (let round = 0; round < 200 && rig.serverTexts().length < 1; round += 1) await new Promise<void>(resolve => { setImmediate(resolve) })
+    rig.rawSend(requestFrame(6, 'session.list', {}))
+    for (let round = 0; round < 200; round += 1) {
+      await new Promise<void>(resolve => { setImmediate(resolve) })
+      if (rig.closeCodes().length > 0) break
+      const raw = parseServerFrames(rig.bytes())
+      if (raw.some(frame => frame.opcode === 0x2)) break
+    }
+    // Then hello was answered in plain JSON and session.list used a binary deflate frame
+    const answers = rig.serverTexts().map(text => JSON.parse(text) as { t: string; id?: number; ok?: boolean })
+    expect(answers.filter(frame => frame.t === 'res').map(frame => ({ id: frame.id, ok: frame.ok }))).toEqual([
+      { id: 5, ok: true },
+    ])
+    const binary = parseServerFrames(rig.bytes()).find(frame => frame.opcode === 0x2)
+    if (binary === undefined) throw new Error('expected a binary deflate frame for session.list')
+    const inflated = JSON.parse(inflateRawSync(binary.payload).toString('utf8')) as { id?: number; ok?: boolean }
+    expect({ id: inflated.id, ok: inflated.ok }).toEqual({ id: 6, ok: true })
   })
 })
 

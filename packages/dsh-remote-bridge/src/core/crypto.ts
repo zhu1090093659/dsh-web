@@ -310,4 +310,3 @@ export class AeadReceiver {
     return { ok: true, plaintext }
   }
 }
-

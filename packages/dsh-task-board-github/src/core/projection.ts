@@ -151,6 +151,7 @@ export function reconcileRemoteClose(
     return { status: existing.status, remoteClose: { state: 'overridden' } }
   }
   if (previous?.state === 'settled') {
+    if (previous.settledStatus === 'review' && existing.status === 'running') return { status: existing.status, remoteClose: previous }
     if (previous.settledStatus !== undefined && existing.status === previous.settledStatus) {
       return { status: 'done', remoteClose: { state: 'auto-done' } }
     }
@@ -182,23 +183,36 @@ export function reconcileIssueWithTask(
   const remoteTitle = issue.title.trim()
   const remoteBody = issue.body != null ? issue.body.trim() : ''
 
-  const remoteUpdatedAt = Date.parse(issue.updated_at)
+  const parsedRemoteUpdatedAt = Date.parse(issue.updated_at)
+  const remoteUpdatedAt = Number.isFinite(parsedRemoteUpdatedAt) ? parsedRemoteUpdatedAt : undefined
   const previous = readTaskGitHubMetadata(existing)
+  const staleRemote = remoteUpdatedAt !== undefined
+    && previous?.lastRemoteUpdatedAt !== undefined
+    && remoteUpdatedAt < previous.lastRemoteUpdatedAt
   const edited = isPromptEdited(existing.prompt, previous?.promptHash, {
     ...(previous?.remoteTitle === undefined ? {} : { title: previous.remoteTitle }),
     ...(previous?.remoteBody === undefined ? {} : { body: previous.remoteBody }),
   })
+  const titleEdited = previous !== undefined && existing.title.trim() !== (previous.remoteTitle ?? '').trim()
+  const descriptionEdited = previous !== undefined && existing.description.trim() !== (previous.remoteBody ?? '').trim()
+  const takeTitle = !staleRemote && (!titleEdited || existing.title.trim() === remoteTitle)
+  const takeBody = !staleRemote && (!descriptionEdited || existing.description.trim() === remoteBody)
+  const takePrompt = !staleRemote && !edited
+  const lastRemoteUpdatedAt = remoteUpdatedAt === undefined
+    ? previous?.lastRemoteUpdatedAt
+    : previous?.lastRemoteUpdatedAt === undefined ? remoteUpdatedAt : Math.max(previous.lastRemoteUpdatedAt, remoteUpdatedAt)
   const generated = composeIssuePrompt(
     { number: issue.number, html_url: issue.html_url, title: remoteTitle, body: remoteBody, labels: remoteLabels },
     config,
     previous?.analysis,
   )
+  const nextPromptHash = takePrompt ? generated.promptHash : undefined
 
   return {
     ...existing,
-    title: remoteTitle,
-    description: remoteBody,
-    prompt: edited ? existing.prompt : generated.prompt,
+    title: takeTitle ? remoteTitle : existing.title,
+    description: takeBody ? remoteBody : existing.description,
+    prompt: takePrompt ? generated.prompt : existing.prompt,
     updatedAt: now,
     integrations: {
       ...existing.integrations,
@@ -209,13 +223,13 @@ export function reconcileIssueWithTask(
         issueNumber: issue.number,
         issueNodeId: issue.node_id,
         issueUrl: issue.html_url,
-        remoteTitle,
-        remoteBody,
+        remoteTitle: takeTitle ? remoteTitle : (previous?.remoteTitle ?? remoteTitle),
+        remoteBody: takeBody ? remoteBody : (previous?.remoteBody ?? remoteBody),
         remoteState: issue.state === 'closed' ? 'closed' : 'open',
         remoteClose: previous?.remoteClose,
         remoteLabels,
         lastSyncedAt: now,
-        lastRemoteUpdatedAt: Number.isFinite(remoteUpdatedAt) ? remoteUpdatedAt : undefined,
+        lastRemoteUpdatedAt,
         lastSyncError: undefined,
         pullRequest: previous?.pullRequest,
         needsYou: previous?.needsYou,
@@ -225,7 +239,7 @@ export function reconcileIssueWithTask(
         analysisPendingSince: previous?.analysisPendingSince,
         analysisError: previous?.analysisError,
                 // An edited prompt has no fingerprint, so later syncs continue to preserve it.
-        promptHash: edited ? undefined : generated.promptHash,
+        promptHash: nextPromptHash,
       },
     },
   }
@@ -270,7 +284,7 @@ export function materializeTaskFromIssue(
         ...(issue.state === 'closed' ? { remoteClose: { state: 'auto-done' as const } } : {}),
         remoteLabels,
         lastSyncedAt: now,
-        lastRemoteUpdatedAt: Number.isFinite(remoteUpdatedAt) ? remoteUpdatedAt : undefined,
+        lastRemoteUpdatedAt: remoteUpdatedAt,
         promptHash,
       },
     },

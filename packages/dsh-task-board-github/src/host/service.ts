@@ -3,6 +3,8 @@
  * A cache miss rebuilds identities from the board instead of trusting stale state.
  */
 import { isDeepStrictEqual } from 'node:util'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import type { HostTimerFace } from '../core/timers.ts'
 import type { ExecutionRecord, TaskRecord, TaskStatus } from '../core/task-record.ts'
 import type { TaskBoardExtensionHost } from '../core/contract.ts'
@@ -27,6 +29,7 @@ import {
   reconcileRemoteClose,
 } from '../core/projection.ts'
 import { isPromptEdited, issueSourceHash, type IssuePromptSource } from '../core/prompt.ts'
+import { addIssueSkip, issueSkipKey, issueSkipKeys, normalizeIssueSkipList, type IssueSkipEntry } from '../core/skip.ts'
 import { workspaceIdForRepository, type WorkspaceMatchCandidate } from '../core/workspace-match.ts'
 import { IssueAnalysisError, splitModelRoute, type AnalysisRoute, type IssueAnalyzer } from './analysis.ts'
 import { GitHubApiClient, proxyClientOptions } from './client.ts'
@@ -66,6 +69,8 @@ export interface GitHubSyncServiceOptions {
   defaultModel?: () => Promise<string | undefined>
     /** Only the self-built client consults this proxy; an injected client already owns transport. */
   proxy?: () => ProxyConfiguration
+    /** Optional provider-owned state file persisting deleted-issue skip tombstones. */
+  stateFile?: string
 }
 
 const DEFAULT_TIMERS: HostTimerFace = {
@@ -80,7 +85,7 @@ const DEFAULT_TIMERS: HostTimerFace = {
 }
 
 function identityKey(owner: string, repository: string, issueNumber: number): string {
-  return `${owner.toLowerCase()}/${repository.toLowerCase()}#${String(issueNumber)}`
+  return issueSkipKey(owner, repository, issueNumber)
 }
 
 export class GitHubSyncService {
@@ -104,6 +109,9 @@ export class GitHubSyncService {
   private readonly defaultModel: (() => Promise<string | undefined>) | undefined
   private readonly analyses = new Map<string, { controller: AbortController; done: Promise<void> }>()
   private readonly ciInFlight = new Set<string>()
+  private readonly stateFile: string | undefined
+  private skipEntries: IssueSkipEntry[] = []
+  private skipSet = new Set<string>()
 
   constructor(options: GitHubSyncServiceOptions) {
     this.host = options.host
@@ -116,6 +124,49 @@ export class GitHubSyncService {
     this.credential = options.credential
     this.analyzer = options.analyzer
     this.defaultModel = options.defaultModel
+    this.stateFile = options.stateFile
+    this.loadSyncState()
+  }
+
+  private loadSyncState(): void {
+    if (this.stateFile === undefined) return
+    try {
+      const parsed = JSON.parse(readFileSync(this.stateFile, 'utf8')) as { skip?: unknown } | null
+      this.skipEntries = normalizeIssueSkipList(parsed?.skip)
+      this.skipSet = issueSkipKeys(this.skipEntries)
+    } catch {
+      this.skipEntries = []
+      this.skipSet = new Set()
+    }
+  }
+
+  private persistSyncState(): void {
+    if (this.stateFile === undefined) return
+    try {
+      mkdirSync(dirname(this.stateFile), { recursive: true })
+      const tmp = this.stateFile + '.' + String(process.pid) + '.tmp'
+      writeFileSync(tmp, JSON.stringify({ version: 1, skip: this.skipEntries }, null, 2), 'utf8')
+      renameSync(tmp, this.stateFile)
+    } catch {
+      // Persistence failure leaves in-memory tombstones active for this process.
+    }
+  }
+
+  isIssueSkipped(owner: string, repository: string, issueNumber: number): boolean {
+    return this.skipSet.has(issueSkipKey(owner, repository, issueNumber))
+  }
+
+  clearIssueSkip(owner: string, repository: string, issueNumber: number): boolean {
+    const key = issueSkipKey(owner, repository, issueNumber)
+    if (!this.skipSet.has(key)) return false
+    this.skipSet.delete(key)
+    this.skipEntries = this.skipEntries.filter(entry => issueSkipKey(entry.owner, entry.repository, entry.issueNumber) !== key)
+    this.persistSyncState()
+    return true
+  }
+
+  skippedIssues(): readonly IssueSkipEntry[] {
+    return [...this.skipEntries]
   }
 
     /** A credential-store read failure must reach the pass's normal missing-credential path. */
@@ -365,8 +416,25 @@ export class GitHubSyncService {
 
     /** Board deletion events keep stale identities from resurrecting cards. */
   handleTaskDeleted(taskId: string): void {
+    let added = false
     for (const [key, value] of [...this.identityIndex]) {
-      if (value === taskId) this.identityIndex.delete(key)
+      if (value !== taskId) continue
+      this.identityIndex.delete(key)
+      const match = /^([^/]+)\/([^#]+)#(\d+)$/.exec(key)
+      if (match === null) continue
+      const issueNumber = Number(match[3])
+      if (!Number.isInteger(issueNumber) || issueNumber <= 0) continue
+      this.skipEntries = addIssueSkip(this.skipEntries, {
+        owner: match[1],
+        repository: match[2],
+        issueNumber,
+        deletedAt: this.now(),
+      })
+      added = true
+    }
+    if (added) {
+      this.skipSet = issueSkipKeys(this.skipEntries)
+      this.persistSyncState()
     }
   }
 
@@ -400,14 +468,22 @@ export class GitHubSyncService {
       const payload = this.payloadOf(next)
       if (remoteState !== undefined && payload !== undefined) {
         const close = reconcileRemoteClose(previous, remoteState)
-        next = {
-          ...next,
-          status: close.status,
-          integrations: {
-            ...next.integrations,
-            github: { ...payload, remoteClose: close.remoteClose },
-          },
-        }
+        const remoteUpdatedAtMs = readTaskGitHubMetadata(next)?.lastRemoteUpdatedAt
+        const localMoveWins = typeof previous.movedAt === 'number'
+          && typeof remoteUpdatedAtMs === 'number'
+          && previous.movedAt > remoteUpdatedAtMs
+          && previous.status !== close.status
+          && previous.status !== 'running'
+        next = localMoveWins
+          ? { ...next, status: previous.status }
+          : {
+            ...next,
+            status: close.status,
+            integrations: {
+              ...next.integrations,
+              github: { ...payload, remoteClose: close.remoteClose },
+            },
+          }
       }
     }
         // Explicit undefined values let the merge clear deactivated, error, and close-cycle fields.
@@ -613,6 +689,9 @@ export class GitHubSyncService {
         }
 
         if (hasInclusion) {
+          if (existing === undefined && this.isIssueSkipped(effective.owner, effective.repository, issue.number)) {
+            continue
+          }
           activeIssueNumbers.add(issue.number)
           if (existing !== undefined) {
             let updated = reconcileIssueWithTask(existing, issue, now, effective)
@@ -817,8 +896,9 @@ export class GitHubSyncService {
     const gh = this.metadataOf(task)
     if (task === undefined || gh === undefined) return
     if (gh.remoteClose?.state === 'deferred' && gh.remoteClose.executionId === execution.id) {
+      const settledColumn: TaskStatus = task.status === 'running' && execution.result === 'succeeded' ? 'review' : task.status
       this.writePayload(taskId, {
-        remoteClose: { state: 'settled', executionId: execution.id, settledStatus: task.status },
+        remoteClose: { state: 'settled', executionId: execution.id, settledStatus: settledColumn },
       })
     }
     const config = this.findRepoConfig(gh.owner, gh.repository)

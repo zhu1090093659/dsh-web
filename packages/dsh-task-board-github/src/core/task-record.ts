@@ -20,6 +20,7 @@ export interface TaskRecord {
   status: TaskStatus
   createdAt: number
   updatedAt: number
+  movedAt?: number
   parentId?: string
     /** A provider pins this through the task draft it creates. */
   workspaceId?: string

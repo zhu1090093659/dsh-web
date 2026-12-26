@@ -1,3 +1,5 @@
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import type { Context, Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 // Type-only import activates the ctx.webServer Context merge.
@@ -343,6 +345,7 @@ function applyImpl(ctx: Context, config?: Config): void {
           setup,
           analyzer,
           defaultModel: () => resolveHostDefaultModel(ctx),
+          stateFile: join(process.env.DSH_HOME !== undefined && process.env.DSH_HOME.trim() !== '' ? process.env.DSH_HOME.trim() : join(homedir(), '.dsh'), 'task-board-github', 'sync-state.json'),
         }))
         return () => { providerLive = false; dispose() }
       }, 'task-board-github: provider registration')

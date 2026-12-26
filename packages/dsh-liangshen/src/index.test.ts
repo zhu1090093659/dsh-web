@@ -262,3 +262,25 @@ describe('workflow toggles and liangshenWorkflow service', () => {
     }
   })
 })
+
+describe('predictionHistoryReference config contract', () => {
+  it('operator gets independent volatile false default and explicit boolean overrides for history reference', () => {
+    // Given: shipped schema defaults, volatile true ref, and plain boolean patches
+    const parsedDefault = Config({})
+    const parsedTrue = Config({ predictionHistoryReference: true })
+    // When: defaults and overrides are resolved alongside promptPrediction
+    const resolvedDefault = resolveConfig(parsedDefault)
+    const resolvedTrue = resolveConfig(parsedTrue)
+    const resolvedVolatile = resolveConfig({ promptPrediction: false, predictionHistoryReference: { get: () => true } })
+    // Then: default is volatile false, independent of promptPrediction, and overrides resolve cleanly
+    expect(DEFAULT_CONFIG.predictionHistoryReference).toBe(false)
+    expect(resolvedDefault.predictionHistoryReference).toBe(false)
+    expect(resolvedDefault.promptPrediction).toBe(false)
+    expect(typeof (parsedDefault.predictionHistoryReference as { get?: unknown }).get).toBe('function')
+    expect((parsedDefault.predictionHistoryReference as { get(): boolean }).get()).toBe(false)
+    expect(resolvedTrue.predictionHistoryReference).toBe(true)
+    expect(resolvedTrue.promptPrediction).toBe(false)
+    expect(resolvedVolatile.predictionHistoryReference).toBe(true)
+    expect(resolvedVolatile.promptPrediction).toBe(false)
+  })
+})

@@ -1,7 +1,9 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  PREDICTION_FEEDBACK_STORAGE_KEY,
   PREDICTION_STORAGE_KEY,
+  PredictionFeedbackStore,
 } from '../src/client/prediction-storage.ts'
 import {
   PREDICTION_CLIENT_ROUTE,
@@ -77,7 +79,7 @@ function makeFakeActions(initial: Partial<FakeEditorState> = {}) {
 interface FetchCallRecord {
   url: string
   init: RequestInit
-  body: { sessionId?: string; draftRev?: number; limit?: number }
+  body: { sessionId?: string; draftRev?: number; limit?: number; feedback?: { adopted: string[]; dismissed: string[] } }
   signal: AbortSignal | undefined
 }
 
@@ -119,6 +121,7 @@ interface HarnessConfig {
   promptPrediction: boolean
   predictionCandidates: number
   predictionModel?: string
+  predictionHistoryReference?: boolean
 }
 
 function makeHarness(options: {
@@ -1444,5 +1447,117 @@ describe('liangshen client prediction controller', () => {
     expect(reentrantResult).toBe(false)
     expect(fakeRe.submitCalls).toHaveLength(1)
     h2.controller.dispose()
+  })
+})
+
+describe('prediction local feedback and history config client contract', () => {
+  it('user dismiss and adopt record workspace feedback without refetch and send bounded same-workspace feedback next turn', async () => {
+    // Given: shared storage with workspace /ws/a and a controller producing visible candidates
+    const backing = makeMemoryStorage()
+    const h = makeHarness({ extraOptions: { storage: backing.storage } })
+    const fake = makeFakeActions()
+    await observePersisted(h, fake, { turn: 1, seq: 10, workingDirectory: '/ws/a' })
+    const group1 = h.controller.getSnapshot().candidates
+    // When: dismissing the visible group then starting a new turn in the same workspace
+    const dismissResult = h.controller.dismiss()
+    await flushMicrotasks()
+    const callsAfterDismiss = h.fetchCalls.length
+    h.respond(() => Promise.resolve(okResponse(['把导出加上CSV选项', '修复导出列宽问题', '补充导出边界测试'])))
+    await observePersisted(h, fake, { turn: 2, seq: 20, workingDirectory: '/ws/a' })
+    const adoptResult = h.controller.adopt(1, { turn: 2, seq: 20 })
+    const fb = new PredictionFeedbackStore({ storage: backing.storage }).select('/ws/a')
+    const turn2Feedback = h.fetchCalls[1]?.body.feedback
+    h.setConfig({ promptPrediction: true, predictionCandidates: 2 })
+    h.controller.refreshConfig()
+    const feedbackAfterConfigChange = new PredictionFeedbackStore({ storage: backing.storage }).select('/ws/a')
+    // Then: dismiss wrote group dismissed tombstone without immediate refetch, adopt recorded only chosen candidate, config change kept feedback
+    expect(dismissResult).toBe(true)
+    expect(group1).toHaveLength(3)
+    expect(callsAfterDismiss).toBe(1)
+    expect(h.fetchCalls).toHaveLength(2)
+    expect(turn2Feedback?.adopted).toEqual([])
+    expect(turn2Feedback?.dismissed).toHaveLength(3)
+    expect(turn2Feedback?.dismissed).toEqual(expect.arrayContaining([...group1]))
+    expect(turn2Feedback?.adopted.length ?? 0).toBeLessThanOrEqual(4)
+    expect((turn2Feedback?.dismissed ?? []).every(item => item.length <= 200)).toBe(true)
+    expect(adoptResult).toBe(true)
+    expect(fake.submitCalls).toEqual(['修复导出列宽问题'])
+    expect(fb.adopted).toEqual(['修复导出列宽问题'])
+    expect(fb.dismissed).not.toContain('把导出加上CSV选项')
+    expect(fb.dismissed).not.toContain('补充导出边界测试')
+    expect(diskRecordOf(backing, 's1')).toBeUndefined()
+    expect(feedbackAfterConfigChange.adopted).toEqual(['修复导出列宽问题'])
+    expect(backing.map.has(PREDICTION_FEEDBACK_STORAGE_KEY)).toBe(true)
+    h.controller.dispose()
+  })
+
+  it('user never sends or records cross-workspace or missing-workspace feedback and never breaks v1 candidate storage', async () => {
+    // Given: pre-existing /ws/a feedback in a shared localStorage backing
+    const backingB = makeMemoryStorage()
+    const backingNone = makeMemoryStorage()
+    new PredictionFeedbackStore({ storage: backingB.storage }).recordAdopted('/ws/a', 's-other', '工作区A专属历史候选')
+    new PredictionFeedbackStore({ storage: backingNone.storage }).recordAdopted('/ws/a', 's-other', '工作区A专属历史候选')
+    const hB = makeHarness({ extraOptions: { storage: backingB.storage } })
+    const hNone = makeHarness({ extraOptions: { storage: backingNone.storage } })
+    const fakeB = makeFakeActions()
+    const fakeNone = makeFakeActions()
+    // When: predicting and adopting in /ws/b and with unknown workspace
+    await observePersisted(hB, fakeB, { sessionId: 's-b', turn: 1, seq: 10, workingDirectory: '/ws/b' })
+    await observePersisted(hNone, fakeNone, { sessionId: 's-none', turn: 1, seq: 10, workingDirectory: undefined })
+    const noneBody = hNone.fetchCalls[0]?.body
+    const adoptNone = hNone.controller.adopt(0)
+    // Then: /ws/b receives empty feedback, missing workspace omits feedback and records nothing, v1 candidate records still persist
+    expect(hB.fetchCalls[0]?.body.feedback).toEqual({ adopted: [], dismissed: [] })
+    expect(noneBody !== undefined && Object.hasOwn(noneBody, 'feedback')).toBe(false)
+    expect(adoptNone).toBe(true)
+    expect(new PredictionFeedbackStore({ storage: backingNone.storage }).list()).toHaveLength(1)
+    expect(diskRecordOf(backingNone, 's-none')?.consumed).toBe(true)
+    expect(diskRecordOf(backingB, 's-b')?.visible).toBe(true)
+    hB.controller.dispose()
+    hNone.controller.dispose()
+  })
+
+  it('user toggling historyReference invalidates candidates after hydration while same-config reload and first-ready restore with zero POST', async () => {
+    // Given: stored candidates produced with historyReference false
+    const backing = makeMemoryStorage()
+    const h1 = makeHarness({ config: { promptPrediction: true, predictionCandidates: 3, predictionHistoryReference: false }, extraOptions: { storage: backing.storage } })
+    const fake1 = makeFakeActions()
+    await observePersisted(h1, fake1, { turn: 1, seq: 10, workingDirectory: '/ws/a' })
+    const savedSig = diskRecordOf(backing, 's1')?.signature
+    const initialCallsH1 = h1.fetchCalls.length
+    // When: reloading with same config, then toggling historyReference to true inside the hydrated controller
+    const hReload = makeHarness({ config: { promptPrediction: true, predictionCandidates: 3, predictionHistoryReference: false }, extraOptions: { storage: backing.storage } })
+    const fakeReload = makeFakeActions()
+    await observePersisted(hReload, fakeReload, { turn: 1, seq: 10, workingDirectory: '/ws/a' })
+    const reloadCalls = hReload.fetchCalls.length
+    const reloadVisible = hReload.controller.getSnapshot().visible
+    h1.setConfig({ promptPrediction: true, predictionCandidates: 3, predictionHistoryReference: true })
+    h1.controller.refreshConfig()
+    await flushMicrotasks()
+    const sigAfterToggle = diskRecordOf(backing, 's1')?.signature
+    // Given: a separate unready controller seeing default false before hydration completes
+    let ready = false
+    const hHyd = makeHarness({ config: { promptPrediction: false, predictionCandidates: 3, predictionHistoryReference: false }, extraOptions: { storage: backing.storage, isConfigReady: () => ready } })
+    const fakeHyd = makeFakeActions()
+    hHyd.controller.observe(facts({ turn: 1, seq: 10, draftRev: fakeHyd.state.draftRev }), fakeHyd.actions, 'hyd-pre')
+    await flushMicrotasks()
+    const callsBeforeReady = hHyd.fetchCalls.length
+    ready = true
+    hHyd.setConfig({ promptPrediction: true, predictionCandidates: 3, predictionHistoryReference: true })
+    hHyd.controller.refreshConfig()
+    await flushMicrotasks()
+    // Then: reload restored 0 POST, toggle sent a new POST with changed signature, and first-ready hydration restored without clearing or POST
+    expect(initialCallsH1).toBe(1)
+    expect(savedSig?.endsWith('|0')).toBe(true)
+    expect(reloadCalls).toBe(0)
+    expect(reloadVisible).toBe(true)
+    expect(h1.fetchCalls).toHaveLength(2)
+    expect(sigAfterToggle?.endsWith('|1')).toBe(true)
+    expect(callsBeforeReady).toBe(0)
+    expect(hHyd.fetchCalls).toHaveLength(0)
+    expect(hHyd.controller.getSnapshot().visible).toBe(true)
+    h1.controller.dispose()
+    hReload.controller.dispose()
+    hHyd.controller.dispose()
   })
 })

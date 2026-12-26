@@ -38,6 +38,8 @@ export const ru: Record<string, string> = {
   'settings.planApprovalGateHint': 'Блокирует запись и делегирование до утверждения плана. После отключения запреты для делегированных вызовов и пустого ожидания активных субагентов сохраняются.',
   'settings.promptPrediction': 'Предсказание следующей команды',
   'settings.promptPredictionHint': 'После завершения ответа предлагает варианты следующей команды для пустого поля ввода. По умолчанию выключено.',
+  'settings.predictionHistoryReference': 'Опора на историю сессий',
+  'settings.predictionHistoryReferenceHint': 'Ищет релевантные фрагменты в прошлых сессиях той же рабочей директории для подсказок. По умолчанию выключено, независимо от переключателя предсказания; текущая сессия приоритетнее.',
   'settings.promptEnhancement': 'Улучшение Prompt',
   'settings.promptEnhancementHint': 'Показывает улучшенный вариант введённого Prompt для предварительного просмотра. По умолчанию выключено.',
   'settings.predictionCandidates': 'Число вариантов предсказания',

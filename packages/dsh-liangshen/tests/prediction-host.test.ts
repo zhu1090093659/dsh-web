@@ -23,8 +23,11 @@ import {
   createPredictionModelCatalogRoute,
   createPredictionRoute,
   installPredictionHost,
+  type PredictionHostOptions,
   type PredictionLlmLike,
   type PredictionSessionLike,
+  type PredictionSessionQueryHitLike,
+  type PredictionSessionQueryLike,
 } from '../src/host/prediction.ts'
 
 class FakeSession implements PredictionSessionLike {
@@ -36,7 +39,7 @@ class FakeSession implements PredictionSessionLike {
     { role: 'assistant', content: [{ type: 'text', text: '缓存模块已实现，下一步可以补单元测试。' }] },
   ]
   routeConfig: { provider?: string; model?: string } | undefined = { provider: 'deepseek', model: 'deepseek-chat' }
-  header: { agentPreset?: string } = { agentPreset: 'liangshen' }
+  header: { agentPreset?: string; cwd?: string } = { agentPreset: 'liangshen', cwd: '/ws/a' }
   projectionValues: { modelSelection?: unknown } | undefined
 
   constructor(id: string, closedTurn = true) {
@@ -174,17 +177,20 @@ function makeController(
   config: Partial<PredictionConfig> = {},
   timeoutMs?: number,
   catalogTimeoutMs?: number,
+  extras: Partial<Pick<PredictionHostOptions, 'getSessionQuery' | 'historyTimeoutMs'>> = {},
 ) {
   const resolved: PredictionConfig = {
     promptPrediction: config.promptPrediction ?? true,
     predictionCandidates: config.predictionCandidates ?? 3,
     predictionModel: config.predictionModel ?? '',
+    predictionHistoryReference: config.predictionHistoryReference ?? false,
   }
   return new PredictionHostController(() => resolved, {
     getSession: id => sessions.find(session => session.id === id),
     getLlm: () => llm,
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
     ...(catalogTimeoutMs === undefined ? {} : { catalogTimeoutMs }),
+    ...extras,
   })
 }
 
@@ -1028,5 +1034,234 @@ describe('liangshen host prediction module', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+class FakeSessionQuery implements PredictionSessionQueryLike {
+  readonly calls: Array<{ request: Parameters<PredictionSessionQueryLike["searchSessions"]>[0]; signal?: AbortSignal }> = []
+  hits: PredictionSessionQueryHitLike[] = []
+  error: unknown
+  hang = false
+  async searchSessions(
+    request: Parameters<PredictionSessionQueryLike["searchSessions"]>[0],
+    exec?: Parameters<PredictionSessionQueryLike["searchSessions"]>[1],
+  ): Promise<{ items: readonly PredictionSessionQueryHitLike[] }> {
+    this.calls.push({ request, ...(exec?.signal === undefined ? {} : { signal: exec.signal }) })
+    if (this.hang) return new Promise<never>(() => {})
+    if (this.error !== undefined) throw this.error
+    return { items: this.hits }
+  }
+}
+
+function lastPromptUserText(llm: FakeLlm): string {
+  const last = llm.streamOptions[llm.streamOptions.length - 1]
+  const msg = last?.messages[0]
+  if (msg === undefined || !Array.isArray(msg.content)) return ''
+  return (msg.content as Array<{ type?: string; text?: string }>).filter(b => b.type === 'text' && typeof b.text === 'string').map(b => b.text).join('\n')
+}
+
+describe('prediction history reference host contract', () => {
+  it('user history reference defaults false and performs zero sessionQuery access or search when off or prediction disabled', async () => {
+    // Given: config defaults omitting history reference, an enabled history flag with promptPrediction off, and a counting service getter
+    expect(DEFAULT_CONFIG.predictionHistoryReference).toBe(false)
+    expect(resolveConfig(Config({})).predictionHistoryReference).toBe(false)
+    const session = new FakeSession('s1')
+    session.header = { agentPreset: 'liangshen', cwd: '/ws/a' }
+    const sq = new FakeSessionQuery()
+    let getSessionQueryCalls = 0
+    const getSessionQuery = (): PredictionSessionQueryLike => { getSessionQueryCalls += 1; return sq }
+    const llmOff = new FakeLlm()
+    const offController = makeController([session], llmOff, { promptPrediction: true }, undefined, undefined, { getSessionQuery })
+    const llmDisabled = new FakeLlm()
+    const disabledController = new PredictionHostController(() => ({ promptPrediction: false, predictionCandidates: 3, predictionModel: '', predictionHistoryReference: true }), {
+      getSession: () => session,
+      getLlm: () => llmDisabled,
+      getSessionQuery,
+    })
+    // When: predicting with history off by default, and with history on but master promptPrediction off
+    const offResult = await offController.predict({ sessionId: 's1', draftRev: 0 })
+    const disabledResult = await disabledController.predict({ sessionId: 's1', draftRev: 0 })
+    // Then: normal candidates still predict from current session with zero sessionQuery acquisition/search, and master-off sends nothing
+    expect(offResult).toHaveLength(3)
+    expect(getSessionQueryCalls).toBe(0)
+    expect(sq.calls).toHaveLength(0)
+    expect(lastPromptUserText(llmOff)).not.toContain('[HISTORY ')
+    expect(disabledResult).toEqual([])
+    expect(llmDisabled.prepareCalls).toHaveLength(0)
+    offController.dispose()
+    disabledController.dispose()
+  })
+
+  it('user history search applies cwd filter and defense-in-depth exclusions within 3x400/1200/600/3s budgets', async () => {
+    // Given: a current session in /ws/a and a corpus of foreign, current, subagent/side/rewind, tool, reminder, secret, and valid hits
+    const session = new FakeSession('s1')
+    session.header = { agentPreset: 'liangshen', cwd: '/ws/a' }
+    session.messages = [
+      { role: 'user', source: { kind: 'system-prompt' }, content: [{ type: 'text', text: 'HIDDEN_SYSTEM_QUERY_MARK' }] },
+      { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '当前订单需求 ' + '改'.repeat(700) }] },
+      { role: 'assistant', content: [{ type: 'text', text: '已修改部分逻辑' }] },
+    ]
+    const hit = (id: string, extra: Record<string, unknown>, type: string, snippet: string): PredictionSessionQueryHitLike => ({
+      header: { id, cwd: '/ws/a', ...extra },
+      bestMatch: { type, snippet },
+    })
+    const sq = new FakeSessionQuery()
+    sq.hits = [
+      hit('s1', {}, 'user/message', 'CUR_SESSION_MARK'),
+      { header: { id: 'foreign-cwd', cwd: '/ws/other' }, bestMatch: { type: 'user/message', snippet: 'FOREIGN_CWD_MARK' } },
+      hit('sub', { origin: 'subagent' }, 'user/message', 'SUBAGENT_MARK'),
+      hit('side', { origin: 'side' }, 'user/message', 'SIDE_MARK'),
+      hit('rew', { origin: 'rewind' }, 'user/message', 'REWIND_MARK'),
+      hit('deep', { delegationDepth: 2 }, 'user/message', 'DEPTH_MARK'),
+      hit('tool-ev', {}, 'tool/result', 'TOOL_RESULT_MARK'),
+      { header: { id: 'shadowed-ev', cwd: '/ws/a' }, bestMatch: { type: 'user/message', surface: 'shadowed', snippet: 'SHADOWED_MARK' } },
+      hit('rem', {}, 'user/message', '<system-reminder>REMINDER_MARK</system-reminder>'),
+      hit('tc', {}, 'user/message', '<tool-catalog>TOOLCAT_MARK</tool-catalog>'),
+      hit('sec1', {}, 'user/message', 'api_key=sk-live1234567890abcdef SECRET_KEY_MARK'),
+      hit('sec2', {}, 'assistant/message', 'Authorization Bearer abcdefghijklmnop1234 BEARER_SECRET_MARK'),
+      hit('sec3', {}, 'user/message', 'password: supersecretpass99 PASSWORD_MARK'),
+      hit('empty', {}, 'user/message', '   '),
+      hit('valid-1', {}, 'user/message', 'HIST_VALID_ONE ' + '偏'.repeat(500)),
+      hit('valid-2', {}, 'assistant/message', 'HIST_VALID_TWO ' + '好'.repeat(500)),
+      hit('valid-3', {}, 'user/message', 'HIST_VALID_THREE ' + '稳'.repeat(500)),
+      hit('valid-4', {}, 'user/message', 'HIST_VALID_FOUR'),
+    ]
+    const llm = new FakeLlm()
+    const controller = makeController([session], llm, { promptPrediction: true, predictionHistoryReference: true }, undefined, undefined, { getSessionQuery: () => sq })
+    // When: predict runs with history reference enabled
+    const result = await controller.predict({ sessionId: 's1', draftRev: 0 })
+    // Then: candidates return, search uses bounded cwd/type/limit/query<=600, and only 3 bounded clean same-workspace snippets enter prompt
+    expect(result).toHaveLength(3)
+    expect(sq.calls).toHaveLength(1)
+    const req = sq.calls[0]?.request
+    expect(req?.sessionFilters).toEqual([{ kind: 'cwd', values: ['/ws/a'] }])
+    expect(req?.eventFilters).toEqual([{ kind: 'type', values: ['user/message', 'assistant/message'] }])
+    expect(req?.limit).toBeLessThanOrEqual(10)
+    expect(req?.query.length).toBeLessThanOrEqual(600)
+    expect(req?.query).not.toContain('HIDDEN_SYSTEM_QUERY_MARK')
+    expect(sq.calls[0]?.signal?.aborted).toBe(false)
+    const promptText = lastPromptUserText(llm)
+    expect(promptText).toContain('HIST_VALID_ONE')
+    expect(promptText).toContain('HIST_VALID_TWO')
+    expect(promptText).toContain('HIST_VALID_THREE')
+    expect(promptText).not.toContain('HIST_VALID_FOUR')
+    for (const forbidden of ['CUR_SESSION_MARK', 'FOREIGN_CWD_MARK', 'SUBAGENT_MARK', 'SIDE_MARK', 'REWIND_MARK', 'DEPTH_MARK', 'TOOL_RESULT_MARK', 'SHADOWED_MARK', 'REMINDER_MARK', 'TOOLCAT_MARK', 'SECRET_KEY_MARK', 'BEARER_SECRET_MARK', 'PASSWORD_MARK']) {
+      expect(promptText).not.toContain(forbidden)
+    }
+    const historyLines = promptText.split('\n').filter(line => line.startsWith('[HISTORY '))
+    expect(historyLines).toHaveLength(3)
+    for (const line of historyLines) expect(line.replace(/^\[HISTORY \d+\] /, '').length).toBeLessThanOrEqual(400)
+    expect(historyLines.reduce((sum, line) => sum + line.replace(/^\[HISTORY \d+\] /, '').length, 0)).toBeLessThanOrEqual(1_200)
+    controller.dispose()
+  })
+
+  it('user history fails closed without cwd or service and falls back on error, timeout, and empty results', async () => {
+    // Given: missing cwd, missing service, throwing search, hanging search, and empty hits
+    const noCwd = new FakeSession('s1')
+    noCwd.header = { agentPreset: 'liangshen' }
+    const sqNoCwd = new FakeSessionQuery()
+    let noCwdGetterCalls = 0
+    const cNoCwd = makeController([noCwd], new FakeLlm(), { predictionHistoryReference: true }, undefined, undefined, {
+      getSessionQuery: () => { noCwdGetterCalls += 1; return sqNoCwd },
+    })
+    const normalSession = new FakeSession('s1')
+    normalSession.header = { agentPreset: 'liangshen', cwd: '/ws/a' }
+    const cNoService = makeController([normalSession], new FakeLlm(), { predictionHistoryReference: true }, undefined, undefined, { getSessionQuery: () => undefined })
+    const sqErr = new FakeSessionQuery()
+    sqErr.error = new Error('index unavailable')
+    sqErr.hits = []
+    const llmErr = new FakeLlm()
+    const cErr = makeController([normalSession], llmErr, { predictionHistoryReference: true }, undefined, undefined, { getSessionQuery: () => sqErr })
+    const sqEmpty = new FakeSessionQuery()
+    const llmEmpty = new FakeLlm()
+    const cEmpty = makeController([normalSession], llmEmpty, { predictionHistoryReference: true }, undefined, undefined, { getSessionQuery: () => sqEmpty })
+    // When: predicting across all failure/fallback shapes
+    const rNoCwd = await cNoCwd.predict({ sessionId: 's1', draftRev: 0 })
+    const rNoService = await cNoService.predict({ sessionId: 's1', draftRev: 0 })
+    const rErr = await cErr.predict({ sessionId: 's1', draftRev: 0 })
+    const rEmpty = await cEmpty.predict({ sessionId: 's1', draftRev: 0 })
+    // Then: all return current-session candidates with no history prompt section and missing cwd never touches sessionQuery
+    expect([rNoCwd, rNoService, rErr, rEmpty].map(items => items.length)).toEqual([3, 3, 3, 3])
+    expect(noCwdGetterCalls).toBe(0)
+    expect(sqNoCwd.calls).toHaveLength(0)
+    for (const l of [llmErr, llmEmpty]) expect(lastPromptUserText(l)).not.toContain('[HISTORY ')
+    cNoCwd.dispose(); cNoService.dispose(); cErr.dispose(); cEmpty.dispose()
+  })
+
+  it('user history search obeys at most 3s budget under fake timers and prediction abort signal', async () => {
+    // Given: fake timers, a hanging searchSessions that never resolves on its own, and an oversized requested history timeout
+    vi.useFakeTimers()
+    try {
+      const session = new FakeSession('s1')
+      session.header = { agentPreset: 'liangshen', cwd: '/ws/a' }
+      const sq = new FakeSessionQuery()
+      sq.hang = true
+      sq.hits = []
+      const llm = new FakeLlm()
+      const controller = makeController([session], llm, { predictionHistoryReference: true }, undefined, undefined, { getSessionQuery: () => sq, historyTimeoutMs: 60_000 })
+      // When: advancing time past 3 seconds while the provider ignores abort
+      const pending = controller.predict({ sessionId: 's1', draftRev: 0 })
+      await vi.advanceTimersByTimeAsync(3_005)
+      const result = await pending
+      // Then: history timed out at the 3s ceiling and prediction still returned current-session candidates
+      expect(result).toHaveLength(3)
+      expect(llm.prepareCalls).toHaveLength(1)
+      expect(lastPromptUserText(llm)).not.toContain('[HISTORY ')
+      expect(sq.calls).toHaveLength(1)
+      controller.dispose()
+
+      const abortSession = new FakeSession('s-abort')
+      abortSession.header = { agentPreset: 'liangshen', cwd: '/ws/a' }
+      const sqAbort = new FakeSessionQuery()
+      sqAbort.hang = true
+      const llmAbort = new FakeLlm()
+      const cAbort = makeController([abortSession], llmAbort, { predictionHistoryReference: true }, undefined, undefined, { getSessionQuery: () => sqAbort })
+      const abortPending = cAbort.predict({ sessionId: 's-abort', draftRev: 0 })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(sqAbort.calls).toHaveLength(1)
+      cAbort.cancelSession('s-abort')
+      await vi.advanceTimersByTimeAsync(0)
+      const abortResult = await abortPending
+      expect(abortResult).toEqual([])
+      expect(llmAbort.prepareCalls).toHaveLength(0)
+      expect(sqAbort.calls[0]?.signal?.aborted).toBe(true)
+      cAbort.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('user HTTP route keeps history snippets and feedback out of browser payloads and rejects malformed feedback with 400', async () => {
+    // Given: a host controller with history on, sensitive history snippets, and local feedback sent in POST
+    const session = new FakeSession('s1')
+    session.header = { agentPreset: 'liangshen', cwd: '/ws/a' }
+    const sq = new FakeSessionQuery()
+    sq.hits = [{ header: { id: 'h1', cwd: '/ws/a' }, bestMatch: { type: 'user/message', snippet: 'HISTORY_SECRET_SNIPPET_QQQ' } }]
+    const llm = new FakeLlm()
+    const controller = makeController([session], llm, { predictionHistoryReference: true }, undefined, undefined, { getSessionQuery: () => sq })
+    const route = createPredictionRoute(controller)
+    const pair = fakeReqRes({
+      sessionId: 's1',
+      draftRev: 4,
+      feedback: { adopted: ['ADOPTED_FEEDBACK_MARK_XYZ'], dismissed: ['DISMISSED_FEEDBACK_MARK_XYZ'] },
+    })
+    const badPair = fakeReqRes({ sessionId: 's1', draftRev: 4, feedback: { adopted: ['1', '2', '3', '4', '5'], dismissed: [] } })
+    // When: sending valid and invalid feedback over the authenticated route
+    await route.handler?.(pair.reqRaw, pair.resRaw)
+    await route.handler?.(badPair.reqRaw, badPair.resRaw)
+    // Then: browser payload carries candidates only while Host prompt sees feedback and history; invalid feedback gets 400 without LLM call
+    expect(pair.res.statusCode).toBe(200)
+    expect(pair.res.json()).toEqual({ ok: true, candidates: ['补充单元测试', '运行测试验证缓存', '检查边界条件'] })
+    expect(pair.res.bodyText).not.toContain('HISTORY_SECRET_SNIPPET_QQQ')
+    expect(pair.res.bodyText).not.toContain('ADOPTED_FEEDBACK_MARK_XYZ')
+    expect(pair.res.bodyText).not.toContain('DISMISSED_FEEDBACK_MARK_XYZ')
+    expect(badPair.res.statusCode).toBe(400)
+    expect(badPair.res.json()).toEqual({ ok: false, error: 'invalid_request' })
+    expect(llm.prepareCalls).toHaveLength(1)
+    const promptText = lastPromptUserText(llm)
+    expect(promptText).toContain('HISTORY_SECRET_SNIPPET_QQQ')
+    expect(promptText).toContain('ADOPTED_FEEDBACK_MARK_XYZ')
+    expect(promptText).toContain('DISMISSED_FEEDBACK_MARK_XYZ')
+    controller.dispose()
   })
 })

@@ -71,6 +71,7 @@ export function PredictionTurnTail(props: PredictionTurnTailProps) {
   const modelSelection = typeof useProjection === 'function' ? useProjection('modelSelection') : undefined
   const sessionProjectionModel = (session as unknown as { projectionValues?: { modelSelection?: unknown } } | undefined)?.projectionValues?.modelSelection
   const sessionModel = modelSelectionNextRoute(modelSelection) ?? modelSelectionNextRoute(sessionProjectionModel)
+  const workingDirectory = session?.cwd
   const canPredict = prediction.canPredict(currentSessionId, projectedPreset)
   const subagentMode = session?.subagent === null || session?.subagent === undefined
     ? null
@@ -102,6 +103,7 @@ export function PredictionTurnTail(props: PredictionTurnTailProps) {
       ...(turnEndReason === undefined ? {} : { turnEndReason }),
       closingTextPresent,
       ...(sessionModel === undefined ? {} : { sessionModel }),
+      ...(workingDirectory === undefined ? {} : { workingDirectory }),
     }, inputActions, observerId)
   }, [
     prediction,
@@ -122,6 +124,7 @@ export function PredictionTurnTail(props: PredictionTurnTailProps) {
     turnEndReason,
     closingTextPresent,
     sessionModel,
+    workingDirectory,
     inputActions,
     observerId,
   ])

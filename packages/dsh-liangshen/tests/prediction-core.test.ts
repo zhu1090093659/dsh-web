@@ -15,8 +15,10 @@ import {
   PREDICTION_MODEL_MAX_LENGTH,
   PREDICTION_MODEL_PROVIDER_MAX_CHARS,
   PREDICTION_ROUTE_PATH,
+  PREDICTION_HISTORY_QUERY_MAX_CHARS,
   buildPredictionContext,
   buildPredictionPrompt,
+  buildPredictionQuery,
   clampCandidateCount,
   hasAssistantReplyText,
   hasClosingAssistantText,
@@ -25,6 +27,7 @@ import {
   normalizePredictionConfig,
   normalizePredictionModelOptions,
   parsePredictionModelCatalogBody,
+  parsePredictionFeedback,
   parsePredictionModelRoute,
   parsePredictionRequestBody,
   parsePredictionResponse,
@@ -48,11 +51,11 @@ describe('core prediction protocol and parsing', () => {
     // When: limits are normalized independently
     const clampedValues = [-5, 0, 1, 2, 3, 4, Number.NaN, '3', undefined].map(clampCandidateCount)
     // Then: defaults and bounds follow the frozen 1..3 contract with default 3
-    expect(fallback).toEqual({ promptPrediction: false, predictionCandidates: PREDICTION_DEFAULT_CANDIDATES, predictionModel: '' })
-    expect(outOfRangeHigh).toEqual({ promptPrediction: true, predictionCandidates: 3, predictionModel: '' })
-    expect(outOfRangeLow).toEqual({ promptPrediction: true, predictionCandidates: 1, predictionModel: '' })
-    expect(fractional).toEqual({ promptPrediction: true, predictionCandidates: 2, predictionModel: '' })
-    expect(volatile).toEqual({ promptPrediction: true, predictionCandidates: 2, predictionModel: '' })
+    expect(fallback).toEqual({ promptPrediction: false, predictionCandidates: PREDICTION_DEFAULT_CANDIDATES, predictionModel: '', predictionHistoryReference: false })
+    expect(outOfRangeHigh).toEqual({ promptPrediction: true, predictionCandidates: 3, predictionModel: '', predictionHistoryReference: false })
+    expect(outOfRangeLow).toEqual({ promptPrediction: true, predictionCandidates: 1, predictionModel: '', predictionHistoryReference: false })
+    expect(fractional).toEqual({ promptPrediction: true, predictionCandidates: 2, predictionModel: '', predictionHistoryReference: false })
+    expect(volatile).toEqual({ promptPrediction: true, predictionCandidates: 2, predictionModel: '', predictionHistoryReference: false })
     expect(clampedValues).toEqual([1, 1, 1, 2, 3, 3, 3, 3, 3])
   })
 
@@ -368,5 +371,115 @@ describe('core prediction protocol and parsing', () => {
     expect(readTurnEndReason(undefined)).toBeUndefined()
     expect(closingChecks).toEqual([false, false, false, false, false, true, true])
     expect(contextChecks).toEqual([false, false, false, true, true])
+  })
+})
+
+describe('prediction history reference and local feedback core contract', () => {
+  it('user normalizes predictionHistoryReference default false independently of promptPrediction', () => {
+    // Given: missing, volatile true, promptPrediction off, and non-boolean history reference inputs
+    const omitted = normalizePredictionConfig({ promptPrediction: true, predictionCandidates: 3 })
+    const independent = normalizePredictionConfig({ promptPrediction: false, predictionHistoryReference: { get: () => true } })
+    const nonBoolean = normalizePredictionConfig({ promptPrediction: true, predictionHistoryReference: 'true' })
+    // When: defaults and normalization values are read
+    // Then: missing or non-boolean defaults to false and volatile true stays independent of promptPrediction false
+    expect(omitted.predictionHistoryReference).toBe(false)
+    expect(independent).toEqual({ promptPrediction: false, predictionCandidates: 3, predictionModel: '', predictionHistoryReference: true })
+    expect(nonBoolean.predictionHistoryReference).toBe(false)
+  })
+
+  it('user filters non-human user injections out of context and query while keeping source.kind user and legacy plain text', () => {
+    // Given: a transcript mixing real UI user messages, legacy human text, assistant text, and injected context blocks
+    const messages: unknown[] = [
+      { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '请帮我重构登录模块接口' }] },
+      { role: 'system', content: [{ type: 'text', text: 'SYSTEM_ROLE_SHOULD_DROP' }] },
+      { role: 'user', source: { kind: 'system-prompt' }, content: [{ type: 'text', text: 'SYSTEM_PROMPT_INJECT' }] },
+      { role: 'user', source: { kind: 'tool-registry', form: 'catalog' }, content: [{ type: 'text', text: 'TOOL_CATALOG_INJECT' }] },
+      { role: 'user', content: [{ type: 'text', text: '<system-reminder>LEGACY_REMINDER_BODY</system-reminder>' }] },
+      { role: 'user', content: [{ type: 'text', text: '<agent-instructions>AGENT_MD_BODY</agent-instructions>' }] },
+      { role: 'user', content: [{ type: 'text', text: 'Tool catalog\nTOOL_LIST_LEGACY_BODY' }] },
+      { role: 'user', content: [{ type: 'text', text: '<available_skills>SKILL_CATALOG_BODY</available_skills>' }] },
+      { role: 'user', content: [{ type: 'text', text: 'Generate a concise session title for this conversation SESSION_TITLE_BODY' }] },
+      { role: 'user', source: { kind: 'skill-invocation', form: 'instructions' }, content: [{ type: 'text', text: 'SKILL_INSTRUCTIONS_BODY' }] },
+      { role: 'user', source: { kind: 'user-question-reply' }, content: [{ type: 'text', text: 'QUESTION_REPLY_BODY' }] },
+      { role: 'user', content: [{ type: 'text', text: '旧版普通用户追问：把超时改为 30 秒' }] },
+      { role: 'assistant', content: [{ type: 'text', text: '已完成登录模块接口梳理' }] },
+    ]
+    // When: context and history query are built
+    const items = buildPredictionContext(messages)
+    const query = buildPredictionQuery(items)
+    const queryWithSystemOnly = buildPredictionQuery(buildPredictionContext([
+      { role: 'user', source: { kind: 'system-prompt' }, content: [{ type: 'text', text: 'ONLY_INJECTED_SYSTEM' }] },
+    ]))
+    // Then: only genuine human user texts and assistant text remain and query carries no injected content within 600 chars
+    const texts = items.map(item => item.text)
+    expect(texts).toEqual(['请帮我重构登录模块接口', '旧版普通用户追问：把超时改为 30 秒', '已完成登录模块接口梳理'])
+    expect(query).toContain('请帮我重构登录模块接口')
+    expect(query).toContain('30 秒')
+    for (const marker of ['SYSTEM', 'TOOL_', 'REMINDER', 'AGENT_MD', 'SKILL_', 'session title', 'QUESTION_REPLY']) {
+      expect(query).not.toContain(marker)
+    }
+    expect(query.length).toBeLessThanOrEqual(PREDICTION_HISTORY_QUERY_MAX_CHARS)
+    expect(queryWithSystemOnly).toBe('')
+    expect(buildPredictionQuery([{ role: 'user', text: 'q'.repeat(800) }]).length).toBeLessThanOrEqual(PREDICTION_HISTORY_QUERY_MAX_CHARS)
+  })
+
+  it('user prompt suppresses generic padding and puts current transcript above soft history and feedback weights', () => {
+    // Given: a focused coding transcript plus bounded history snippets and local feedback signals
+    const items = [
+      { role: 'user' as const, text: '给订单导出加上按月份筛选' },
+      { role: 'assistant' as const, text: '月份筛选参数已接入导出接口' },
+    ]
+    const plain = buildPredictionPrompt(items, 3)
+    const enriched = buildPredictionPrompt(items, 3, {
+      historySnippets: ['过去用户喜欢简体中文回答', ...Array.from({ length: 5 }, (_, i) => 'EXTRA_' + String(i) + 'z'.repeat(500))],
+      feedback: { adopted: ['把筛选条件加到导出弹窗'], dismissed: ['运行测试'] },
+    })
+    // When: inspecting system and user prompt text
+    const historyLines = enriched.userText.split('\n').filter(line => line.startsWith('[HISTORY '))
+    // Then: baseline forbids generic padding and repetition, references are bounded, soft, and ranked below current transcript
+    expect(plain.system).toContain('Never pad to reach 3 items')
+    expect(plain.system).toContain('generic filler')
+    expect(plain.system).toContain('never repeat tasks already completed')
+    expect(plain.system).toContain('fewer items or {"candidates":[]}')
+    expect(plain.system).toContain('current session transcript is authoritative and takes priority')
+    expect(plain.userText).not.toContain('[HISTORY ')
+    expect(plain.userText).not.toContain('adopted examples')
+    expect(enriched.system).toContain('weak references for task context and user preferences only')
+    expect(enriched.system).toContain('never copy stale details')
+    expect(enriched.system).toContain('soft weight only')
+    expect(enriched.system).toContain('never copy feedback verbatim')
+    expect(enriched.userText).toContain('过去用户喜欢简体中文回答')
+    expect(enriched.userText).toContain('把筛选条件加到导出弹窗')
+    expect(enriched.userText).toContain('运行测试')
+    expect(historyLines).toHaveLength(3)
+    for (const line of historyLines) expect(line.replace(/^\[HISTORY \d+\] /, '').length).toBeLessThanOrEqual(400)
+    const historyChars = historyLines.reduce((sum, line) => sum + line.replace(/^\[HISTORY \d+\] /, '').length, 0)
+    expect(historyChars).toBeLessThanOrEqual(1_200)
+    expect(enriched.userText.indexOf('给订单导出加上按月份筛选')).toBeLessThan(enriched.userText.indexOf('[HISTORY 1]'))
+  })
+
+  it('user strictly validates optional feedback request fields and rejects oversized or malformed payloads', () => {
+    // Given: valid optional/absent feedback and a matrix of boundary violations
+    const absent = parsePredictionRequestBody({ sessionId: 's1', draftRev: 0 })
+    const valid = parsePredictionRequestBody({ sessionId: 's1', draftRev: 0, feedback: { adopted: ['好'.repeat(200)], dismissed: ['跳过这条'] } })
+    const badBodies: unknown[] = [
+      { sessionId: 's1', draftRev: 0, feedback: { adopted: ['1', '2', '3', '4', '5'], dismissed: [] } },
+      { sessionId: 's1', draftRev: 0, feedback: { adopted: [], dismissed: ['1', '2', '3', '4', '5'] } },
+      { sessionId: 's1', draftRev: 0, feedback: { adopted: ['x'.repeat(201)], dismissed: [] } },
+      { sessionId: 's1', draftRev: 0, feedback: { adopted: ['   '], dismissed: [] } },
+      { sessionId: 's1', draftRev: 0, feedback: { adopted: ['bad\nline'], dismissed: [] } },
+      { sessionId: 's1', draftRev: 0, feedback: { adopted: 'not-array', dismissed: [] } },
+      { sessionId: 's1', draftRev: 0, feedback: { adopted: [] } },
+      { sessionId: 's1', draftRev: 0, feedback: { adopted: [], dismissed: [], extra: true } },
+      { sessionId: 's1', draftRev: 0, feedback: null },
+      { sessionId: 's1', draftRev: 0, feedback: [] },
+    ]
+    // When: every candidate body passes through strict parser and feedback parser
+    const results = badBodies.map(body => parsePredictionRequestBody(body))
+    // Then: absent stays optional, valid round-trips detached, and every invalid variant is rejected
+    expect(absent).toEqual({ sessionId: 's1', draftRev: 0 })
+    expect(valid?.feedback).toEqual({ adopted: ['好'.repeat(200)], dismissed: ['跳过这条'] })
+    expect(parsePredictionFeedback({ adopted: [], dismissed: [] })).toEqual({ adopted: [], dismissed: [] })
+    expect(results).toEqual(badBodies.map(() => undefined))
   })
 })

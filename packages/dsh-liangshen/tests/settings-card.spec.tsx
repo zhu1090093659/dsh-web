@@ -43,6 +43,7 @@ function baseState(overrides: Partial<LiangShenSettingsCardState> = {}): LiangSh
     autoPlanEntry: field,
     planApprovalGate: field,
     promptPrediction: field,
+    predictionHistoryReference: field,
     promptEnhancement: field,
     predictionCandidates: field,
     predictionModel: field,
@@ -625,6 +626,72 @@ describe('LiangShenSettingsCard', () => {
       { kind: 'set', value: r321 },
       undefined,
       undefined,
+    ])
+  })
+})
+
+describe('predictionHistoryReference settings card', () => {
+  it('operator independently saves true and false for history reference without toggling promptPrediction', async () => {
+    // Given: a writable settings form scope starting with both switches off and a settings card controller
+    const base: LiangShenSettings = { promptPrediction: false, predictionHistoryReference: false }
+    let value: LiangShenSettings = { ...base }
+    let user: LiangShenSettings = {}
+    const listeners = new Set<() => void>()
+    const scope = {
+      getSnapshot: () => ({ status: 'ready', value, base, user, revision: 1, writable: true }),
+      subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+      mutate: async (ops: Array<{ op: 'set' | 'unset', path: string[], value?: unknown }>) => {
+        const nextValue: Record<string, unknown> = { ...value }
+        const nextUser: Record<string, unknown> = { ...user }
+        for (const op of ops) {
+          const key = op.path[0] as keyof LiangShenSettings
+          if (op.op === 'set') { nextValue[key] = op.value; nextUser[key] = op.value }
+          else { nextValue[key] = base[key]; delete nextUser[key] }
+        }
+        value = nextValue as LiangShenSettings
+        user = nextUser as LiangShenSettings
+        for (const listener of listeners) listener()
+        return true
+      },
+    }
+    const card = new LiangShenSettingsCardController(scope as unknown as ConfigForm<LiangShenSettings>)
+    try {
+      const face = card.inject()
+      const initialText = face.hooks.liangShenSettingsCard.getSnapshot().predictionHistoryReference.text
+      // When: turning history reference on then off while leaving promptPrediction untouched
+      face.edit('predictionHistoryReference', 'true')
+      await flushForm()
+      const afterTrue = { ...value }
+      face.edit('predictionHistoryReference', 'false')
+      await flushForm()
+      // Then: true and false both persisted as explicit overrides and promptPrediction stays false
+      expect(initialText).toBe('false')
+      expect(afterTrue.predictionHistoryReference).toBe(true)
+      expect(afterTrue.promptPrediction).toBe(false)
+      expect(value.predictionHistoryReference).toBe(false)
+      expect(value.promptPrediction).toBe(false)
+      expect(Object.hasOwn(user, 'predictionHistoryReference')).toBe(true)
+      expect(user.predictionHistoryReference).toBe(false)
+    } finally {
+      card.dispose()
+    }
+  })
+
+  it('user clicks the history session reference segment control to emit independent field edits', () => {
+    // Given: a rendered settings card with history reference off and Chinese labels
+    const view = renderCard(baseState({
+      promptPrediction: { text: 'false', overridden: false, invalid: false },
+      predictionHistoryReference: { text: 'false', overridden: false, invalid: false },
+    }), key => zh[key as keyof typeof zh] ?? key)
+    const groupPresent = document.getElementById('settings-liangshen-prediction-history-reference') !== null
+    const labelPresent = screen.queryByText('历史会话参考') !== null
+    // When: clicking on then off on the history reference segment group
+    fireEvent.click(optionFor('settings-liangshen-prediction-history-reference', zh['settings.on']))
+    // Then: label and group render and edits target predictionHistoryReference only
+    expect(groupPresent).toBe(true)
+    expect(labelPresent).toBe(true)
+    expect(view.edit.mock.calls).toEqual([
+      ['predictionHistoryReference', 'true'],
     ])
   })
 })

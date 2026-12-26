@@ -4,7 +4,13 @@ import {
   PREDICTION_STORAGE_MAX_CHARS,
   PREDICTION_STORAGE_MAX_SESSIONS,
   PREDICTION_STORAGE_VERSION,
+  PREDICTION_FEEDBACK_MAX_ENTRIES,
+  PREDICTION_FEEDBACK_STORAGE_KEY,
+  PREDICTION_FEEDBACK_STORAGE_MAX_CHARS,
+  PREDICTION_FEEDBACK_STORAGE_VERSION,
+  PredictionFeedbackStore,
   PredictionStorageStore,
+  parsePredictionFeedbackEnvelope,
   parsePersistedPredictionRecord,
   parsePredictionStorageEnvelope,
   type NewPersistedPredictionRecord,
@@ -194,5 +200,75 @@ describe('liangshen prediction local storage helper', () => {
     // Then: store B never sees it
     expect(a.read('s-1')?.sessionId).toBe('s-1')
     expect(b.read('s-1')).toBeUndefined()
+  })
+})
+
+describe('liangshen prediction local feedback store', () => {
+  it('user feedback isolates workspaces, overwrites opposite actions per candidate, and caps entries at 24', () => {
+    // Given: a shared fake storage and a monotonically increasing clock
+    const backing = fakeStorage()
+    let clock = 1_000
+    const store = new PredictionFeedbackStore({ storage: backing.storage, now: () => ++clock })
+    // When: opposite actions overwrite the same workspace+candidate while another workspace stays independent, then 30 items cycle
+    store.recordAdopted('/ws/a', 's1', '加缓存')
+    const afterAdopt = store.select('/ws/a')
+    store.recordDismissed('/ws/a', 's1', ['加缓存'])
+    const afterDismiss = store.select('/ws/a')
+    store.recordAdopted('/ws/b', 's2', '加缓存')
+    const wsBIsolated = store.select('/ws/b')
+    for (let i = 0; i < 30; i += 1) store.recordAdopted('/ws/a', 's1', '候选动作-' + String(i))
+    const listed = store.list()
+    const persisted = backing.data.get(PREDICTION_FEEDBACK_STORAGE_KEY) ?? ''
+    // Then: latest action replaced the opposite one, workspaces never leak, cap is 24 and envelope version is 1
+    expect(afterAdopt).toEqual({ adopted: ['加缓存'], dismissed: [] })
+    expect(afterDismiss).toEqual({ adopted: [], dismissed: ['加缓存'] })
+    expect(wsBIsolated).toEqual({ adopted: ['加缓存'], dismissed: [] })
+    expect(PREDICTION_FEEDBACK_MAX_ENTRIES).toBe(24)
+    expect(listed).toHaveLength(24)
+    expect(listed.some(entry => entry.candidate === '候选动作-0')).toBe(false)
+    expect(listed.some(entry => entry.candidate === '候选动作-29')).toBe(true)
+    expect(persisted.length).toBeLessThanOrEqual(PREDICTION_FEEDBACK_STORAGE_MAX_CHARS)
+    expect(JSON.parse(persisted).version).toBe(PREDICTION_FEEDBACK_STORAGE_VERSION)
+    expect(PREDICTION_STORAGE_KEY).not.toBe(PREDICTION_FEEDBACK_STORAGE_KEY)
+  })
+
+  it('user feedback rejects corrupt, wrong-version, oversized, and invalid records and survives storage exceptions', () => {
+    // Given: corrupt JSON, wrong version envelopes, mixed valid/invalid entries, and throwing storage backends
+    const badJson = fakeStorage({ [PREDICTION_FEEDBACK_STORAGE_KEY]: '{broken-json' })
+    const wrongVersion = fakeStorage({ [PREDICTION_FEEDBACK_STORAGE_KEY]: JSON.stringify({ version: 99, entries: [] }) })
+    const mixed = fakeStorage({
+      [PREDICTION_FEEDBACK_STORAGE_KEY]: JSON.stringify({
+        version: PREDICTION_FEEDBACK_STORAGE_VERSION,
+        entries: [
+          { workspace: '/ws/a', sessionId: 's1', candidate: '有效候选', action: 'adopted', updatedAt: 10 },
+          { workspace: '   ', sessionId: 's1', candidate: '空工作区', action: 'adopted', updatedAt: 11 },
+          { workspace: '/ws/a', sessionId: 's1', candidate: 'x'.repeat(201), action: 'adopted', updatedAt: 12 },
+          { workspace: '/ws/a', sessionId: 's1', candidate: '换\n行候选', action: 'adopted', updatedAt: 13 },
+          { workspace: '/ws/a', sessionId: 's1', candidate: '未知动作', action: 'maybe', updatedAt: 14 },
+          null,
+        ],
+      }),
+    })
+    const throwing = fakeStorage()
+    throwing.errors.get = true
+    throwing.errors.set = true
+    // When: stores are constructed, queried with invalid workspaces, and written against throwing storage
+    const sBad = new PredictionFeedbackStore({ storage: badJson.storage })
+    const sVer = new PredictionFeedbackStore({ storage: wrongVersion.storage })
+    const sMixed = new PredictionFeedbackStore({ storage: mixed.storage })
+    const sThrow = new PredictionFeedbackStore({ storage: throwing.storage })
+    sThrow.recordAdopted('/ws/a', 's1', '内存仍保留')
+    sMixed.recordAdopted('', 's1', '不应记录')
+    sMixed.recordDismissed('   ', 's1', ['不应记录'])
+    for (let i = 0; i < 6; i += 1) sMixed.recordAdopted('/ws/a', 's1', '批量-' + String(i))
+    // Then: corrupt states load empty, only the valid entry survives, exceptions do not throw, and select caps each kind at 4
+    expect(sBad.list()).toEqual([])
+    expect(sVer.list()).toEqual([])
+    expect(parsePredictionFeedbackEnvelope('x'.repeat(PREDICTION_FEEDBACK_STORAGE_MAX_CHARS + 1))).toEqual([])
+    expect(sThrow.list()).toEqual([{ workspace: '/ws/a', sessionId: 's1', candidate: '内存仍保留', action: 'adopted', updatedAt: expect.any(Number) }])
+    expect(sMixed.list().some(entry => entry.candidate === '不应记录')).toBe(false)
+    expect(sMixed.select('').adopted).toEqual([])
+    expect(sMixed.select(undefined).adopted).toEqual([])
+    expect(sMixed.select('/ws/a').adopted).toEqual(['批量-5', '批量-4', '批量-3', '批量-2'])
   })
 })

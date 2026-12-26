@@ -129,6 +129,7 @@ export function apply(ctx: ClientContext): void {
     const value = settingsForm?.getSnapshot().value
     return {
       promptPrediction: value?.promptPrediction === true,
+      predictionHistoryReference: value?.predictionHistoryReference === true,
       predictionCandidates: value?.predictionCandidates ?? 3,
       predictionModel: typeof value?.predictionModel === 'string' ? value.predictionModel : '',
     }

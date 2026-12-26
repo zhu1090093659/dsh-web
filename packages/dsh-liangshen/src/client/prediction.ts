@@ -7,7 +7,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { LIANGSHEN_PRESET_ID } from '../core/lever.ts'
 import { PredictionTurnTail as PredictionTurnTailComponent } from './predictionOverlay.tsx'
-import { PredictionStorageStore, type StorageLike } from './prediction-storage.ts'
+import { PredictionFeedbackStore, PredictionStorageStore, isValidPredictionWorkspace, type StorageLike } from './prediction-storage.ts'
 import { en, zh, type LiangShenKey } from './locales.ts'
 import {
   PREDICTION_CLIENT_ROUTE,
@@ -176,6 +176,7 @@ export interface PredictionInputFacts {
   readonly turnEndReason?: string
   readonly closingTextPresent?: boolean
   readonly sessionModel?: string
+  readonly workingDirectory?: string
 }
 
 export function isReadOnlySession(facts: Pick<PredictionInputFacts, 'subagentMode' | 'canPrompt'>): boolean {
@@ -305,6 +306,7 @@ export interface PredictionClientOptions {
   readonly storage?: StorageLike | null
   readonly now?: () => number
   readonly isConfigReady?: () => boolean
+  readonly feedbackStore?: PredictionFeedbackStore
 }
 
 interface ConfigFormLike {
@@ -375,7 +377,7 @@ export function isPredictionShortcutTargetAllowed(target?: unknown, activeElemen
 }
 
 function configKeyOf(config: ResolvedPredictionConfig): string {
-  return [config.promptPrediction ? '1' : '0', String(config.predictionCandidates), config.predictionModel].join('|')
+  return [config.promptPrediction ? '1' : '0', String(config.predictionCandidates), config.predictionModel, config.predictionHistoryReference ? '1' : '0'].join('|')
 }
 
 export function defaultKeyGuards(): PredictionKeyGuards {
@@ -412,6 +414,7 @@ export class PredictionClientController {
   private readonly keyGuards: () => PredictionKeyGuards
   private readonly sessionEligible: (sessionId: string) => boolean
   private readonly persistence: PredictionStorageStore
+  private readonly feedbackStore: PredictionFeedbackStore
   private readonly configReady: () => boolean
 
   constructor(
@@ -425,6 +428,10 @@ export class PredictionClientController {
       : PREDICTION_CLIENT_TIMEOUT_MS
     this.keyGuards = options.keyGuards ?? defaultKeyGuards
     this.configReady = options.isConfigReady ?? (() => true)
+    this.feedbackStore = options.feedbackStore ?? new PredictionFeedbackStore({
+      ...(options.storage !== undefined ? { storage: options.storage } : {}),
+      ...(options.now !== undefined ? { now: options.now } : {}),
+    })
     this.persistence = new PredictionStorageStore({
       ...(options.storage !== undefined ? { storage: options.storage } : {}),
       ...(options.now !== undefined ? { now: options.now } : {}),
@@ -581,7 +588,7 @@ export class PredictionClientController {
 
   private anchorSignature(track: SessionTrack, config: ResolvedPredictionConfig): string {
     if (track.latestTurn === undefined || track.latestTurnSeq === undefined) return ''
-    return [config.promptPrediction ? '1' : '0', String(config.predictionCandidates), this.effectiveRouteFor(track, config), String(track.latestTurn), String(track.latestTurnSeq)].join('|')
+    return [config.promptPrediction ? '1' : '0', String(config.predictionCandidates), this.effectiveRouteFor(track, config), String(track.latestTurn), String(track.latestTurnSeq), config.predictionHistoryReference ? '1' : '0'].join('|')
   }
 
   observe(facts: PredictionInputFacts, actions: PredictionInputActionsLike, observerId?: string): void {
@@ -736,7 +743,14 @@ export class PredictionClientController {
     const timer = setTimeout(() => { controller.abort() }, this.timeoutMs)
     track.inflight = { controller, timer, requestId, generation, draftRev, turn, seq, signature }
 
-    const body = JSON.stringify({ sessionId: track.sessionId, draftRev, limit })
+    const workspace = track.latest.workingDirectory
+    const feedback = isValidPredictionWorkspace(workspace) ? this.feedbackStore.select(workspace) : undefined
+    const body = JSON.stringify({
+      sessionId: track.sessionId,
+      draftRev,
+      limit,
+      ...(feedback === undefined ? {} : { feedback }),
+    })
     const work = async (): Promise<void> => {
       try {
         const response = await this.fetchImpl(PREDICTION_CLIENT_ROUTE, {
@@ -828,6 +842,10 @@ export class PredictionClientController {
         dismissed: true,
         consumed: false,
       })
+      const workspace = track.latest.workingDirectory
+      if (isValidPredictionWorkspace(workspace)) {
+        this.feedbackStore.recordDismissed(workspace, track.sessionId, current.candidates)
+      }
     }
     this.publish(EMPTY_SNAPSHOT)
     return true
@@ -926,6 +944,10 @@ export class PredictionClientController {
         dismissed: false,
         consumed: true,
       })
+      const workspace = track.latest.workingDirectory
+      if (isValidPredictionWorkspace(workspace)) {
+        this.feedbackStore.recordAdopted(workspace, track.sessionId, text)
+      }
       return true
     } finally {
       track.sending = false

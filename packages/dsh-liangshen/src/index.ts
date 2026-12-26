@@ -50,6 +50,7 @@ export interface Config {
   autoPlanEntry?: ConfigField<boolean>
   planApprovalGate?: ConfigField<boolean>
   promptPrediction?: ConfigField<boolean>
+  predictionHistoryReference?: ConfigField<boolean>
   promptEnhancement?: ConfigField<boolean>
   predictionCandidates?: ConfigField<number>
   predictionModel?: ConfigField<string>
@@ -68,6 +69,7 @@ export const Config = z.object({
   autoPlanEntry: z.boolean().default(true).volatile(),
   planApprovalGate: z.boolean().default(true).volatile(),
   promptPrediction: z.boolean().default(false).volatile(),
+  predictionHistoryReference: z.boolean().default(false).volatile(),
   promptEnhancement: z.boolean().default(false).volatile(),
   predictionCandidates: z.number().step(1).min(1).max(3).default(3).volatile(),
   predictionModel: z.string().default('').volatile(),
@@ -83,6 +85,7 @@ export interface ResolvedConfig {
   autoPlanEntry: boolean
   planApprovalGate: boolean
   promptPrediction: boolean
+  predictionHistoryReference: boolean
   promptEnhancement: boolean
   predictionCandidates: number
   predictionModel: string
@@ -102,6 +105,7 @@ export const DEFAULT_CONFIG: ResolvedConfig = {
   autoPlanEntry: true,
   planApprovalGate: true,
   promptPrediction: false,
+  predictionHistoryReference: false,
   promptEnhancement: false,
   predictionCandidates: 3,
   predictionModel: '',
@@ -137,6 +141,7 @@ export function resolveConfig(config?: Config): ResolvedConfig {
     autoPlanEntry: readField(config?.autoPlanEntry, DEFAULT_CONFIG.autoPlanEntry),
     planApprovalGate: readField(config?.planApprovalGate, DEFAULT_CONFIG.planApprovalGate),
     promptPrediction: readField(config?.promptPrediction, DEFAULT_CONFIG.promptPrediction),
+    predictionHistoryReference: readField(config?.predictionHistoryReference, DEFAULT_CONFIG.predictionHistoryReference),
     promptEnhancement: readField(config?.promptEnhancement, DEFAULT_CONFIG.promptEnhancement),
     predictionCandidates: readPredictionCandidates(config?.predictionCandidates),
     predictionModel: readPredictionModel(config?.predictionModel),

@@ -64,6 +64,7 @@ export interface LiangShenSettings {
   autoPlanEntry?: boolean
   planApprovalGate?: boolean
   promptPrediction?: boolean
+  predictionHistoryReference?: boolean
   promptEnhancement?: boolean
   predictionCandidates?: number
   predictionModel?: string
@@ -79,6 +80,7 @@ export interface LiangShenSettingsCardState extends CardShell {
   autoPlanEntry: CardFieldState
   planApprovalGate: CardFieldState
   promptPrediction: CardFieldState
+  predictionHistoryReference: CardFieldState
   promptEnhancement: CardFieldState
   predictionCandidates: CardFieldState
   predictionModel: CardFieldState
@@ -108,6 +110,7 @@ export class LiangShenSettingsCardController {
       booleanField('autoPlanEntry'),
       booleanField('planApprovalGate'),
       booleanField('promptPrediction'),
+      booleanField('predictionHistoryReference'),
       booleanField('promptEnhancement'),
       predictionCandidatesField('predictionCandidates'),
       predictionModelField('predictionModel'),
@@ -130,6 +133,7 @@ export class LiangShenSettingsCardController {
       autoPlanEntry: this.form.field('autoPlanEntry'),
       planApprovalGate: this.form.field('planApprovalGate'),
       promptPrediction: this.form.field('promptPrediction'),
+      predictionHistoryReference: this.form.field('predictionHistoryReference'),
       promptEnhancement: this.form.field('promptEnhancement'),
       predictionCandidates: this.form.field('predictionCandidates'),
       predictionModel: this.form.field('predictionModel'),
@@ -375,6 +379,17 @@ export function LiangShenSettingsCard(props: LiangShenSettingsCardProps) {
         {...state.promptPrediction}
         onEdit={(text) => { props.edit('promptPrediction', text) }}
         onReset={() => { props.resetField('promptPrediction') }}
+      />
+      <BooleanField
+        id="settings-liangshen-prediction-history-reference"
+        label={t('settings.predictionHistoryReference')}
+        hint={t('settings.predictionHistoryReferenceHint')}
+        onLabel={t('settings.on')}
+        offLabel={t('settings.off')}
+        {...fieldProps}
+        {...state.predictionHistoryReference}
+        onEdit={(text) => { props.edit('predictionHistoryReference', text) }}
+        onReset={() => { props.resetField('predictionHistoryReference') }}
       />
       <PredictionModelField
         {...fieldProps}

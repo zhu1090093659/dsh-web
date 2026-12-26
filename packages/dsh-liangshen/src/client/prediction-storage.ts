@@ -1,8 +1,11 @@
 import {
+  PREDICTION_FEEDBACK_ITEM_MAX_CHARS,
+  PREDICTION_FEEDBACK_MAX_ITEMS_PER_KIND,
   PREDICTION_MAX_CANDIDATES,
   PREDICTION_MAX_SESSION_ID_CHARS,
   PREDICTION_MODEL_MAX_LENGTH,
   normalizeCandidates,
+  type PredictionFeedbackInput,
 } from '../core/prediction.ts'
 
 export const PREDICTION_STORAGE_KEY = 'dsh.liangshen.prediction.v1'
@@ -10,6 +13,27 @@ export const PREDICTION_STORAGE_VERSION = 1
 export const PREDICTION_STORAGE_MAX_SESSIONS = 64
 export const PREDICTION_STORAGE_MAX_CHARS = 512 * 1024
 const MAX_SIGNATURE_CHARS = 1_024
+export const PREDICTION_FEEDBACK_STORAGE_KEY = 'dsh.liangshen.prediction-feedback.v1'
+export const PREDICTION_FEEDBACK_STORAGE_VERSION = 1
+export const PREDICTION_FEEDBACK_MAX_ENTRIES = 24
+export const PREDICTION_FEEDBACK_STORAGE_MAX_CHARS = 32 * 1024
+export const PREDICTION_FEEDBACK_WORKSPACE_MAX_CHARS = 1_024
+
+export type PredictionFeedbackAction = 'adopted' | 'dismissed'
+
+export interface PersistedPredictionFeedback {
+  readonly workspace: string
+  readonly sessionId: string
+  readonly candidate: string
+  readonly action: PredictionFeedbackAction
+  readonly updatedAt: number
+}
+
+export interface PredictionFeedbackStoreOptions {
+  readonly storage?: StorageLike | null
+  readonly now?: () => number
+  readonly maxEntries?: number
+}
 
 export interface StorageLike {
   getItem(key: string): string | null
@@ -200,5 +224,156 @@ export class PredictionStorageStore {
 
   private serialize(): string {
     return JSON.stringify({ version: PREDICTION_STORAGE_VERSION, entries: Object.fromEntries(this.records) })
+  }
+}
+
+export function isValidPredictionWorkspace(value: unknown): value is string {
+  return typeof value === 'string'
+    && value.trim() !== ''
+    && value.length <= PREDICTION_FEEDBACK_WORKSPACE_MAX_CHARS
+    && !hasControlChars(value)
+}
+
+function feedbackKey(workspace: string, candidate: string): string {
+  return workspace + '\u0000' + candidate
+}
+
+export function parsePersistedPredictionFeedback(value: unknown): PersistedPredictionFeedback | undefined {
+  if (!isPlainRecord(value)) return undefined
+  if (!isValidPredictionWorkspace(value.workspace) || !isSessionKey(value.sessionId)) return undefined
+  if (typeof value.candidate !== 'string' || value.candidate.trim() === ''
+    || value.candidate.length > PREDICTION_FEEDBACK_ITEM_MAX_CHARS || hasControlChars(value.candidate)) return undefined
+  if (value.action !== 'adopted' && value.action !== 'dismissed') return undefined
+  if (!isSafeIndex(value.updatedAt)) return undefined
+  return {
+    workspace: value.workspace,
+    sessionId: value.sessionId,
+    candidate: value.candidate,
+    action: value.action,
+    updatedAt: value.updatedAt,
+  }
+}
+
+export function parsePredictionFeedbackEnvelope(raw: string | null, maxEntries = PREDICTION_FEEDBACK_MAX_ENTRIES): PersistedPredictionFeedback[] {
+  const cap = Number.isSafeInteger(maxEntries) && maxEntries >= 1 ? Math.min(maxEntries, PREDICTION_FEEDBACK_MAX_ENTRIES) : PREDICTION_FEEDBACK_MAX_ENTRIES
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > PREDICTION_FEEDBACK_STORAGE_MAX_CHARS) return []
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return []
+  }
+  if (!isPlainRecord(parsed) || parsed.version !== PREDICTION_FEEDBACK_STORAGE_VERSION || !Array.isArray(parsed.entries)) return []
+  if (Object.keys(parsed).some(key => key !== 'version' && key !== 'entries')) return []
+  const map = new Map<string, PersistedPredictionFeedback>()
+  for (const entry of parsed.entries.slice(0, cap * 8)) {
+    const valid = parsePersistedPredictionFeedback(entry)
+    if (valid === undefined) continue
+    const key = feedbackKey(valid.workspace, valid.candidate)
+    map.delete(key)
+    map.set(key, valid)
+  }
+  const ordered = [...map.values()].sort((a, b) => a.updatedAt - b.updatedAt)
+  return ordered.length > cap ? ordered.slice(ordered.length - cap) : ordered
+}
+
+/** Browser-local candidate feedback: independent versioned key, max 24 latest-action entries, workspace-isolated, error-safe. */
+export class PredictionFeedbackStore {
+  private readonly storage: StorageLike | undefined
+  private readonly now: () => number
+  private readonly maxEntries: number
+  private readonly records = new Map<string, PersistedPredictionFeedback>()
+
+  constructor(options: PredictionFeedbackStoreOptions = {}) {
+    this.storage = options.storage !== undefined ? (options.storage ?? undefined) : defaultLocalStorage()
+    this.now = options.now ?? (() => Date.now())
+    this.maxEntries = typeof options.maxEntries === 'number' && Number.isSafeInteger(options.maxEntries) && options.maxEntries >= 1
+      ? Math.min(options.maxEntries, PREDICTION_FEEDBACK_MAX_ENTRIES)
+      : PREDICTION_FEEDBACK_MAX_ENTRIES
+    let initialRaw: string | null = null
+    try {
+      initialRaw = this.storage?.getItem(PREDICTION_FEEDBACK_STORAGE_KEY) ?? null
+    } catch {
+      initialRaw = null
+    }
+    for (const entry of parsePredictionFeedbackEnvelope(initialRaw, this.maxEntries)) {
+      this.records.set(feedbackKey(entry.workspace, entry.candidate), entry)
+    }
+  }
+
+  private stampNow(): number {
+    try {
+      const value = this.now()
+      return isSafeIndex(value) ? value : 0
+    } catch {
+      return 0
+    }
+  }
+
+  record(workspace: string, sessionId: string, candidate: string, action: PredictionFeedbackAction): void {
+    const entry = parsePersistedPredictionFeedback({ workspace, sessionId, candidate, action, updatedAt: this.stampNow() })
+    if (entry === undefined) return
+    const key = feedbackKey(entry.workspace, entry.candidate)
+    this.records.delete(key)
+    this.records.set(key, entry)
+    this.evictAndPersist()
+  }
+
+  recordAdopted(workspace: string, sessionId: string, candidate: string): void {
+    this.record(workspace, sessionId, candidate, 'adopted')
+  }
+
+  recordDismissed(workspace: string, sessionId: string, candidates: readonly string[]): void {
+    for (const candidate of candidates.slice(0, PREDICTION_MAX_CANDIDATES)) {
+      this.record(workspace, sessionId, candidate, 'dismissed')
+    }
+  }
+
+  list(): PersistedPredictionFeedback[] {
+    return [...this.records.values()].map(entry => ({ ...entry }))
+  }
+
+  select(workspace: string | undefined, perKind = PREDICTION_FEEDBACK_MAX_ITEMS_PER_KIND): PredictionFeedbackInput {
+    const cap = Number.isSafeInteger(perKind) && perKind >= 1
+      ? Math.min(perKind, PREDICTION_FEEDBACK_MAX_ITEMS_PER_KIND)
+      : PREDICTION_FEEDBACK_MAX_ITEMS_PER_KIND
+    const adopted: string[] = []
+    const dismissed: string[] = []
+    if (!isValidPredictionWorkspace(workspace)) return { adopted, dismissed }
+    const ordered = [...this.records.values()].reverse()
+    for (const entry of ordered) {
+      if (entry.workspace !== workspace) continue
+      if (entry.action === 'adopted' && adopted.length < cap) adopted.push(entry.candidate)
+      else if (entry.action === 'dismissed' && dismissed.length < cap) dismissed.push(entry.candidate)
+      if (adopted.length >= cap && dismissed.length >= cap) break
+    }
+    return { adopted, dismissed }
+  }
+
+  private evictAndPersist(): void {
+    while (this.records.size > this.maxEntries) {
+      const oldest = this.records.keys().next().value
+      if (oldest === undefined) break
+      this.records.delete(oldest)
+    }
+    let serialized = JSON.stringify({
+      version: PREDICTION_FEEDBACK_STORAGE_VERSION,
+      entries: [...this.records.values()],
+    })
+    while (serialized.length > PREDICTION_FEEDBACK_STORAGE_MAX_CHARS && this.records.size > 0) {
+      const oldest = this.records.keys().next().value
+      if (oldest === undefined) break
+      this.records.delete(oldest)
+      serialized = JSON.stringify({
+        version: PREDICTION_FEEDBACK_STORAGE_VERSION,
+        entries: [...this.records.values()],
+      })
+    }
+    if (this.storage === undefined || serialized.length > PREDICTION_FEEDBACK_STORAGE_MAX_CHARS) return
+    try {
+      if (this.records.size === 0) this.storage.removeItem(PREDICTION_FEEDBACK_STORAGE_KEY)
+      else this.storage.setItem(PREDICTION_FEEDBACK_STORAGE_KEY, serialized)
+    } catch {
+    }
   }
 }

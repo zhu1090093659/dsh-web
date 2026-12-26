@@ -8,6 +8,8 @@ import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-
 import { FOOT_CARD_COLLAPSED_KEY, FOOT_CARD_POLL_MS, UsageFootCard, type UsageFootCardProps } from '../src/client/UsageFootCard.tsx'
 import type { UsageSettings } from '../src/client/UsageSectionCard.tsx'
 import type { UsageStoreInstance, UsageUiState } from '../src/client/usage-store.ts'
+import { USAGE_QUOTA_MODE_KEY } from '../src/core/period.ts'
+import type { ActiveRouteSelection, ActiveRouteSource } from '../src/client/active-route.ts'
 import { emptyTotals, type ProviderSnapshotView, type UsageOverviewView } from '../src/core/types.ts'
 
 
@@ -446,8 +448,8 @@ describe('UsageFootCard collapse state', () => {
     expect(text).toContain('¥12.34')
   })
 
-  it('user reads no provider name when the collapsed headline falls back to tokens', () => {
-    // Given a collapsed card with unpriced usage only
+  it('user reads the current provider on the collapsed token fallback strip', () => {
+    // Given a collapsed card on the DeepSeek route with unpriced usage only
     document.documentElement.lang = 'zh'
     window.localStorage.setItem(FOOT_CARD_COLLAPSED_KEY, '1')
     const over = overview([deepseekBalance], { inputTokens: 3000, calls: 3 })
@@ -455,10 +457,26 @@ describe('UsageFootCard collapse state', () => {
     // When the card renders collapsed
     const { container } = render(<UsageFootCard {...cardProps(over)} />)
 
-    // Then the token headline names no spender
+    // Then the strip still names the current DeepSeek route ahead of the token count
     const text = container.querySelector('[data-dsh-part="foot-card-strip"]')?.textContent ?? ''
     expect(text).toContain('今日用量')
-    expect(text).not.toContain('DeepSeek')
+    expect(text.indexOf('DeepSeek')).toBeLessThan(text.indexOf('今日用量'))
+  })
+
+  it('user reads no provider name when the route is unknown on a token fallback strip', () => {
+    // Given a collapsed card with no current route and unpriced usage only
+    document.documentElement.lang = 'zh'
+    window.localStorage.setItem(FOOT_CARD_COLLAPSED_KEY, '1')
+    const over = overview([deepseekBalance], { inputTokens: 3000, calls: 3 })
+    over.current = { source: 'default' }
+
+    // When the card renders collapsed
+    const { container } = render(<UsageFootCard {...cardProps(over)} />)
+
+    // Then the strip falls back to legacy token copy without a provider name
+    const text = container.querySelector('[data-dsh-part="foot-card-strip"]')?.textContent ?? ''
+    expect(text).toContain('今日用量')
+    expect(text.includes('DeepSeek')).toBe(false)
   })
 
   it('user collapse choice survives a remount', () => {
@@ -643,6 +661,153 @@ describe('UsageFootCard DeepSeek pricing clock', () => {
 
     // Then the DeepSeek pricing clock stays off this card
     expect(container.querySelector('[data-dsh-part="peak-status"]')).toBeNull()
+  })
+})
+
+function fakeRouteSource(initial: ActiveRouteSelection | undefined): { source: ActiveRouteSource; emit: (next: ActiveRouteSelection | undefined) => void } {
+  let current = initial
+  const listeners = new Set<() => void>()
+  return {
+    source: {
+      getSnapshot: () => current,
+      subscribe: (listener) => {
+        listeners.add(listener)
+        return () => { listeners.delete(listener) }
+      },
+    },
+    emit: (next) => {
+      current = next
+      for (const listener of [...listeners]) listener()
+    },
+  }
+}
+
+function kimiRouteOverview(): UsageOverviewView {
+  const kimiRow = provider({
+    provider: 'kimi-code',
+    displayName: 'Kimi Code',
+    credential: 'api-key',
+    supported: true,
+    planSupported: true,
+    plan: {
+      planName: 'Max',
+      updatedAt: 1,
+      windows: [
+        { key: '5h', percent: 12 },
+        { key: 'monthMembership', percent: 42 },
+        { key: 'monthCode', percent: 42 },
+      ],
+    },
+  })
+  const over = overview([
+    provider({ ...deepseekBalance, provider: 'deepseek-account', displayName: 'DeepSeek Account' }),
+    kimiRow,
+  ], { inputTokens: 50_000, outputTokens: 10_000, calls: 60, cost: 0.17 })
+  over.current = { provider: 'kimi-code', model: 'k3.2-flash', source: 'live', displayName: 'Kimi Code' }
+  over.usage.today.providers = [
+    { provider: 'kimi-code', totals: { ...emptyTotals(), calls: 50, inputTokens: 40_000 }, models: [] },
+    { provider: 'deepseek-account', totals: { ...emptyTotals(), calls: 10, cost: 0.17 }, models: [] },
+  ]
+  return over
+}
+
+describe('UsageFootCard dynamic provider switching', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('user on Kimi sees Kimi quota instead of DeepSeek spend and off-peak in the collapsed strip', () => {
+    // Given an earlier DeepSeek spend today and Kimi 5h quota, with the collapsed card on Kimi
+    document.documentElement.lang = 'zh'
+    window.localStorage.setItem(FOOT_CARD_COLLAPSED_KEY, '1')
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-08-28T02:00:00Z'))
+
+    // When the card renders collapsed
+    const { container } = render(<UsageFootCard {...cardProps(kimiRouteOverview())} />)
+
+    // Then the strip names Kimi Code and its 5h usage with no DeepSeek spend or peak badge
+    const strip = container.querySelector('[data-dsh-part="foot-card-strip"]')
+    expect(strip?.textContent).toBe('Kimi Code5 小时12%')
+    expect(container.querySelector('[data-dsh-part="peak-status"]')).toBeNull()
+    expect(strip?.textContent?.includes('DeepSeek')).toBe(false)
+  })
+
+  it('user on Kimi sees Kimi plan windows without DeepSeek balance or peak rows when expanded', () => {
+    // Given the same Kimi overview rendered expanded
+    document.documentElement.lang = 'zh'
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-08-28T02:00:00Z'))
+
+    // When the expanded card renders
+    const { container } = render(<UsageFootCard {...cardProps(kimiRouteOverview())} />)
+
+    // Then Kimi plan windows show and DeepSeek balance and off-peak markers stay off the card
+    const card = container.querySelector('[data-dsh-part="foot-card"]')
+    expect(container.querySelector('[data-dsh-part="foot-card-usage"]')?.textContent).toBe('5 小时 · 已用 12%')
+    expect(card?.textContent).toContain('会员每月 · 已用 42%')
+    expect(card?.textContent?.includes('DeepSeek')).toBe(false)
+    expect(container.querySelector('[data-dsh-part="peak-status"]')).toBeNull()
+    expect(container.querySelector('[data-dsh-part="foot-card-balances"]')).toBeNull()
+  })
+
+  it('user preferring remaining quota sees remaining Kimi quota percent on the foot card', () => {
+    // Given the quota share mode saved as remaining and a collapsed Kimi card
+    document.documentElement.lang = 'zh'
+    window.localStorage.setItem(FOOT_CARD_COLLAPSED_KEY, '1')
+    window.localStorage.setItem(USAGE_QUOTA_MODE_KEY, 'remaining')
+
+    // When the card renders
+    const { container } = render(<UsageFootCard {...cardProps(kimiRouteOverview())} />)
+
+    // Then the strip shows remaining percentage and labels it on hover
+    const value = container.querySelector('.footStripValue, [class*="footStripValue"]')
+    expect(value?.textContent).toBe('88%')
+    expect(value?.getAttribute('title')).toBe('5 小时 · 剩余 88%')
+  })
+
+  it('user switching models in the open session sees the card follow Kimi, DeepSeek, balance and token routes', () => {
+    // Given an open session whose live model route can change independently of host last event
+    document.documentElement.lang = 'zh'
+    window.localStorage.setItem(FOOT_CARD_COLLAPSED_KEY, '1')
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-08-28T02:00:00Z'))
+    const route = fakeRouteSource({ provider: 'kimi-code' })
+    const over = kimiRouteOverview()
+    over.current = { provider: 'deepseek-account', model: 'deepseek-flash', source: 'live', displayName: 'DeepSeek Account' }
+    over.providers.push(provider({
+      provider: 'zenmux', displayName: 'ZenMux', credential: 'api-key', balanceSupported: true,
+      balance: { currency: 'USD', totalBalance: '3.10', updatedAt: 1 },
+    }))
+    over.providers.push(provider({ provider: 'magpie', displayName: 'Magpie' }))
+    over.usage.today.providers.push({ provider: 'magpie', totals: { ...emptyTotals(), calls: 7, inputTokens: 20_000 }, models: [] })
+
+    const { container } = render(<UsageFootCard {...cardProps(over, { activeRoute: route.source })} />)
+    const stripText = () => container.querySelector('[data-dsh-part="foot-card-strip"]')?.textContent ?? ''
+
+    // When the user switches through DeepSeek Account, ZenMux and Magpie
+    act(() => { route.emit({ provider: 'deepseek-account' }) })
+    const onDeepSeek = stripText()
+    const peakOnDeepSeek = container.querySelector('[data-dsh-part="peak-status"]')?.textContent
+    act(() => { route.emit({ provider: 'zenmux' }) })
+    const onZenMux = stripText()
+    const peakOnZenMux = container.querySelector('[data-dsh-part="peak-status"]')
+    act(() => { route.emit({ provider: 'magpie' }) })
+    const onMagpie = stripText()
+
+    // Then each switch replaces provider identity, metric and DeepSeek peak marker together
+    expect(stripText().includes('Magpie')).toBe(true)
+    expect(onDeepSeek).toContain('DeepSeek Account')
+    expect(onDeepSeek).toContain('今日消费')
+    expect(peakOnDeepSeek).toBe('高峰')
+    expect(onZenMux).toContain('ZenMux')
+    expect(onZenMux).toContain('$3.10')
+    expect(peakOnZenMux).toBeNull()
+    expect(onMagpie).toContain('Magpie')
+    expect(onMagpie).toContain('今日')
+    expect(onMagpie).toContain('20k')
+    expect(onMagpie.includes('空闲')).toBe(false)
+    expect(onMagpie.includes('高峰')).toBe(false)
   })
 })
 

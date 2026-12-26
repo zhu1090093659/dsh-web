@@ -176,6 +176,7 @@ packages/*/lib/
 /packages/dsh-usage/src/client/RangeBubble.tsx
 /packages/dsh-usage/src/client/SegmentGroup.tsx
 /packages/dsh-usage/src/client/body-mutations.ts
+/packages/dsh-usage/src/client/main-session.ts
 /packages/dsh-usage/src/client/settings-card.module.css
 /packages/dsh-usage/src/client/settings-entry-form.ts
 /packages/dsh-usage/src/client/settings-form.ts

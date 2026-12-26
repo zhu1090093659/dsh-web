@@ -176,6 +176,7 @@ const MANIFEST = [
       'packages/dsh-session-id/src/client/main-session.ts',
       'packages/dsh-liangshen/src/client/main-session.ts',
       'packages/dsh-session-archive/src/client/main-session.ts',
+      'packages/dsh-usage/src/client/main-session.ts',
     ],
   },
   {

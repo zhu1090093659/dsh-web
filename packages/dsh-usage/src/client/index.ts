@@ -20,6 +20,7 @@ import type { UsageDayResponse, UsageDayView, UsageOverviewView, UsageWindowView
 import { calendarDateKeys, clampDateKeyRange, MAX_WINDOW_DAYS, mergeDayViews } from '../core/period.ts'
 import { singleFlight } from './visible-polling.ts'
 import { mergeKimiCodeSubscription, type KimiCodeStatusResponse } from './kimi-code.ts'
+import { createActiveRouteSource } from './active-route.ts'
 
 
 interface UsageHttpApi {
@@ -205,9 +206,11 @@ export function apply(ctx: ClientContext): void {
   const face = (): UsageSectionFace => ({ store, poll, refresh, loadDay, settingsCard: settingsCardFace, ...{ loadWindow, refreshAsync } })
 
 
+  const activeRoute = createActiveRouteSource(ctx)
   const disposeFootCard = mountUsageFootCard({
     store,
     poll,
+    activeRoute,
     settings: settingsForm,
     onOpen: () => { openIntegratedUsageSettings(ctx) },
     locale: ctx.locale,
@@ -218,6 +221,7 @@ export function apply(ctx: ClientContext): void {
     } catch {
 
     }
+    activeRoute.dispose()
   }, 'dsh-usage: sidebar foot card')
 
   ctx.effect(() => installUsageSection(ctx, {

@@ -35,6 +35,10 @@ function deviceStatusText(dev: RemoteDeviceSnapshot, syncing: boolean): string {
   return tt('projects.status.idle')
 }
 
+function ignoredProjectLabel(project: { path: string; title?: string }): string {
+  return project.title ?? (project.path.replace(/\/+$/, '').split('/').pop() || project.path)
+}
+
 export function ProjectsTab({ controller }: ProjectsTabProps): ReactNode {
   const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
   const [editingAlias, setEditingAlias] = useState<string | null>(null)
@@ -82,14 +86,23 @@ export function ProjectsTab({ controller }: ProjectsTabProps): ReactNode {
           >
             {tt('projects.action.addProject')}
           </button>
-          <button
-            type="button"
-            className={css.ghostButton}
-            disabled={snap.syncingAliases.size > 0}
-            onClick={() => { void controller.syncDevices({ force: true }) }}
-          >
-            {snap.syncingAliases.size > 0 ? tt('projects.status.syncing') : tt('projects.action.syncAll')}
-          </button>
+          {snap.syncingAliases.size > 0 ? (
+            <button
+              type="button"
+              className={css.ghostButton}
+              onClick={() => { controller.cancelSync() }}
+            >
+              {tt('projects.action.cancelSync')}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className={css.ghostButton}
+              onClick={() => { void controller.syncDevices({ force: true }) }}
+            >
+              {tt('projects.action.syncAll')}
+            </button>
+          )}
         </div>
       </div>
 
@@ -108,6 +121,7 @@ export function ProjectsTab({ controller }: ProjectsTabProps): ReactNode {
           {snap.devices.map(dev => {
             const syncing = snap.syncingAliases.has(dev.alias)
             const isEditing = editingAlias === dev.alias
+            const ignoredProjects = snap.config.devices.find(cfg => cfg.alias === dev.alias)?.ignoredProjects ?? []
             return (
               <div key={dev.alias} className={css.projectDeviceCard}>
                 <div className={css.projectDeviceHeader}>
@@ -129,14 +143,23 @@ export function ProjectsTab({ controller }: ProjectsTabProps): ReactNode {
                       />
                       <span>{tt('projects.panel.aggregateToggle')}</span>
                     </label>
-                    <button
-                      type="button"
-                      className={css.ghostButton}
-                      disabled={syncing}
-                      onClick={() => { void controller.syncDevices({ alias: dev.alias, force: true }) }}
-                    >
-                      {tt('common.refresh')}
-                    </button>
+                    {syncing ? (
+                      <button
+                        type="button"
+                        className={css.ghostButton}
+                        onClick={() => { controller.cancelSync(dev.alias) }}
+                      >
+                        {tt('projects.action.cancelSync')}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className={css.ghostButton}
+                        onClick={() => { void controller.syncDevices({ alias: dev.alias, force: true }) }}
+                      >
+                        {tt('common.refresh')}
+                      </button>
+                    )}
                     <button
                       type="button"
                       className={css.ghostButton}
@@ -204,19 +227,42 @@ export function ProjectsTab({ controller }: ProjectsTabProps): ReactNode {
                         >
                           {proj.title} ({proj.sessions.length})
                         </button>
-                        {proj.manual && (
-                          <button
-                            type="button"
-                            className={css.projectChipRemove}
-                            aria-label={tt('projects.panel.removePinned')}
-                            title={tt('projects.panel.removePinned')}
-                            onClick={() => { void controller.removePinnedProject(dev.alias, proj.path) }}
-                          >
-                            <CloseIcon />
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          className={css.projectChipRemove}
+                          aria-label={tt(proj.manual ? 'projects.panel.removePinned' : 'projects.panel.hideProject')}
+                          title={tt(proj.manual ? 'projects.panel.removePinned' : 'projects.panel.hideProject')}
+                          onClick={() => {
+                            if (proj.manual) void controller.removePinnedProject(dev.alias, proj.path)
+                            else void controller.ignoreProject(dev.alias, proj.path, proj.title)
+                          }}
+                        >
+                          <CloseIcon />
+                        </button>
                       </span>
                     ))}
+                  </div>
+                )}
+
+                {ignoredProjects.length > 0 && (
+                  <div className={css.projectIgnored}>
+                    <div className={css.projectDeviceMeta}>
+                      {tt('projects.panel.ignoredTitle', { count: ignoredProjects.length })}
+                    </div>
+                    <div className={css.projectChips}>
+                      {ignoredProjects.map(project => (
+                        <span key={project.path} className={css.projectChip}>
+                          <span title={project.path}>{ignoredProjectLabel(project)}</span>
+                          <button
+                            type="button"
+                            className={css.projectChipRestore}
+                            onClick={() => { void controller.restoreIgnoredProject(dev.alias, project.path) }}
+                          >
+                            {tt('projects.panel.restoreProject')}
+                          </button>
+                        </span>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>

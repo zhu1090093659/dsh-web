@@ -24,6 +24,7 @@ import { en, zh, type SshKey } from './locales.ts'
 import { registerSshPanel } from './native-panel.tsx'
 import { registerSshSessionActivity } from './session-activity.tsx'
 import { RemoteProjectsController, SSH_REMOTE_SESSION_PANEL_ID } from './remote-projects/controller.ts'
+import type { RemoteProjectsTogglePreference } from './remote-projects/preferences.ts'
 import { installMirrorPromptInterception } from './remote-projects/mirror-prompt.ts'
 import { installMirrorRoutingInterception } from './remote-projects/mirror-routing.ts'
 import { installMirrorSessionActions } from './remote-projects/mirror-session-actions.ts'
@@ -53,6 +54,8 @@ interface SshClientSettings {
   /** Local session rows show the computer name only when explicitly enabled. */
   showLocalDeviceName?: boolean
   sessionRowMeta?: SessionRowMetaMode
+  remoteProjectsAutoRefresh?: boolean
+  showSidebarDeviceSelector?: boolean
 }
 
 /** Identifies this plugin's field on the shared settings surface. */
@@ -98,6 +101,45 @@ export function apply(ctx: ClientContext): void {
   // Read the active locale at call time so module-level translations follow language changes.
   try { setRuntimeTranslate(ctx.locale.bind(NS)) } catch { /* locale missing: document-language fallback stays */ }
 
+  // Re-apply live settings without remounting routes, tools, or browser surfaces.
+  const settings = bindSettingsReader<SshClientSettings>(ctx, SETTINGS_NS, TERMINAL_FONT_FIELD)
+  const terminalFont: TerminalFontSource = {
+    get: () => {
+      const snapshot = settings.getSnapshot()
+      return snapshot.status === 'ready' ? snapshot.value?.terminalFontFamily : undefined
+    },
+    subscribe: (listener) => settings.subscribe(listener),
+  }
+  const showLocalDeviceName: LocalDeviceNamePreference = {
+    get: () => {
+      const snapshot = settings.getSnapshot()
+      return snapshot.status === 'ready' && snapshot.value?.showLocalDeviceName === true
+    },
+    subscribe: (listener) => settings.subscribe(listener),
+  }
+  const sessionRowMeta: SessionRowMetaPreference = {
+    get: () => {
+      const snapshot = settings.getSnapshot()
+      return snapshot.status === 'ready' ? normalizeSessionRowMetaMode(snapshot.value?.sessionRowMeta) : 'both'
+    },
+    subscribe: (listener) => settings.subscribe(listener),
+  }
+  const remoteProjectsAutoRefresh: RemoteProjectsTogglePreference = {
+    get: () => {
+      const snapshot = settings.getSnapshot()
+      return snapshot.status === 'ready' && snapshot.value?.remoteProjectsAutoRefresh === true
+    },
+    subscribe: (listener) => settings.subscribe(listener),
+  }
+  const showSidebarDeviceSelector: RemoteProjectsTogglePreference = {
+    get: () => {
+      const snapshot = settings.getSnapshot()
+      return snapshot.status !== 'ready' || snapshot.value?.showSidebarDeviceSelector !== false
+    },
+    subscribe: (listener) => settings.subscribe(listener),
+  }
+  ctx.effect(() => () => { settings.dispose() }, 'dsh-ssh: settings binding')
+
   // Resolve the layout face lazily: selection before the service mounts must land once it does.
   const controller = new PanelController({
     panel: {
@@ -138,37 +180,17 @@ export function apply(ctx: ClientContext): void {
         await sessions?.refresh?.()
       } catch { /* openNativeSession still runs */ }
     },
-  })
+  }, { autoRefresh: remoteProjectsAutoRefresh })
   ctx.effect(() => () => { remoteProjects.dispose() }, 'dsh-ssh: remote projects controller')
-  // Re-apply a live font change to open terminals without reconnecting.
-  const settings = bindSettingsReader<SshClientSettings>(ctx, SETTINGS_NS, TERMINAL_FONT_FIELD)
-  const terminalFont: TerminalFontSource = {
-    get: () => {
-      const snapshot = settings.getSnapshot()
-      return snapshot.status === 'ready' ? snapshot.value?.terminalFontFamily : undefined
-    },
-    subscribe: (listener) => settings.subscribe(listener),
-  }
-  const showLocalDeviceName: LocalDeviceNamePreference = {
-    get: () => {
-      const snapshot = settings.getSnapshot()
-      return snapshot.status === 'ready' && snapshot.value?.showLocalDeviceName === true
-    },
-    subscribe: (listener) => settings.subscribe(listener),
-  }
-  const sessionRowMeta: SessionRowMetaPreference = {
-    get: () => {
-      const snapshot = settings.getSnapshot()
-      return snapshot.status === 'ready' ? normalizeSessionRowMetaMode(snapshot.value?.sessionRowMeta) : 'both'
-    },
-    subscribe: (listener) => settings.subscribe(listener),
-  }
-  ctx.effect(() => () => { settings.dispose() }, 'dsh-ssh: settings binding')
   const disposers: Array<() => void> = []
   try {
     disposers.push(registerSshPanel(ctx, controller, api, terminalFont, remoteProjects))
     disposers.push(registerSshSessionActivity(ctx, controller))
-    disposers.push(registerRemoteProjectsSurfaces(ctx, remoteProjects, api, { showLocalDeviceName, sessionRowMeta }))
+    disposers.push(registerRemoteProjectsSurfaces(ctx, remoteProjects, api, {
+      showLocalDeviceName,
+      sessionRowMeta,
+      showSidebarDeviceSelector,
+    }))
     disposers.push(installMirrorPromptInterception(ctx, remoteProjects, api))
     disposers.push(installMirrorRoutingInterception(ctx, remoteProjects, api))
     disposers.push(installMirrorSessionActions(ctx, remoteProjects))

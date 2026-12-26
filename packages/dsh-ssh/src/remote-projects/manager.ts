@@ -479,6 +479,16 @@ export class RemoteProjectsManager {
     return hosts.map(host => this.mergeSnapshot(host, configByAlias.get(host.alias)))
   }
 
+  private hideIgnoredProjects(snapshot: RemoteDeviceSnapshot, cfg?: RemoteDeviceConfig): RemoteDeviceSnapshot {
+    const ignored = new Set((cfg?.ignoredProjects ?? []).map(project => project.path))
+    if (ignored.size === 0) return snapshot
+    return {
+      ...snapshot,
+      projects: snapshot.projects.filter(project => !ignored.has(project.path)),
+      ungroupedSessions: snapshot.ungroupedSessions.filter(session => !ignored.has(session.cwd)),
+    }
+  }
+
   private mergeSnapshot(host: SshHostSummary, cfg?: RemoteDeviceConfig): RemoteDeviceSnapshot {
     const existing = this.snapshots.get(host.alias)
     const enabled = cfg?.enabled ?? false
@@ -486,7 +496,7 @@ export class RemoteProjectsManager {
     const inFlight = this.inFlightSync.has(host.alias)
 
     if (existing !== undefined) {
-      return this.withReading(
+      return this.hideIgnoredProjects(this.withReading(
         {
           ...existing,
           host: host.host,
@@ -497,10 +507,10 @@ export class RemoteProjectsManager {
           ...(bo !== undefined && bo.nextRetryAt > this.now() ? { nextRetryAt: bo.nextRetryAt } : { nextRetryAt: undefined }),
         },
         this.readingByAlias.get(host.alias)?.records,
-      )
+      ), cfg)
     }
 
-    return {
+    return this.hideIgnoredProjects({
       alias: host.alias,
       host: host.host,
       user: host.user,
@@ -518,7 +528,7 @@ export class RemoteProjectsManager {
         sessions: [],
       })),
       ungroupedSessions: [],
-    }
+    }, cfg)
   }
 
   /**
@@ -550,12 +560,13 @@ export class RemoteProjectsManager {
       return this.syncDevice(alias, options)
     }
 
-    const task = this.executeDeviceSync(host, cfg, Boolean(options.force))
+    const task = this.executeDeviceSync(host, cfg, Boolean(options.force), options.signal)
       .finally(() => {
         this.inFlightSync.delete(alias)
       })
     this.inFlightSync.set(alias, task)
-    return raceAbort(task, options.signal)
+    const result = await raceAbort(task, options.signal)
+    return this.hideIgnoredProjects(result, cfg)
   }
 
   /**
@@ -588,6 +599,7 @@ export class RemoteProjectsManager {
       }
     })
     await Promise.all(workers)
+    if (options.signal?.aborted) throw new Error('operation aborted')
     return this.listDevices()
   }
 
@@ -773,6 +785,7 @@ export class RemoteProjectsManager {
       this.persistCache()
       return snapshot
     } catch (error) {
+      if (signal?.aborted) throw error
       const message = error instanceof Error ? error.message : String(error)
       return this.recordSyncFailure(host, cfg, message, this.now() - started)
     }

@@ -137,7 +137,7 @@ function pageFor(alias: string, sessionId: string, running: boolean): RemoteSess
   }
 }
 
-type SyncOpts = { alias?: string; aliases?: string[]; force?: boolean }
+type SyncOpts = { alias?: string; aliases?: string[]; force?: boolean; signal?: AbortSignal }
 
 class FakeStream implements RemoteProjectsStreamConnection {
   onOpen: (() => void) | undefined
@@ -202,7 +202,11 @@ function makeHarness(devices: RemoteDeviceSnapshot[]): Harness {
   h.api = {
     listRemoteProjects: async () => ({ devices: h.devices, config: { version: 1, devices: [] } }),
     syncRemoteProjects: async (opts) => {
-      h.syncCalls.push(opts)
+      if (opts === undefined) h.syncCalls.push(undefined)
+      else {
+        const { signal: _signal, ...recorded } = opts
+        h.syncCalls.push(recorded)
+      }
       return { devices: await h.syncImpl(opts) }
     },
     patchRemoteDeviceConfig: async patch => ({ device: cfgFor(patch.alias), devices: h.devices, config: { version: 1, devices: [] } }),

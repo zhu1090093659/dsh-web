@@ -307,6 +307,7 @@ export interface RemoteDeviceConfig {
   dshHome?: string
   dshBin?: string
   pinnedProjects: RemotePinnedProject[]
+  ignoredProjects?: RemotePinnedProject[]
 }
 
 export interface RemoteProjectsConfig {
@@ -320,6 +321,7 @@ export interface RemoteDeviceConfigPatch {
   dshHome?: string | null
   dshBin?: string | null
   pinnedProjects?: RemotePinnedProject[]
+  ignoredProjects?: RemotePinnedProject[]
 }
 
 export interface RemoteSessionSummary {

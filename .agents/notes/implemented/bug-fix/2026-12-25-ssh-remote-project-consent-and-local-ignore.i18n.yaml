@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-25-ssh-remote-project-consent-and-local-ignore.md: ab15eacb7a6c082f9c2de0a152ae55f0744f7d75
+2026-12-25-ssh-remote-project-consent-and-local-ignore.zh.md: d2b47ea67bb5666731408f75f8f219fb20690acf

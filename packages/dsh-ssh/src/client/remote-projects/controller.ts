@@ -39,6 +39,7 @@ import type { RemoteProjectsStreamConnection } from '../api.ts'
 import { tt } from '../panel/helpers.ts'
 import { REMOTE_PROMPT_IMAGE_MAX_COUNT, REMOTE_PROMPT_IMAGE_MAX_TOTAL_BYTES } from '../../protocol.ts'
 import { localWorkingDirectoryOf } from '../../remote-projects/working-directory.ts'
+import type { RemoteProjectsTogglePreference } from './preferences.ts'
 
 export const SSH_REMOTE_SESSION_PANEL_ID = 'ssh-remote-session' as const
 const SELECTED_DEVICE_STORAGE_KEY = 'dsh-ssh:selected-device'
@@ -70,7 +71,7 @@ export type DeviceFilter = 'all' | 'local' | string
 
 export interface RemoteProjectsApi {
   listRemoteProjects(): Promise<{ devices: RemoteDeviceSnapshot[]; config: RemoteProjectsConfig; mirrors?: string[]; mirrorTargets?: MirrorTargetSummary[]; mirrorParents?: Record<string, string>; mirrorModes?: Record<string, string> }>
-  syncRemoteProjects(options?: { alias?: string; aliases?: string[]; force?: boolean }): Promise<{
+  syncRemoteProjects(options?: { alias?: string; aliases?: string[]; force?: boolean; signal?: AbortSignal }): Promise<{
     devices: RemoteDeviceSnapshot[]
     device?: RemoteDeviceSnapshot
     mirrors?: string[]
@@ -327,6 +328,10 @@ export interface RemoteProjectsNavigation {
   ensureSessionListed?(sessionId: string): Promise<void>
 }
 
+export interface RemoteProjectsControllerOptions {
+  autoRefresh?: RemoteProjectsTogglePreference
+}
+
 export interface HeroHarnessSelection {
   key: string
   source: RemoteHarnessSource
@@ -488,7 +493,10 @@ export class RemoteProjectsController {
   private devices: RemoteDeviceSnapshot[] = []
   private config: RemoteProjectsConfig = { version: 1, devices: [] }
   private loadingDevices = false
-  private syncingAliases = new Set<string>()
+  private syncInFlight = new Map<string, number>()
+  private readonly syncRequests = new Set<{ controller: AbortController; aliases: Set<string> }>()
+  private readonly autoRefresh: RemoteProjectsTogglePreference | undefined
+  private autoRefreshUnsubscribe: (() => void) | undefined
   private deviceError: string | null = null
   private mirrorSessionIds = new Set<string>()
   private mirrorTargets = new Map<string, { alias: string; remoteId: string }>()
@@ -527,10 +535,12 @@ export class RemoteProjectsController {
 
   private snapshot: RemoteProjectsSnapshot
 
-  constructor(api: RemoteProjectsApi, nav: RemoteProjectsNavigation) {
+  constructor(api: RemoteProjectsApi, nav: RemoteProjectsNavigation, options: RemoteProjectsControllerOptions = {}) {
     this.api = api
     this.nav = nav
+    this.autoRefresh = options.autoRefresh
     this.snapshot = this.buildSnapshot()
+    this.autoRefreshUnsubscribe = this.autoRefresh?.subscribe(() => { this.syncAutoRefreshTimer() })
     if (this.heroDevice !== 'local') void this.refreshHeroHarnessCatalog()
 
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
@@ -587,7 +597,7 @@ export class RemoteProjectsController {
       heroBranch: this.heroBranch,
       devices: this.devices,
       config: this.config,
-      syncingAliases: new Set(this.syncingAliases),
+      syncingAliases: new Set(this.syncInFlight.keys()),
       deviceError: this.deviceError,
       panelActive: this.panelActive,
       activeSession: this.activeSession,
@@ -645,17 +655,25 @@ export class RemoteProjectsController {
   async ensureLoaded(): Promise<void> {
     if (this.loadedOnce || this.loadingDevices || this.disposed) return
     this.loadedOnce = true
-    this.startAutoRefresh()
+    this.syncAutoRefreshTimer()
     await this.loadDevices({ syncStale: true })
   }
 
-  private startAutoRefresh(): void {
+  private syncAutoRefreshTimer(): void {
+    const enabled = this.autoRefresh?.get() === true
+    if (!enabled || this.disposed || !this.loadedOnce) {
+      if (this.refreshTimer !== undefined) {
+        clearInterval(this.refreshTimer)
+        this.refreshTimer = undefined
+      }
+      return
+    }
     if (this.refreshTimer !== undefined || typeof setInterval !== 'function') return
     this.refreshTimer = setInterval(() => { this.refreshEnabledDevices() }, AUTO_REFRESH_MS)
   }
 
   private refreshEnabledDevices(): void {
-    if (this.disposed || !this.loadedOnce || this.syncingAliases.size > 0) return
+    if (this.disposed || !this.loadedOnce || this.autoRefresh?.get() !== true || this.syncInFlight.size > 0) return
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
     const aliases = this.devices.filter(d => d.enabled).map(d => d.alias)
     if (aliases.length === 0) return
@@ -680,7 +698,7 @@ export class RemoteProjectsController {
 
       if (options.syncStale) {
         const toSync = res.devices
-          .filter(d => (d.enabled || d.alias === this.selectedDevice) && (d.stale || d.status === 'idle'))
+          .filter(d => d.enabled && (d.stale || d.status === 'idle'))
           .map(d => d.alias)
         if (toSync.length > 0) {
           void this.syncDevices({ aliases: toSync, force: false })
@@ -696,18 +714,21 @@ export class RemoteProjectsController {
 
   async syncDevices(options: { alias?: string; aliases?: string[]; force?: boolean } = {}): Promise<void> {
     if (this.disposed) return
-    const targets = options.alias !== undefined
+    const targets = [...new Set(options.alias !== undefined
       ? [options.alias]
       : (options.aliases !== undefined
         ? options.aliases
-        : this.devices.filter(d => d.enabled).map(d => d.alias))
+        : this.devices.filter(d => d.enabled).map(d => d.alias)))]
+    if (targets.length === 0) return
+    const request = { controller: new AbortController(), aliases: new Set(targets) }
+    this.syncRequests.add(request)
 
-    for (const alias of targets) this.syncingAliases.add(alias)
+    for (const alias of targets) this.syncInFlight.set(alias, (this.syncInFlight.get(alias) ?? 0) + 1)
     this.deviceError = null
     this.commit()
 
     try {
-      const res = await this.api.syncRemoteProjects(options)
+      const res = await this.api.syncRemoteProjects({ ...options, signal: request.controller.signal })
       if (this.disposed) return
       this.applyDevices(res.devices)
       this.applyMirrorIds(res.mirrors)
@@ -716,22 +737,28 @@ export class RemoteProjectsController {
       this.setMirrorModes(res.mirrorModes)
     } catch (error) {
       if (this.disposed) return
+      if (request.controller.signal.aborted) return
       this.deviceError = error instanceof Error ? error.message : String(error)
     } finally {
-      for (const alias of targets) this.syncingAliases.delete(alias)
+      this.syncRequests.delete(request)
+      for (const alias of targets) {
+        const remaining = (this.syncInFlight.get(alias) ?? 1) - 1
+        if (remaining > 0) this.syncInFlight.set(alias, remaining)
+        else this.syncInFlight.delete(alias)
+      }
       if (!this.disposed) this.commit()
+    }
+  }
+
+  cancelSync(alias?: string): void {
+    for (const request of this.syncRequests) {
+      if (alias === undefined || request.aliases.has(alias)) request.controller.abort()
     }
   }
 
   selectDevice(device: DeviceFilter): void {
     this.selectedDevice = device
     writeStoredDeviceFilter(device)
-    if (device !== 'all' && device !== 'local') {
-      const snap = this.devices.find(d => d.alias === device)
-      if (snap !== undefined && (snap.stale || snap.status === 'idle')) {
-        void this.syncDevices({ alias: device, force: false })
-      }
-    }
     this.commit()
   }
 
@@ -748,10 +775,6 @@ export class RemoteProjectsController {
     writeStoredHeroDevice(next)
     this.commit()
     if (next !== 'local') {
-      const snap = this.devices.find(d => d.alias === next)
-      if (snap !== undefined && (snap.stale || snap.status === 'idle')) {
-        void this.syncDevices({ alias: next, force: false })
-      }
       void this.refreshHeroHarnessCatalog()
     }
   }
@@ -1118,6 +1141,7 @@ export class RemoteProjectsController {
     if (this.disposed) return
     this.deviceError = null
     this.commit()
+    if (!enabled) this.cancelSync(alias)
     try {
       const res = await this.api.patchRemoteDeviceConfig({ alias, enabled })
       if (this.disposed) return
@@ -1166,6 +1190,29 @@ export class RemoteProjectsController {
     this.applyDevices(res.devices, res.config)
     this.commit()
     await this.syncDevices({ alias, force: true })
+  }
+
+  async ignoreProject(alias: string, path: string, title?: string): Promise<void> {
+    const current = this.config.devices.find(device => device.alias === alias)?.ignoredProjects ?? []
+    const ignoredProjects = [
+      { path, ...(title !== undefined && title.trim() !== '' ? { title } : {}) },
+      ...current.filter(project => project.path !== path),
+    ]
+    const res = await this.api.patchRemoteDeviceConfig({ alias, ignoredProjects })
+    if (this.disposed) return
+    this.applyDevices(res.devices, res.config)
+    this.commit()
+  }
+
+  async restoreIgnoredProject(alias: string, path: string): Promise<void> {
+    const current = this.config.devices.find(device => device.alias === alias)?.ignoredProjects ?? []
+    const res = await this.api.patchRemoteDeviceConfig({
+      alias,
+      ignoredProjects: current.filter(project => project.path !== path),
+    })
+    if (this.disposed) return
+    this.applyDevices(res.devices, res.config)
+    this.commit()
   }
 
   toggleProjectExpanded(alias: string, projectId: string): void {
@@ -2993,6 +3040,9 @@ export class RemoteProjectsController {
 
   dispose(): void {
     this.disposed = true
+    this.cancelSync()
+    this.autoRefreshUnsubscribe?.()
+    this.autoRefreshUnsubscribe = undefined
     this.resetSideController()
     this.stopHeartbeat()
     if (this.refreshTimer !== undefined) {

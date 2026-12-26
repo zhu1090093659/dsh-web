@@ -18,14 +18,14 @@ export async function evaluatePage(
   maxChars: number = EVALUATE_MAX_CHARS,
 ): Promise<EvaluateResult> {
   if (expression.trim() === '') throw new Error('browser_evaluate needs a JavaScript expression')
-  const response = await scope.transport.send<{ result?: { result?: { value?: unknown; type?: unknown; description?: unknown } }; exceptionDetails?: { text?: string; exception?: { description?: string } } }>('Runtime.evaluate', {
+  const response = await scope.transport.send<{ result?: { value?: unknown; type?: unknown; description?: unknown }; exceptionDetails?: { text?: string; exception?: { description?: string } } }>('Runtime.evaluate', {
     expression, returnByValue: true, awaitPromise: true, userGesture: true,
   }, scope.tabs.sessionOf(tabId))
   if (response.exceptionDetails !== undefined) {
     const detail = response.exceptionDetails.exception?.description ?? response.exceptionDetails.text ?? 'unknown error'
     throw new Error(`the page rejected the expression: ${detail}`)
   }
-  const remote = response.result?.result
+  const remote = response.result
   const value = remote?.value
   let valueText: string
   if (typeof value === 'string') valueText = value

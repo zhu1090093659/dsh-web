@@ -61,7 +61,7 @@ describe('AI efficiency tools', () => {
     browser.transport.responses.set('Runtime.evaluate', { result: { value: true } })
     const waited = await byName('browser_wait').execute({ text: 'Ready', timeout_ms: 10 }, exec()) as { waitedMs: number }
     expect(waited.waitedMs).toBeGreaterThanOrEqual(0)
-    browser.transport.responses.set('Runtime.evaluate', { result: { result: { value: 42, type: 'number' } } })
+    browser.transport.responses.set('Runtime.evaluate', { result: { value: 42, type: 'number' } })
     const evaluated = await byName('browser_evaluate').execute({ expression: '6 * 7' }, exec()) as { valueText: string; valueType: string }
     expect(evaluated.valueText).toBe('42')
     expect(evaluated.valueType).toBe('number')

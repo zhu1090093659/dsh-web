@@ -47,8 +47,12 @@ function makeFixture(deviceOverrides: Partial<RemoteDeviceSnapshot> = {}) {
       mirrors: mirrorTargets.map(target => target.localId),
       mirrorTargets,
     }),
-    syncRemoteProjects: async (options?: { alias?: string; force?: boolean }) => {
-      syncCalls.push(options ?? {})
+    syncRemoteProjects: async (options?: { alias?: string; force?: boolean; signal?: AbortSignal }) => {
+      if (options === undefined) syncCalls.push({})
+      else {
+        const { signal: _signal, ...recorded } = options
+        syncCalls.push(recorded)
+      }
       return { devices: [device], mirrorTargets }
     },
     patchRemoteDeviceConfig: async () => { throw new Error('not used') },

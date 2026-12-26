@@ -22,6 +22,9 @@ import {
   SSH_REMOTE_SESSION_PANEL_ID,
   type RemoteProjectsApi,
 } from '../src/client/remote-projects/controller.ts'
+import type { RemoteProjectsControllerOptions } from '../src/client/remote-projects/controller.ts'
+import type { RemoteProjectsTogglePreference } from '../src/client/remote-projects/preferences.ts'
+import { ProjectsTab } from '../src/client/panel/ProjectsTab.tsx'
 import {
   computeSidebarMenuFrame,
   HeroDeviceOption,
@@ -52,6 +55,25 @@ import {
 
 const roots: Root[] = []
 const controllers: RemoteProjectsController[] = []
+
+class TogglePreference implements RemoteProjectsTogglePreference {
+  private readonly listeners = new Set<() => void>()
+
+  constructor(private value: boolean) {}
+
+  get = (): boolean => this.value
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
+  }
+
+  set(next: boolean): void {
+    if (this.value === next) return
+    this.value = next
+    for (const listener of [...this.listeners]) listener()
+  }
+}
 
 afterEach(() => {
   for (const ctrl of controllers.splice(0)) ctrl.dispose()
@@ -101,6 +123,8 @@ class FakeRemoteProjectsApi implements RemoteProjectsApi {
   stream = new FakeStream()
   earlierPage: RemoteSessionPage
   syncCalls: Array<{ alias?: string; aliases?: string[]; force?: boolean }> = []
+  lastSyncSignal: AbortSignal | undefined
+  private readonly hiddenProjects = new Map<string, RemoteDeviceSnapshot['projects']>()
 
   constructor() {
     this.config = {
@@ -188,7 +212,8 @@ class FakeRemoteProjectsApi implements RemoteProjectsApi {
     return { devices: this.devices, config: this.config }
   }
 
-  async syncRemoteProjects(options?: { alias?: string; aliases?: string[]; force?: boolean }): Promise<{ devices: RemoteDeviceSnapshot[] }> {
+  async syncRemoteProjects(options?: { alias?: string; aliases?: string[]; force?: boolean; signal?: AbortSignal }): Promise<{ devices: RemoteDeviceSnapshot[] }> {
+    this.lastSyncSignal = options?.signal
     this.syncCalls.push({
       ...(options?.alias !== undefined ? { alias: options.alias } : {}),
       ...(options?.aliases !== undefined ? { aliases: options.aliases } : {}),
@@ -202,8 +227,26 @@ class FakeRemoteProjectsApi implements RemoteProjectsApi {
     devices: RemoteDeviceSnapshot[]
     config: RemoteProjectsConfig
   }> {
-    this.devices = this.devices.map(d => d.alias === patch.alias ? { ...d, enabled: Boolean(patch.enabled ?? d.enabled) } : d)
-    const device: RemoteDeviceConfig = { alias: patch.alias, enabled: Boolean(patch.enabled), pinnedProjects: [] }
+    const previous = this.config.devices.find(d => d.alias === patch.alias)
+    const device: RemoteDeviceConfig = {
+      alias: patch.alias,
+      enabled: patch.enabled ?? previous?.enabled ?? false,
+      ...(patch.dshHome !== undefined ? (patch.dshHome === null ? {} : { dshHome: patch.dshHome }) : (previous?.dshHome !== undefined ? { dshHome: previous.dshHome } : {})),
+      ...(patch.dshBin !== undefined ? (patch.dshBin === null ? {} : { dshBin: patch.dshBin }) : (previous?.dshBin !== undefined ? { dshBin: previous.dshBin } : {})),
+      pinnedProjects: patch.pinnedProjects ?? previous?.pinnedProjects ?? [],
+      ignoredProjects: patch.ignoredProjects ?? previous?.ignoredProjects ?? [],
+    }
+    this.config = {
+      version: 1,
+      devices: [...this.config.devices.filter(candidate => candidate.alias !== patch.alias), device],
+    }
+    this.devices = this.devices.map(d => {
+      if (d.alias !== patch.alias) return d
+      const allProjects = [...d.projects, ...(this.hiddenProjects.get(d.alias) ?? [])]
+      const ignored = new Set((device.ignoredProjects ?? []).map(project => project.path))
+      this.hiddenProjects.set(d.alias, allProjects.filter(project => ignored.has(project.path)))
+      return { ...d, enabled: device.enabled, projects: allProjects.filter(project => !ignored.has(project.path)) }
+    })
     return { device, devices: this.devices, config: this.config }
   }
 
@@ -308,8 +351,8 @@ class FakeRemoteProjectsApi implements RemoteProjectsApi {
 
 const noPanelNavigation = { selectPanel: () => undefined, openSshPanel: () => undefined }
 
-function createController(api: FakeRemoteProjectsApi): RemoteProjectsController {
-  const ctrl = new RemoteProjectsController(api, noPanelNavigation)
+function createController(api: FakeRemoteProjectsApi, options: RemoteProjectsControllerOptions = {}): RemoteProjectsController {
+  const ctrl = new RemoteProjectsController(api, noPanelNavigation, options)
   controllers.push(ctrl)
   return ctrl
 }
@@ -365,8 +408,9 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
     const api = new FakeRemoteProjectsApi()
     const ctrl = createController(api)
 
-    // When registering remote project surfaces and later disposing them
-    const dispose = registerRemoteProjectsSurfaces(ctx, ctrl, api as unknown as SshApi)
+    // When registering remote project surfaces with a live sidebar-selector preference
+    const sidebarDeviceSelector = new TogglePreference(true)
+    const dispose = registerRemoteProjectsSurfaces(ctx, ctrl, api as unknown as SshApi, { showSidebarDeviceSelector: sidebarDeviceSelector })
     const hocEntries = core.entries('sidebar.session.action')
     const heroEntries = core.entries('conversation.hero.options')
     const mainEntries = core.entries('main')
@@ -382,6 +426,13 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
     expect(core.entries('conversation.hero.agentPreset')).toHaveLength(1)
     expect(core.entries('conversation.input.model')).toHaveLength(1)
     expect(core.entries('conversation.input.permission')).toHaveLength(1)
+
+    // Then turning the selector off removes only that injected sidebar surface, and turning it on restores it
+    sidebarDeviceSelector.set(false)
+    expect(core.entries('sidebar.session.action')).toHaveLength(0)
+    expect(core.entries('conversation.hero.options')).toHaveLength(2)
+    sidebarDeviceSelector.set(true)
+    expect(core.entries('sidebar.session.action')[0]?.options.id).toBe(SIDEBAR_DEVICE_SLOT_ID)
 
     // When the hero targets a remote device the remote controls shadow every local seat and mark the hero
     await act(async () => {
@@ -2050,14 +2101,15 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     expect(api.syncCalls).toContainEqual({ alias: 'macbook', force: true })
   })
 
-  it('operator leaving the remote session list open sees enabled devices refresh on an interval and when the app becomes visible', async () => {
-    // Given a loaded controller with one enabled device and a visibility stub
+  it('operator explicitly enabling background refresh sees enabled devices refresh on an interval and when the app becomes visible', async () => {
+    // Given a loaded controller with one enabled device, opt-in background refresh, and a visibility stub
     vi.useFakeTimers()
     let visibility: DocumentVisibilityState = 'visible'
     const visibilitySpy = vi.spyOn(Document.prototype, 'visibilityState', 'get').mockImplementation(() => visibility) // test-standards-allow: jsdom visibilityState is read-only; the stub drives the visibility refresh branch
     try {
       const api = new FakeRemoteProjectsApi()
-      const ctrl = createController(api)
+      const autoRefresh = new TogglePreference(true)
+      const ctrl = createController(api, { autoRefresh })
       await ctrl.ensureLoaded()
       const initialSyncs = api.syncCalls.length
 
@@ -2080,6 +2132,80 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
       visibilitySpy.mockRestore()
       vi.useRealTimers()
     }
+  })
+
+  it('operator leaving background refresh off gets no polling until opting in', async () => {
+    // Given a loaded controller with an enabled device and the default off preference
+    vi.useFakeTimers()
+    try {
+      const api = new FakeRemoteProjectsApi()
+      const autoRefresh = new TogglePreference(false)
+      const ctrl = createController(api, { autoRefresh })
+      await ctrl.ensureLoaded()
+      const initialSyncs = api.syncCalls.length
+
+      // When time passes and the app becomes visible without opting in
+      await vi.advanceTimersByTimeAsync(180_000)
+      document.dispatchEvent(new Event('visibilitychange'))
+      await Promise.resolve()
+
+      // Then no background sync starts; enabling the live preference starts the timer
+      expect(api.syncCalls.length).toBe(initialSyncs)
+      autoRefresh.set(true)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(api.syncCalls.length).toBe(initialSyncs + 1)
+      autoRefresh.set(false)
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(api.syncCalls.length).toBe(initialSyncs + 1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('operator with a remembered device and aggregation off does not connect until an explicit refresh or opt-in', async () => {
+    // Given a persisted device scope plus an unaggregated device that still has stale projects cached
+    const api = new FakeRemoteProjectsApi()
+    api.config = { version: 1, devices: [{ alias: 'macbook', enabled: false, pinnedProjects: [] }] }
+    api.devices = api.devices.map(device => ({ ...device, enabled: false, status: 'idle', stale: true }))
+    globalThis.localStorage.setItem('dsh-ssh:selected-device', 'macbook')
+    const ctrl = createController(api, { autoRefresh: new TogglePreference(true) })
+
+    // When the controller loads and the operator changes scope without requesting a sync
+    await ctrl.ensureLoaded()
+    ctrl.selectDevice('macbook')
+    ctrl.selectHeroDevice('macbook')
+    await Promise.resolve()
+
+    // Then no remote read occurs merely from selection or visibility
+    expect(api.syncCalls).toEqual([])
+    expect(ctrl.getSnapshot().devices[0]?.enabled).toBe(false)
+
+    // When the operator explicitly enables sidebar aggregation, the device is synced once
+    await ctrl.toggleDeviceEnabled('macbook', true)
+    expect(api.syncCalls).toEqual([{ alias: 'macbook', force: true }])
+  })
+
+  it('operator cancelling an in-flight sync aborts the transport and returns to a neutral idle state', async () => {
+    // Given a project API whose manual sync remains pending until its signal aborts
+    const api = new FakeRemoteProjectsApi()
+    let signal: AbortSignal | undefined
+    api.syncRemoteProjects = (options) => new Promise((_resolve, reject) => {
+      signal = options?.signal
+      signal?.addEventListener('abort', () => { reject(Object.assign(new Error('aborted'), { name: 'AbortError' })) })
+    })
+    const ctrl = createController(api)
+    await ctrl.loadDevices({ syncStale: false })
+
+    // When the operator starts then cancels a manual sync
+    const pending = ctrl.syncDevices({ alias: 'macbook', force: true })
+    expect(ctrl.getSnapshot().syncingAliases.has('macbook')).toBe(true)
+    ctrl.cancelSync('macbook')
+    await pending
+
+    // Then the request signal was aborted, the busy state clears, and cancellation is not shown as an error
+    expect(signal?.aborted).toBe(true)
+    expect(ctrl.getSnapshot().syncingAliases.size).toBe(0)
+    expect(ctrl.getSnapshot().deviceError).toBeNull()
   })
 
   it('operator switching sessions while a prompt image upload is pending does not send the abandoned turn', async () => {
@@ -3010,5 +3136,53 @@ it('operator opening the Hero device menu near the right viewport edge gets a cl
     // Then the child controller tracks the forked session and its transcript renders
     expect(ctrl.getSideController()?.getSnapshot().activeSession?.sessionId).toBe('sess-side-1')
     expect(host.querySelector('[data-ssh-side-chat]')?.hasAttribute('data-ssh-side-chat')).toBe(true)
+  })
+
+  it('operator hides an auto-discovered project locally, keeps it hidden after reload, and restores it without syncing', async () => {
+    // Given an aggregated device whose remote workspace was discovered automatically
+    const api = new FakeRemoteProjectsApi()
+    const ctrl = createController(api)
+    await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    roots.push(root)
+    await act(async () => {
+      root.render(<ProjectsTab controller={ctrl} />)
+      await Promise.resolve()
+    })
+    const projectButton = (): HTMLButtonElement | undefined => [...container.querySelectorAll('button')]
+      .find(button => button.textContent?.includes('mac-app (1)')) as HTMLButtonElement | undefined
+    expect(projectButton()?.textContent).toContain('mac-app (1)')
+
+    // When the operator removes the auto-discovered project from the chip
+    const removeButton = projectButton()!.parentElement!.querySelectorAll('button')[1]!
+    await act(async () => {
+      removeButton.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    // Then it disappears, appears in the restore list, and survives a reload without touching the remote host
+    expect(projectButton()).toBeUndefined()
+    expect(container.textContent).toContain('已隐藏的项目（1）')
+    expect(ctrl.getSnapshot().config.devices.find(device => device.alias === 'macbook')?.ignoredProjects?.[0]?.path)
+      .toBe('/Users/zcl/code/app')
+    await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
+    expect(projectButton()).toBeUndefined()
+    expect(api.syncCalls).toEqual([])
+
+    // When the operator restores it, the cached project returns and the ignore list becomes empty
+    const restoreButton = [...container.querySelectorAll('button')].find(button => button.textContent?.includes('恢复显示'))
+    expect(restoreButton?.textContent).toContain('恢复显示')
+    await act(async () => {
+      restoreButton!.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(projectButton()?.textContent).toContain('mac-app (1)')
+    expect(container.textContent).not.toContain('已隐藏的项目')
+    expect(ctrl.getSnapshot().config.devices.find(device => device.alias === 'macbook')?.ignoredProjects ?? []).toEqual([])
+    expect(api.syncCalls).toEqual([])
   })
 })

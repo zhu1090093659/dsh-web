@@ -59,6 +59,10 @@ export interface Config {
   showLocalDeviceName?: boolean
   /** Sidebar metadata kinds: the branch on session rows, the device on workspace headers (inline on flat-list rows). */
   sessionRowMeta?: SessionRowMetaMode
+  /** Poll explicitly enabled aggregate devices every 60 seconds; off by default. */
+  remoteProjectsAutoRefresh?: boolean
+  /** Inject the device scope dropdown beside New Session in the sidebar; on by default. */
+  showSidebarDeviceSelector?: boolean
 }
 
 /** Stable reference a volatile config field updates in place. */
@@ -78,6 +82,8 @@ export interface ResolvedConfig {
   connectTimeoutMs?: ConfigField<number>
   showLocalDeviceName?: ConfigField<boolean>
   sessionRowMeta?: ConfigField<SessionRowMetaMode>
+  remoteProjectsAutoRefresh?: ConfigField<boolean>
+  showSidebarDeviceSelector?: ConfigField<boolean>
 }
 
 /**
@@ -94,6 +100,10 @@ export const Config = z.object({
     .description('Name the local computer on local workspace headers (and inline on flat-list rows) instead of the generic Local label.'),
   sessionRowMeta: z.union(['both', 'branch', 'device', 'none'] as const).default('both').volatile()
     .description('Sidebar metadata kinds: the branch on session rows, the device on workspace headers (inline on flat-list rows).'),
+  remoteProjectsAutoRefresh: z.boolean().default(false).volatile()
+    .description('Refresh explicitly enabled remote-project devices every 60 seconds while the app is visible; manual refresh always remains available.'),
+  showSidebarDeviceSelector: z.boolean().default(true).volatile()
+    .description('Inject the device scope dropdown beside New Session in the sidebar; turn off to avoid this sidebar UI.'),
 })
 
 /** Schema defaults for hand-built contexts; the loader applies them normally. */

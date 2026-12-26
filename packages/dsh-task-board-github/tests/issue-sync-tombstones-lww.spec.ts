@@ -128,11 +128,11 @@ describe('GitHub issue sync tombstones, local edit protection, and updatedAt LWW
 
     // When the operator moved the card locally at 12:00 and issue closed with updated_at 10:00
     issue.state = 'closed'
-    board.seed({ ...card, status: 'backlog', movedAt: Date.parse('2026-12-26T12:00:00Z') })
+    board.seed({ ...card, status: 'failed', movedAt: Date.parse('2026-12-26T12:00:00Z') })
     await service.syncRepository('deepseek-ai', 'dsh')
 
-    // Then the newer local move wins and card stays in backlog
-    expect(cards(board)[0]?.status).toBe('backlog')
+    // Then the newer local move wins and card stays in failed
+    expect(cards(board)[0]?.status).toBe('failed')
 
     // When remote issue updated_at advances past the local move (13:00)
     issue.updated_at = '2026-12-26T13:00:00Z'
@@ -142,31 +142,27 @@ describe('GitHub issue sync tombstones, local edit protection, and updatedAt LWW
     expect(cards(board)[0]?.status).toBe('done')
   })
 
-  it('operator sees review column safe in label writeback and deferred close reconciliation', () => {
-    // Given repo config and a review card with a settled close target of review
+  it('operator sees done labels written back and a done close target held during running', () => {
+    // Given repo config and a settled close record whose target column is done
     const config = resolveRepoConfig(REPO)
-    // When writing labels for a review move or reconciling a review hold
-    const labels = computeLabelWriteBack([config.stateLabels.todo], 'review', false, config)
-    const holding = reconcileRemoteClose(
-      { ...cardRecord('done'), status: 'running' } as TaskRecord,
-      'closed',
-    )
-    // Then no undefined or state labels are added and review target holds during running
-    expect(labels.labelsToAdd.every(label => typeof label === 'string')).toBe(true)
-    expect(labels.labelsToAdd).toEqual([])
-    expect(labels.labelsToRemove).toEqual([])
+    const settledDone = { state: 'settled', executionId: 'e1', settledStatus: 'done' }
+    const withClose = (status: TaskRecord['status']): TaskRecord => ({
+      ...cardRecord(status),
+      integrations: { github: { provider: 'github', owner: 'deepseek-ai', repository: 'dsh', issueNumber: 1, issueUrl: 'https://x/1', remoteLabels: [], remoteClose: settledDone } },
+    })
 
-    const settledReview = reconcileRemoteClose(
-      {
-        ...cardRecord('review'),
-        status: 'running',
-        integrations: { github: { provider: 'github', owner: 'deepseek-ai', repository: 'dsh', issueNumber: 1, issueUrl: 'https://x/1', remoteLabels: [], remoteClose: { state: 'settled', executionId: 'e1', settledStatus: 'review' } } },
-      } as unknown as TaskRecord,
-      'closed',
-    )
+    // When writing labels for a done move or reconciling the hold and post-hold columns
+    const labels = computeLabelWriteBack([config.stateLabels.todo], 'done', false, config)
+    const holding = reconcileRemoteClose(withClose('running'), 'closed')
+    const completed = reconcileRemoteClose(withClose('done'), 'closed')
+
+    // Then done labels replace todo and running holds until the hold lands in done as auto-done
+    expect(labels.labelsToAdd).toEqual([config.stateLabels.done])
+    expect(labels.labelsToRemove).toEqual([config.stateLabels.todo])
     expect(holding.status).toBe('running')
-    expect(settledReview.status).toBe('running')
-    expect(settledReview.remoteClose?.state).toBe('settled')
+    expect(holding.remoteClose?.state).toBe('settled')
+    expect(completed.status).toBe('done')
+    expect(completed.remoteClose?.state).toBe('auto-done')
   })
 })
 

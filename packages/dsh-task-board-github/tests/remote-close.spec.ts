@@ -170,6 +170,39 @@ describe('GitHub remote close synchronization', () => {
     expect(readTaskGitHubMetadata(board.records.get(imported.id))?.remoteClose?.state).toBe(outcome === 'succeeded' ? 'settled' : 'auto-done')
   })
 
+  it('operator sees a deferred close hold a running card until its non-failed settle lands in done', async () => {
+    // Given a running card whose issue closed and recorded a deferred close
+    const board = new FakeBoard()
+    const backend = new FakeGitHubBackend()
+    const service = makeService(board, backend)
+    const imported = await importOpenIssue(board, backend, service)
+    const openExecution: ExecutionRecord = { id: 'exec-1', startedAt: 110 }
+    board.seed({ ...imported, status: 'running', executions: [openExecution] })
+    backend.issues[0]!.state = 'closed'
+    await service.syncRepository('deepseek-ai', 'dsh')
+
+    // When the run succeeds while the card is still running inside the 4-second hold window
+    const settledExecution: ExecutionRecord = { ...openExecution, result: 'succeeded', settledAt: 120 }
+    board.seed({ ...board.records.get(imported.id)!, status: 'running', executions: [settledExecution] })
+    await service.handleExecutionSettled(imported.id, settledExecution)
+    await service.syncRepository('deepseek-ai', 'dsh')
+
+    // Then the provider expects done without marking the hold-period running column an override
+    expect(readTaskGitHubMetadata(board.records.get(imported.id))?.remoteClose).toEqual({
+      state: 'settled',
+      executionId: 'exec-1',
+      settledStatus: 'done',
+    })
+    expect(board.records.get(imported.id)?.status).toBe('running')
+
+    // When the board hold completes into done and the issue syncs again
+    service.host.tasks.setStatus(imported.id, 'done', 'chat-stop')
+    await service.syncRepository('deepseek-ai', 'dsh')
+
+    // Then the card stays done
+    expect(board.records.get(imported.id)?.status).toBe('done')
+  })
+
   it('operator moving a deferred card after settlement keeps the local move', async () => {
     // Given a deferred close whose failed execution has settled
     const board = new FakeBoard()
@@ -274,5 +307,25 @@ describe('GitHub remote close synchronization', () => {
 
     // Then the unusable marker is dropped rather than driving a transition
     expect(metadata?.remoteClose).toBeUndefined()
+  })
+
+  it('operator reading legacy close provenance normalizes retired columns before validation', () => {
+    // Given stored metadata whose settledStatus names a retired board column
+    const base = {
+      provider: 'github',
+      owner: 'deepseek-ai',
+      repository: 'dsh',
+      issueNumber: 10,
+      issueUrl: 'https://github.com/deepseek-ai/dsh/issues/10',
+      remoteLabels: ['dsh'],
+    }
+
+    // When normalization reads legacy review and backlog targets
+    const legacyReview = normalizeGitHubMetadata({ ...base, remoteClose: { state: 'settled', executionId: 'e1', settledStatus: 'review' } })
+    const legacyBacklog = normalizeGitHubMetadata({ ...base, remoteClose: { state: 'settled', settledStatus: 'backlog' } })
+
+    // Then review maps to done and backlog maps to todo instead of dropping the marker
+    expect(legacyReview?.remoteClose).toEqual({ state: 'settled', executionId: 'e1', settledStatus: 'done' })
+    expect(legacyBacklog?.remoteClose).toEqual({ state: 'settled', settledStatus: 'todo' })
   })
 })

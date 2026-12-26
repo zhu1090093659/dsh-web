@@ -1,6 +1,6 @@
 import { normalizeParallel } from './board-rules.ts'
 import type { TaskStore } from './store.ts'
-import { hasOpenExecution, withStatus, type NewTaskInput, type TaskRecord, type TaskStatus } from './tasks.ts'
+import { hasOpenExecution, normalizeTaskStatus, withStatus, type NewTaskInput, type TaskRecord, type TaskStatus } from './tasks.ts'
 import type { TaskAttachment, TaskAttachmentKind } from './attachment.ts'
 import { applyArchiveTask, applyRestoreTask } from './use-cases/task-archive.ts'
 import { applyCreateTask } from './use-cases/task-create.ts'
@@ -716,7 +716,7 @@ export class BoardController {
     const nextLedgerId = snapshot.scheduler.ledgerId
     const sameGeneration = currentLedgerId === nextLedgerId
     if (sameGeneration && this.hostState !== undefined && snapshot.revision < this.hostState.revision) return false
-    this.tasks = [...snapshot.tasks]
+    this.tasks = snapshot.tasks.map(task => ({ ...task, status: normalizeTaskStatus(task.status) ?? 'todo' }))
     this.hostState = this.mirrorOf(snapshot)
     this.transportError = undefined
     if (this.selectedTaskId !== undefined && !this.tasks.some(task => task.id === this.selectedTaskId)) {

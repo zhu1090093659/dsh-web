@@ -35,20 +35,18 @@ export function computeLabelWriteBack(
 ): { labelsToAdd: string[]; labelsToRemove: string[] } {
   const currentSet = new Set(currentLabels)
   const allStateLabels = new Set(Object.values(config.stateLabels))
-  const targetStateLabel = targetStatus === 'review' ? undefined : config.stateLabels[targetStatus]
+  const targetStateLabel = config.stateLabels[targetStatus]
 
   const labelsToRemove: string[] = []
   const labelsToAdd: string[] = []
 
-  if (targetStateLabel !== undefined) {
-    for (const label of currentLabels) {
-      if (allStateLabels.has(label) && label !== targetStateLabel) {
-        labelsToRemove.push(label)
-      }
+  for (const label of currentLabels) {
+    if (allStateLabels.has(label) && label !== targetStateLabel) {
+      labelsToRemove.push(label)
     }
-    if (!currentSet.has(targetStateLabel)) {
-      labelsToAdd.push(targetStateLabel)
-    }
+  }
+  if (!currentSet.has(targetStateLabel)) {
+    labelsToAdd.push(targetStateLabel)
   }
 
   if (prActive) {
@@ -72,7 +70,7 @@ export function resolveStatusFromLabels(
   const set = new Set(labels)
   if (set.has(config.stateLabels.failed)) return 'failed'
   if (set.has(config.stateLabels.done)) return 'done'
-  if (set.has(config.stateLabels.backlog)) return 'backlog'
+  if (set.has(config.stateLabels.backlog)) return 'todo'
   return 'todo'
 }
 
@@ -151,7 +149,7 @@ export function reconcileRemoteClose(
     return { status: existing.status, remoteClose: { state: 'overridden' } }
   }
   if (previous?.state === 'settled') {
-    if (previous.settledStatus === 'review' && existing.status === 'running') return { status: existing.status, remoteClose: previous }
+    if (previous.settledStatus === 'done' && existing.status === 'running') return { status: existing.status, remoteClose: previous }
     if (previous.settledStatus !== undefined && existing.status === previous.settledStatus) {
       return { status: 'done', remoteClose: { state: 'auto-done' } }
     }

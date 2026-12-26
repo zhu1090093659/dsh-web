@@ -1112,6 +1112,145 @@ describe('ledger schema v4 migration', () => {
     reloaded.dispose()
   })
 })
+
+describe('legacy status compatibility', () => {
+  it('user loading a v7 ledger with legacy backlog and review rows rewrites canonical statuses in place', () => {
+    // Given a v7 ledger on disk holding backlog and review rows with field positions and replies
+    const root = tempRoot()
+    const rowB = { ...task('legacy-b'), status: 'backlog', movedAt: NOW - 800, order: 3, lastReply: 'reply from backlog card', updatedAt: NOW - 700 }
+    const rowR = {
+      ...task('legacy-r'),
+      parentId: 'legacy-b',
+      status: 'review',
+      movedAt: NOW - 600,
+      order: 1,
+      lastReply: 'reply from review card',
+      updatedAt: NOW - 500,
+      executions: [{ id: 'ex-r', sessionId: 's-r', startedAt: NOW - 900, endedAt: NOW - 500, result: 'succeeded' as const, error: undefined }],
+    }
+    writeFileSync(join(root, 'ledger-v2.json'), JSON.stringify({
+      schemaVersion: 7, revision: 12, tasks: [rowB, rowR],
+      scheduler: { timeZone: 'UTC', ledgerId: 'ledger-v7-legacy' }, recentRequests: [],
+    }, null, 2), 'utf8')
+
+    // When the ledger loads and writes back its startup snapshot
+    const ledger = new HostTaskLedger(root, () => NOW + 10_000)
+    const byId = new Map(ledger.state().tasks.map(item => [item.id, item]))
+    const loadedB = byId.get('legacy-b')
+    const loadedR = byId.get('legacy-r')
+    const diskText = readFileSync(join(root, 'ledger-v2.json'), 'utf8')
+    const onDisk = JSON.parse(diskText) as { schemaVersion: number; tasks: Array<Record<string, unknown>> }
+
+    // Then statuses become todo/done, other fields stay untouched, version stays 7, and no quarantine copy exists
+    expect(loadedB?.status).toBe('todo')
+    expect(loadedR?.status).toBe('done')
+    expect(loadedB).toMatchObject({ id: 'legacy-b', movedAt: NOW - 800, order: 3, lastReply: 'reply from backlog card', updatedAt: NOW - 700 })
+    expect(loadedR).toMatchObject({ id: 'legacy-r', parentId: 'legacy-b', movedAt: NOW - 600, order: 1, lastReply: 'reply from review card', updatedAt: NOW - 500 })
+    expect(onDisk.schemaVersion).toBe(7)
+    expect(diskText.includes('"backlog"')).toBe(false)
+    expect(diskText.includes('"review"')).toBe(false)
+    expect(onDisk.tasks.map(row => row.status)).toEqual(['todo', 'done'])
+    expect(readdirSync(root).filter(name => name.includes('.corrupt-'))).toEqual([])
+    ledger.dispose()
+  })
+
+  it('operator migrating v2 v3 and v6 ledgers with legacy statuses preserves rows without quarantine', () => {
+    // Given legacy schema documents v2, v3 and v6 carrying backlog and review rows
+    for (const version of [2, 3, 6]) {
+      const dir = tempRoot()
+      const rowB = { ...task('b-' + version), status: 'backlog', movedAt: NOW - 300, order: 2, lastReply: 'legacy backlog reply', updatedAt: NOW - 400 }
+      const rowR = { ...task('r-' + version), status: 'review', movedAt: NOW - 200, order: 1, lastReply: 'legacy review reply', updatedAt: NOW - 250 }
+      writeFileSync(join(dir, 'ledger-v2.json'), JSON.stringify({
+        schemaVersion: version, revision: 5, tasks: [rowB, rowR],
+        scheduler: { timeZone: 'UTC', ledgerId: 'ledger-v' + version }, recentRequests: [],
+      }, null, 2), 'utf8')
+
+      // When Host boots on that legacy schema
+      const ledger = new HostTaskLedger(dir, () => NOW + 10_000)
+      const onDiskText = readFileSync(join(dir, 'ledger-v2.json'), 'utf8')
+      const onDisk = JSON.parse(onDiskText) as { schemaVersion: number }
+
+      // Then rows migrate losslessly to todo/done on schema v7 without structurally-invalid errors or quarantine
+      expect(ledger.getTask('b-' + version)).toMatchObject({ status: 'todo', movedAt: NOW - 300, order: 2, lastReply: 'legacy backlog reply', updatedAt: NOW - 400 })
+      expect(ledger.getTask('r-' + version)).toMatchObject({ status: 'done', movedAt: NOW - 200, order: 1, lastReply: 'legacy review reply', updatedAt: NOW - 250 })
+      expect(onDisk.schemaVersion).toBe(7)
+      expect(onDiskText.includes('"backlog"')).toBe(false)
+      expect(onDiskText.includes('"review"')).toBe(false)
+      expect(readdirSync(dir).filter(name => name.includes('.corrupt-'))).toEqual([])
+      ledger.dispose()
+    }
+  })
+
+  it('operator moving via legacy status values directly on the ledger maps targets and replays aliases idempotently', () => {
+    // Given cards sitting in todo, parked running, done and an archived card
+    const root = tempRoot()
+    const ledger = new HostTaskLedger(root, () => NOW)
+    for (const id of ['c-todo', 'c-run', 'c-done', 'c-arc']) {
+      ledger.applyRequest('create-' + id, { kind: 'create', id, input: { title: id, description: '', prompt: '' } })
+    }
+    ledger.applyRequest('park-c-run', { kind: 'move', taskId: 'c-run', status: 'running' })
+    ledger.applyRequest('park-c-done', { kind: 'move', taskId: 'c-done', status: 'done' })
+    ledger.applyRequest('archive-c-arc', { kind: 'archive', taskId: 'c-arc' })
+    const revBefore = ledger.state().revision
+    const diskBefore = readFileSync(join(root, 'ledger-v2.json'), 'utf8')
+
+    // When legacy move aliases arrive from callers that bypass protocol parsing
+    ledger.applyRequest('alias-same-b', { kind: 'move', taskId: 'c-todo', status: 'backlog' as never })
+    ledger.applyRequest('alias-same-r', { kind: 'move', taskId: 'c-done', status: 'review' as never })
+
+    // Then same-target legacy aliases succeed without revision bump or disk write
+    expect(ledger.state().revision).toBe(revBefore)
+    expect(readFileSync(join(root, 'ledger-v2.json'), 'utf8')).toBe(diskBefore)
+
+    // When cross-column legacy aliases and then standard same-column or invalid moves are applied
+    ledger.applyRequest('alias-cross-b', { kind: 'move', taskId: 'c-run', status: 'backlog' as never })
+    ledger.applyRequest('alias-cross-r', { kind: 'move', taskId: 'c-todo', status: 'review' as never })
+
+    // Then cross-column aliases land on todo/done while standard same-column and invalid moves still refuse
+    expect(ledger.getTask('c-run')?.status).toBe('todo')
+    expect(ledger.getTask('c-todo')?.status).toBe('done')
+    expect(ledger.state().revision).toBe(revBefore + 2)
+    expect(() => ledger.applyRequest('std-same', { kind: 'move', taskId: 'c-todo', status: 'done' })).toThrow(/invalid manual status/)
+    expect(() => ledger.applyRequest('bad-status', { kind: 'move', taskId: 'c-run', status: 'weird' as never })).toThrow(/invalid manual status/)
+    expect(() => ledger.applyRequest('arc-move', { kind: 'move', taskId: 'c-arc', status: 'backlog' as never })).toThrow(/archived task is read-only/)
+    ledger.dispose()
+  })
+
+  it('operator explicit move clears tracked session fields while internal review move keeps following', () => {
+    // Given one tracked card in todo and one tracked running card without open executions
+    const root = tempRoot()
+    const ledger = new HostTaskLedger(root, () => NOW)
+    for (const id of ['trk-explicit', 'trk-auto']) {
+      ledger.applyRequest('create-' + id, { kind: 'create', id, input: { title: id, description: '', prompt: '' } })
+    }
+    ledger.saveTaskRecord({ ...ledger.getTask('trk-explicit')!, tracked: true, trackedSessionId: 'sess-exp' })
+    ledger.saveTaskRecord({ ...ledger.getTask('trk-auto')!, status: 'running', tracked: true, trackedSessionId: 'sess-auto', needsYou: true })
+
+    // When explicit move and internal hold completion each place their card
+    ledger.applyRequest('mv-explicit', { kind: 'move', taskId: 'trk-explicit', status: 'done' })
+    ledger.applyReviewMove('trk-auto', 'auto stopped reply')
+
+    // Then explicit move detaches tracking and internal move lands in done still tracked
+    expect(ledger.getTask('trk-explicit')?.status).toBe('done')
+    expect(ledger.getTask('trk-explicit')?.tracked).toBeUndefined()
+    expect(ledger.getTask('trk-explicit')?.trackedSessionId).toBeUndefined()
+    expect(ledger.getTask('trk-auto')).toMatchObject({ status: 'done', tracked: true, trackedSessionId: 'sess-auto', lastReply: 'auto stopped reply' })
+    expect(ledger.getTask('trk-auto')?.needsYou).toBeUndefined()
+    expect(ledger.runtimeView().openExecutions).toHaveLength(0)
+    expect(ledger.runtimeView().needsSessionState).toBe(true)
+
+    // When the tracked card in done is explicitly moved away and the ledger is reloaded
+    ledger.applyRequest('mv-detach-auto', { kind: 'move', taskId: 'trk-auto', status: 'todo' })
+    ledger.dispose()
+    const reloaded = new HostTaskLedger(root, () => NOW + 5_000)
+
+    // Then tracking fields are gone on disk and trackedFollowing no longer holds needsSessionState open
+    expect(reloaded.getTask('trk-auto')?.tracked).toBeUndefined()
+    expect(reloaded.getTask('trk-auto')?.trackedSessionId).toBeUndefined()
+    expect(reloaded.runtimeView().needsSessionState).toBe(false)
+    reloaded.dispose()
+  })
+})
 describe('win32StartTimeMs', () => {
   function recordingProbe(answers: (script: string) => string | undefined): { probe: PowerShellProbe; scripts: string[] } {
     const scripts: string[] = []

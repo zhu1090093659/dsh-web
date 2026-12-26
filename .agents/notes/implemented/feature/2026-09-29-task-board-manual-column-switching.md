@@ -18,7 +18,7 @@ A card may be moved by hand to any column but the one it already shows. What "th
 
 - `MANUAL_STATUSES` is every status. `canMoveManually(from, to)` accepts any column that is not the current one, and `canMoveTask(task, to)` adds the two conditions that make a move legal at all: the card is on-board and holds no open execution. `canMoveTask` is the single owner of "may this card move", so the ledger, the detail view's status row and the board's drop handler cannot disagree.
 - `hasOpenExecution(task)` moves from a private helper in `host-ledger.ts` to `core/tasks.ts`, where the client half can reach it too.
-- The agent tool surface exposes `move-backlog`, `move-todo`, `move-running`, `move-done` and `move-failed`; all five map onto the same `move` protocol action, which already carried a `TaskStatus`, so the wire format is unchanged.
+- The agent tool surface exposes `move-todo`, `move-running`, `move-done` and `move-failed`; all four map onto the same `move` protocol action, which carries a four-column `TaskStatus` (see [Task board four-column convergence](../simplification/2026-12-26-task-board-four-columns.md)), so the wire format is unchanged.
 
 ### The lock is the execution
 
@@ -36,7 +36,7 @@ Issue #1826 adds a second, record-backed way to reach the same two columns, for 
 
 The guardrails are the point. A card with an unsettled execution REFUSES an external outcome, because while this Host is running the card it is the only authority on it and a stale outside report must not race the session it claims to have replaced; an archived card refuses it too. `running` and `cancelled` are not in the wire union at all: `running` is the only state a real DSH session may produce, and `cancelled` is this Host's own bookkeeping for a run it closed. Both are rejected by the parser, not merely discouraged. The new record carries `external: true` and never a `sessionId`, which is the single field separating outside work from a Host run; no Host-side path (launch, settle, cascade folding, restart recovery) ever writes it.
 
-Current cross-reference: automatic chat-stop following on this board now settles non-failed session stops through a 4-second review hold into `review` (never automatic `done`/`todo`), and tracked session bindings (`trackedSessionId` from gather or a blocked turn) move between `running` and `review` on the Host without open executions; manual moves and explicit external-outcome commands remain owned as above. Owned by [Board column rules and shared-file boundary](2026-12-26-task-board-column-rules-and-shared-boundary.md).
+Current cross-reference: automatic chat-stop following on this board settles non-failed session stops through a 4-second stability hold into `done` (never automatic `todo`), and tracked session bindings (`trackedSessionId` from gather or a blocked turn) follow between `running` and `done` on the Host without open executions until an explicit move clears them; manual moves and explicit external-outcome commands remain owned as above. Owned by [Board column rules and shared-file boundary](2026-12-26-task-board-column-rules-and-shared-boundary.md) and [Task board four-column convergence](../simplification/2026-12-26-task-board-four-columns.md).
 
 ## Alternatives considered
 

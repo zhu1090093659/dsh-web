@@ -129,9 +129,9 @@ export function GitHubPromptPanel({ task, metadata, dispatch }: {
             {!analysis.needsCodeChange && (
               <div className={css.promptNotice} data-prompt-state="no-code-change">
                 <p className={css.detailText}>{t('prompt.noCodeChange')}</p>
-                {task.status !== 'backlog' && !state.frozen && (
+                {task.status !== 'todo' && !state.frozen && (
                   <button type="button" className={css.ghostButton} disabled={busy} onClick={() => { void send('move-backlog') }}>
-                    {t('prompt.moveBacklog')}
+                    {t('prompt.moveTodo')}
                   </button>
                 )}
               </div>

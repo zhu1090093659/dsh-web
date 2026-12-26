@@ -518,7 +518,7 @@ export function TaskBoard({ controller, renderDirectoryDialog }: {
         </div>
       )}
 
-      <div className={css.columns}>
+      <div className={archiveView ? `${css.columns} ${css.archiveColumns}` : css.columns}>
         {archiveView ? (
           <section className={css.column} data-status="archived" data-dsh-part="column">
             <header className={css.columnHeader}>

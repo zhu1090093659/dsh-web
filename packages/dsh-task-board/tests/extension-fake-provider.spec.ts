@@ -75,25 +75,44 @@ describe('fake external provider against the task board contract', () => {
     const provider = admitFakeProvider(host)
     host.apply('c0', { kind: 'create', id: 'plain', input: { title: 'Plain', description: '', prompt: '' } })
 
-    // When it creates one hidden card and one visible backlog card, each with
+    // When it creates one hidden card and one visible todo card, each with
     const hidden = provider.face.tasks.create(
       { title: 'Hidden', description: 'd', prompt: 'p' },
       { payload: { marker: 'alpha', nested: { depth: 2 } }, hidden: true },
     )
     const visible = provider.face.tasks.create(
-      { title: 'Visible', description: 'd', prompt: 'p', status: 'backlog' },
+      { title: 'Visible', description: 'd', prompt: 'p', status: 'todo' },
       { payload: { marker: 'beta' } },
     )
 
     // Then the payload rides the opaque container, the board keeps the hidden
     expect(hidden.hidden).toBe(true)
-    expect(visible.status).toBe('backlog')
+    expect(visible.status).toBe('todo')
     expect(visible.integrations?.fake).toEqual({ marker: 'beta' })
     expect(provider.face.tasks.get(visible.id)?.title).toBe('Visible')
     expect(provider.face.tasks.list().map(task => task.id)).toEqual(['plain', hidden.id, visible.id])
     const linked = provider.face.tasks.linked()
     expect(linked.map(entry => entry.task.id)).toEqual([hidden.id, visible.id])
     expect(linked[0]?.payload).toEqual({ marker: 'alpha', nested: { depth: 2 } })
+    host.dispose()
+  })
+
+  it('operator maps legacy provider create and setStatus statuses to canonical columns and refuses unknown ones', () => {
+    // Given an admitted provider on a clean board
+    const host = new TaskBoardHostService(fakeGateway())
+    const provider = admitFakeProvider(host)
+    // When a legacy provider passes retired statuses to create and setStatus
+    const fromBacklog = provider.face.tasks.create({ title: 'From backlog', description: '', prompt: 'p', status: 'backlog' as never })
+    const fromReview = provider.face.tasks.create({ title: 'From review', description: '', prompt: 'p', status: 'review' as never })
+    provider.face.tasks.setStatus(fromBacklog.id, 'review' as never)
+    provider.face.tasks.setStatus(fromReview.id, 'backlog' as never)
+    // Then retired statuses land on todo/done while unknown strings are refused
+    expect(fromBacklog.status).toBe('todo')
+    expect(fromReview.status).toBe('done')
+    expect(provider.face.tasks.get(fromBacklog.id)?.status).toBe('done')
+    expect(provider.face.tasks.get(fromReview.id)?.status).toBe('todo')
+    expect(() => provider.face.tasks.setStatus(fromBacklog.id, 'mystery' as never)).toThrow(/unknown task status/)
+    expect(() => provider.face.tasks.create({ title: 'Bad', description: '', prompt: '', status: 'mystery' as never })).toThrow(/unknown task status/)
     host.dispose()
   })
 

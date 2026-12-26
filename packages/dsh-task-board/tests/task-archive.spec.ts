@@ -36,8 +36,8 @@ describe('applyArchiveTask', () => {
     expect(tasks[0].archivedAt).toBeUndefined()
   })
 
-  it('archives backlog and todo tasks', () => {
-    for (const status of ['backlog', 'todo'] as const) {
+  it('archives non-running archivable tasks', () => {
+    for (const status of ['todo', 'done', 'failed'] as const) {
       const { tasks, archived } = applyArchiveTask([task('y', status)], 'y', NOW + 1)
       expect(archived).toBe(true)
       expect(tasks[0].archivedAt).toBe(NOW + 1)

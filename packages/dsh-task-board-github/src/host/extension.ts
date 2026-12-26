@@ -203,6 +203,7 @@ export function createGitHubExtension(options: GitHubExtensionOptions = {}): Tas
           service.clearAnalysis(requireTaskId(request), request.payload?.overwrite === true)
           return { ok: true }
         }
+        // Compatibility action name; moves the card to todo.
         case 'move-backlog': {
           service.moveToBacklog(requireTaskId(request))
           return { ok: true }

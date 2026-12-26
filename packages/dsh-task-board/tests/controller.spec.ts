@@ -184,10 +184,10 @@ describe('task mutations', () => {
     const { controller, store } = makeController()
     const task = controller.createTask({ title: 'x', description: '', prompt: '' })!
     controller.updateTask(task.id, { title: 'y' })
-    controller.moveTask(task.id, 'backlog')
+    controller.moveTask(task.id, 'done')
     const persisted = store.load()[0]
     expect(persisted.title).toBe('y')
-    expect(persisted.status).toBe('backlog')
+    expect(persisted.status).toBe('done')
   })
 })
 
@@ -364,6 +364,32 @@ describe('run loop', () => {
     // Then the Host request goes out: only an open execution blocks a launch
     expect(await controller.runTask('task-a')).toBe(true)
     expect(actions).toEqual([{ kind: 'run', taskId: 'task-a' }])
+    controller.dispose()
+  })
+
+  it('user seeing a legacy Host snapshot gets cards normalized into the four columns', async () => {
+    // Given a Host transport returning cards with legacy statuses and an unknown status
+    const legacyA = { ...createTask({ title: 'A', description: '', prompt: 'p' }, NOW, 'legacy-a'), movedAt: NOW + 7, status: 'backlog' as never }
+    const legacyB = { ...createTask({ title: 'B', description: '', prompt: 'p' }, NOW, 'legacy-b'), status: 'review' as never }
+    const unknownC = { ...createTask({ title: 'C', description: '', prompt: 'p' }, NOW, 'unknown-c'), status: 'mystery' as never }
+    const actionSnapshot = snapshot(3, [legacyA, legacyB, unknownC])
+    const transport: TaskBoardTransport = {
+      bootstrap: async () => snapshot(1, [legacyA, legacyB, unknownC]),
+      state: async () => snapshot(2, [legacyA, legacyB, unknownC]),
+      action: async () => actionSnapshot,
+      subscribe: () => () => undefined,
+    }
+    const controller = new BoardController({ store: new InMemoryTaskStore(), sessions: new FakeSessions(), transport, now: () => NOW, uuid })
+    controller.start()
+    // When bootstrap applies and an action response snapshot applies
+    await controller.retryHostSync()
+    const afterBootstrap = controller.getSnapshot().tasks.map(task => task.status)
+    await controller.setParallel(2)
+    // Then both snapshot entries normalize status only and keep other card fields
+    expect(afterBootstrap).toEqual(['todo', 'done', 'todo'])
+    expect(controller.getSnapshot().tasks.map(task => task.status)).toEqual(['todo', 'done', 'todo'])
+    expect(controller.getSnapshot().tasks[0]?.movedAt).toBe(NOW + 7)
+    expect(controller.getSnapshot().tasks[0]?.updatedAt).toBe(NOW)
     controller.dispose()
   })
 

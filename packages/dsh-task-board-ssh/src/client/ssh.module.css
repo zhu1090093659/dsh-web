@@ -322,6 +322,13 @@
   color: var(--dsw-alias-label-secondary);
 }
 
+.labelGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .fieldHint {
   margin: 0;
   font-size: 12px;

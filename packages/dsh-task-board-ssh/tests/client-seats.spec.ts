@@ -330,6 +330,35 @@ describe('the settings section', () => {
       { kind: 'custom', command: 'my-cli {prompt_file}' },
     ])
   })
+
+  it('operator reading settings finds hints in help tooltips while quiet fields render no hint paragraph', () => {
+    // Given an enabled settings section with stored defaults
+    renderSection(settingsState({ enabled: field('true'), defaultHost: field('devbox'), perHostCap: field('3') }))
+
+    // When the open card renders
+    // Then field hints are not inline paragraphs and hint-less fields render neither a help button nor an empty paragraph
+    expect(screen.queryByText(zh['settings.perHostCapHint'])).toBeNull()
+    expect(screen.queryByText(zh['settings.enabledConsequence'])).toBeNull()
+    const hostField = (screen.getByLabelText(zh['settings.defaultHost']) as HTMLInputElement).parentElement as HTMLElement
+    expect(hostField.querySelectorAll('p')).toHaveLength(0)
+    expect(hostField.querySelectorAll('[data-help-hint]')).toHaveLength(0)
+    expect((screen.getByLabelText(zh['settings.perHostCap']) as HTMLInputElement).value).toBe('3')
+
+    // When the operator opens the per-host cap help
+    const capHelp = screen.getByRole('button', { name: '? ' + zh['settings.perHostCap'] })
+    fireEvent.click(capHelp)
+
+    // Then the cap explanation opens in a tooltip and closes again
+    expect(screen.getByRole('tooltip').textContent).toBe(zh['settings.perHostCapHint'])
+    fireEvent.click(capHelp)
+    expect(screen.queryByRole('tooltip')).toBeNull()
+
+    // When the operator opens the switch help instead
+    fireEvent.click(screen.getByRole('button', { name: '? ' + zh['settings.enabled'] }))
+
+    // Then its full hint title text appears in the tooltip
+    expect(screen.getByRole('tooltip').textContent).toBe(zh['settings.enabledHint'])
+  })
 })
 
 describe('the copy', () => {

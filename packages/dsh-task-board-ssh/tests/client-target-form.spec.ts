@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { createElement } from 'react'
 import { SshTargetForm } from '../src/client/ssh/target-form.tsx'
+import { t } from '../src/client/locales.ts'
 import { draftOf } from '../src/client/ssh/model.ts'
 import type { SshTarget } from '../src/core/target.ts'
 
@@ -110,6 +111,37 @@ describe('the fields a target asks for', () => {
     expect(select.disabled).toBe(true)
     const hintId = (select.getAttribute('aria-describedby') ?? '').split(' ')[0]
     expect(document.getElementById(hintId)?.textContent).toBe('在 dsh-ssh 设置里添加主机后，这里才能选择。')
+  })
+
+  it('operator reading execution mode guidance finds it behind the mode help button without changing the radio choice', () => {
+    // Given the target form on its default direct mode
+    mount()
+    const helpName = '? ' + t('detail.mode')
+
+    // When the form first renders
+    // Then neither mode hint is an inline paragraph and the help trigger sits outside labels
+    expect(screen.queryByText(t('detail.modeHintDirect'))).toBeNull()
+    expect(screen.queryByText(t('detail.modeHintProxy'))).toBeNull()
+    const help = screen.getByRole('button', { name: helpName })
+    expect(help.closest('label')).toBeNull()
+
+    // When the operator opens the mode help
+    fireEvent.click(help)
+
+    // Then the direct hint appears in a tooltip and the selected mode is unchanged
+    expect(screen.getByRole('tooltip').textContent).toBe(t('detail.modeHintDirect'))
+    expect((screen.getByLabelText(t('detail.mode.direct')) as HTMLInputElement).checked).toBe(true)
+
+    // When the operator closes the hint and switches to proxy mode
+    fireEvent.click(help)
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    fireEvent.click(screen.getByLabelText(t('detail.mode.proxy')))
+    fireEvent.click(screen.getByRole('button', { name: helpName }))
+
+    // Then the help now explains proxy mode instead
+    expect(screen.getByRole('tooltip').textContent).toBe(t('detail.modeHintProxy'))
+    expect((screen.getByLabelText(t('detail.mode.proxy')) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByLabelText(t('detail.mode.direct')) as HTMLInputElement).checked).toBe(false)
   })
 })
 

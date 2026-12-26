@@ -4,6 +4,7 @@ import { isPromptEdited, issueSourceHash } from '../../core/prompt.ts'
 import type { TaskRecord } from '../../core/task-record.ts'
 import { GITHUB_EXTENSION_ID, type GitHubTaskMetadata } from '../../core/types.ts'
 import { formatHostTimestamp } from '../format-host-time.ts'
+import { HelpHint } from '../HelpHint.tsx'
 import { t, type TaskBoardGithubKey } from '../locales.ts'
 import css from '../github.module.css'
 
@@ -92,7 +93,6 @@ export function GitHubPromptPanel({ task, metadata, dispatch }: {
         <span className={css.promptTone} data-tone={tone}>{t(`prompt.state.${tone}` as TaskBoardGithubKey)}</span>
       </summary>
       <div className={css.promptBody}>
-        <p className={css.detailMeta}>{t('prompt.templateHint')}</p>
         {state.frozen && <p className={css.detailMeta}>{t('prompt.frozen')}</p>}
         {!state.frozen && state.edited && <p className={css.detailMeta} data-prompt-state="edited">{t('prompt.edited')}</p>}
 
@@ -170,6 +170,7 @@ export function GitHubPromptPanel({ task, metadata, dispatch }: {
               >
                 {state.pending ? t('prompt.analysisPending') : generateLabel}
               </button>
+              <HelpHint content={t('prompt.templateHint')} label={'? ' + t('prompt.title')} maxWidth={320} />
               {analysis !== undefined && (
                 <button
                   type="button"

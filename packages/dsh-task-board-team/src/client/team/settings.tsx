@@ -4,6 +4,7 @@
  */
 import { useState, type ReactElement } from 'react'
 import type { CardShell } from '../settings-form.ts'
+import { HelpHint } from '../HelpHint.tsx'
 import { PluginSettingsCard } from '../PluginSettingsCard.tsx'
 import card from '../settings-card.module.css'
 import type { TaskBoardExtensionDispatch, TaskBoardSettingsSectionProps } from '../../core/contract.ts'
@@ -82,9 +83,11 @@ function TextRow(props: {
   return (
     <div className={card.field}>
       <span className={card.head}>
-        <label className={card.label} htmlFor={props.id}>{props.label}</label>
+        <span className={card.labelGroup}>
+          <label className={card.label} htmlFor={props.id}>{props.label}</label>
+          {props.hint === undefined ? null : <HelpHint content={props.hint} label={`? ${props.label}`} />}
+        </span>
       </span>
-      {props.hint === undefined ? null : <p className={card.hint}>{props.hint}</p>}
       <input
         id={props.id}
         className={card.input}
@@ -164,12 +167,14 @@ export function TeamSettingsBody({ dispatch, onSaved }: {
       />
       <div className={card.field}>
         <span className={card.head}>
-          <label className={card.label} htmlFor="task-board-team-token">{t('section.token')}</label>
+          <span className={card.labelGroup}>
+            <label className={card.label} htmlFor="task-board-team-token">{t('section.token')}</label>
+            <HelpHint content={t('section.token.placeholder')} label={`? ${t('section.token')}`} />
+          </span>
           <span className={styles.status} data-dsh-part="team-token-state">
             {configuration.tokenConfigured === true ? t('section.token.configured') : t('section.token.missing')}
           </span>
         </span>
-        <p className={card.hint}>{t('section.token.placeholder')}</p>
         <input
           id="task-board-team-token"
           className={card.input}

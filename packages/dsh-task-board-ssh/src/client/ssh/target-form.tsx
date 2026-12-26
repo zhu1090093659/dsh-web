@@ -6,6 +6,7 @@ import { validateDraft, type SshDraftField, type SshTargetDraft } from './model.
 import type { SshAgentKind, SshExecutionMode, SshTarget, SshValidationIssue, SshWorkspaceKind } from '../../core/target.ts'
 import { useBoardWorkspaces, type SshBoardWorkspaceOption, type SshSummaryHost } from './summary.ts'
 import { t, type TaskBoardSshKey } from '../locales.ts'
+import { HelpHint } from '../HelpHint.tsx'
 import css from '../ssh.module.css'
 
 const MODES: readonly SshExecutionMode[] = ['direct', 'proxy']
@@ -83,6 +84,7 @@ export function SshTargetFields({ draft, errors, hosts, workspaces, unknownHost,
     options: readonly { value: Value, label: TaskBoardSshKey }[],
     value: Value,
     onChangeChoice: (next: Value) => void,
+    hint?: string,
   ) => {
     const error = errorFor(field)
     const errorId = `${baseId}-${field}-error`
@@ -93,7 +95,16 @@ export function SshTargetFields({ draft, errors, hosts, workspaces, unknownHost,
         aria-describedby={error === undefined ? undefined : errorId}
         key={field}
       >
-        <legend className={css.fieldLabel}>{t(labelKey)}</legend>
+        <legend className={css.fieldLabel}>
+          {hint === undefined || hint === ''
+            ? t(labelKey)
+            : (
+                <span className={css.labelGroup}>
+                  <span>{t(labelKey)}</span>
+                  <HelpHint content={hint} label={'? ' + t(labelKey)} />
+                </span>
+              )}
+        </legend>
         <div className={css.segments}>
           {options.map(option => (
             <label key={option.value} className={css.segment} data-disabled={disabled || undefined}>
@@ -133,8 +144,8 @@ export function SshTargetFields({ draft, errors, hosts, workspaces, unknownHost,
         MODES.map(value => ({ value, label: `detail.mode.${value}` as TaskBoardSshKey })),
         draft.mode,
         next => onChange({ mode: next }),
+        modeHint,
       )}
-      {modeHint !== undefined && <p className={css.fieldHint}>{modeHint}</p>}
 
       <div className={css.field}>
         <label className={css.fieldLabel} htmlFor={`${baseId}-host`}>{t('detail.host')}</label>

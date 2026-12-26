@@ -6,6 +6,7 @@ import { SSH_EXTENSION_ID } from '../../core/action.ts'
 import type { TaskBoardExtensionActionRequest } from '../../core/contract.ts'
 import type { SshAgentKind, SshTarget } from '../../core/target.ts'
 import { t, type TaskBoardSshKey } from '../locales.ts'
+import { HelpHint } from '../HelpHint.tsx'
 import type { SshDetailSectionProps } from '../seat-props.ts'
 import { SshLogBuffer } from './log-buffer.ts'
 import { SshLogView } from './log-view.tsx'
@@ -219,16 +220,17 @@ export function SshDetailSection({ task, dispatch }: SshDetailSectionProps) {
         )}
       </div>
       {!editing && (
-        <p className={css.targetLine} title={parts.workspace}>
-          {t('detail.targetSummary', {
-            host: parts.host,
-            agent: isProxy ? t('detail.mode.proxy') : agentLabel(parts.agent),
-            workspace: parts.workspace,
-          })}
-        </p>
+        <div className={css.head}>
+          <p className={css.targetLine} title={parts.workspace}>
+            {t('detail.targetSummary', {
+              host: parts.host,
+              agent: isProxy ? t('detail.mode.proxy') : agentLabel(parts.agent),
+              workspace: parts.workspace,
+            })}
+          </p>
+          {isProxy && <HelpHint content={t('detail.modeHintProxy')} label={'? ' + t('detail.mode')} />}
+        </div>
       )}
-      {!editing && isProxy && <p className={css.meta}>{t('detail.modeHintProxy')}</p>}
-
       {editing && canEditTarget && (
         <SshTargetForm
           key={`${task.id}:edit`}

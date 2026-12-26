@@ -128,6 +128,34 @@ describe('the draft it reports', () => {
     expect((screen.getByLabelText('Agent') as HTMLSelectElement).value).toBe('claude')
   })
 
+  it('operator switching compose mode reads the active mode hint from the mode help tooltip', () => {
+    // Given compose defaults in direct mode with the remote row opened
+    publish({ defaults: { mode: 'direct', agent: 'dsh', workspace: 'in-place', host: 'devbox' } })
+    mountCompose()
+    fireEvent.click(screen.getByLabelText('在远程主机上执行'))
+    const helpName = '? ' + t('detail.mode')
+
+    // When the fields render
+    // Then the direct hint is folded behind help and not an inline paragraph
+    expect(screen.queryByText(t('detail.modeHintDirect'))).toBeNull()
+    expect((screen.getByLabelText('直接执行') as HTMLInputElement).checked).toBe(true)
+
+    // When the operator opens the mode help
+    fireEvent.click(screen.getByRole('button', { name: helpName }))
+
+    // Then the direct mode hint is shown in the tooltip
+    expect(screen.getByRole('tooltip').textContent).toBe(t('detail.modeHintDirect'))
+
+    // When the operator closes the hint, switches to proxy mode and reopens help
+    fireEvent.click(screen.getByRole('button', { name: helpName }))
+    fireEvent.click(screen.getByLabelText('本地代理'))
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: helpName }))
+
+    // Then the tooltip carries the proxy hint
+    expect(screen.getByRole('tooltip').textContent).toBe(t('detail.modeHintProxy'))
+  })
+
   it('operator filling in a complete target hands the board one payload it can read back', () => {
     // Given a mounted provider whose default host is a published one
     publish({ defaults: { mode: 'direct', agent: 'dsh', workspace: 'in-place', host: 'devbox' } })

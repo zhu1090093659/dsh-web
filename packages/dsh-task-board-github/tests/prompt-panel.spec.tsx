@@ -206,4 +206,40 @@ describe('GitHub execution prompt panel', () => {
     expect(button(container, zh['prompt.generate'])).toBeUndefined()
     expect(container.querySelector('[data-dsh-part="github-prompt"] input')).toBeNull()
   })
+
+  it('operator opening template guidance sees a tooltip without toggling the prompt details', () => {
+    // Given one open prompt panel with a fresh analysis and one folded panel with none
+    const channel = recordingDispatch()
+    const openContainer = render(<GitHubDetailSection task={issueCard({ analysis: freshAnalysis(false) })} dispatch={channel.dispatch} />)
+    const foldedContainer = render(<GitHubDetailSection task={issueCard()} dispatch={channel.dispatch} />)
+    const fold = (container: HTMLElement): HTMLDetailsElement => container.querySelector('[data-dsh-part="github-prompt"]') as HTMLDetailsElement
+
+    // When both panels render before any help click
+    // Then the template hint is not body copy and the help button stays outside summary
+    expect(fold(openContainer).open).toBe(true)
+    expect(fold(foldedContainer).open).toBe(false)
+    expect(openContainer.textContent).not.toContain(zh['prompt.templateHint'])
+    expect(openContainer.querySelector('summary')?.querySelector('[data-help-hint]')).toBeNull()
+    expect(openContainer.querySelector('[data-prompt-state="no-code-change"]')?.textContent).toContain(zh['prompt.noCodeChange'])
+
+    // When the operator clicks the help button on the open panel
+    const openHelp = openContainer.querySelector('button[aria-label="? ' + zh['prompt.title'] + '"]') as HTMLButtonElement
+    act(() => { openHelp.click() })
+
+    // Then the template hint appears in a body-portaled tooltip while the details stays open
+    expect(document.querySelectorAll('[role="tooltip"]')).toHaveLength(1)
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(zh['prompt.templateHint'])
+    expect(fold(openContainer).open).toBe(true)
+    expect(openContainer.textContent).not.toContain(zh['prompt.templateHint'])
+
+    // When the operator closes that tooltip and clicks help on the folded panel
+    act(() => { openHelp.click() })
+    const foldedHelp = foldedContainer.querySelector('button[aria-label="? ' + zh['prompt.title'] + '"]') as HTMLButtonElement
+    act(() => { foldedHelp.click() })
+
+    // Then the tooltip opens without unfolding the details
+    expect(document.querySelectorAll('[role="tooltip"]')).toHaveLength(1)
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(zh['prompt.templateHint'])
+    expect(fold(foldedContainer).open).toBe(false)
+  })
 })

@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { createElement } from 'react'
 import { SshCardDecoration } from '../src/client/ssh/card-decoration.tsx'
 import { SshDetailSection } from '../src/client/ssh/detail-section.tsx'
+import { t } from '../src/client/locales.ts'
 import { acceptPublishedSummary, resetSummaryStore } from '../src/client/ssh/summary.ts'
 import type { TaskBoardExtensionActionRequest } from '../src/core/contract.ts'
 import type { TaskRecord } from '../src/core/task-record.ts'
@@ -432,6 +433,15 @@ describe('the run controls', () => {
     expect(screen.getByText(/本地代理/).textContent).toContain('本地代理')
     expect(screen.queryByRole('group', { name: '运行日志' })).toBeNull()
     expect(screen.queryByLabelText('追问')).toBeNull()
+    const modeHelp = screen.getByRole('button', { name: '? ' + t('detail.mode') })
+    expect(screen.queryByText(t('detail.modeHintProxy'))).toBeNull()
+
+    // When the operator opens the proxy mode help beside the summary
+    fireEvent.click(modeHelp)
+
+    // Then the proxy explanation appears in a tooltip and the mode summary remains inline
+    expect(screen.getByRole('tooltip').textContent).toBe(t('detail.modeHintProxy'))
+    expect(screen.getByText(/本地代理/).textContent).toContain('本地代理')
   })
 
   it('operator viewing a live card sees editing locked and a queued chip backed by ledger pending', () => {

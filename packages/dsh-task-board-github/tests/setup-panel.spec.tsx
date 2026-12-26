@@ -428,3 +428,73 @@ describe('GitHub setup panel network proxy', () => {
     expect(proxyUrlInput(container)).toBeNull()
   })
 })
+
+describe('GitHub setup panel help hints', () => {
+  function hintTrigger(container: HTMLElement, label: string): HTMLButtonElement {
+    const found = Array.from(container.querySelectorAll<HTMLButtonElement>('button[data-help-hint]'))
+      .find(candidate => candidate.getAttribute('aria-label') === label)
+    if (found === undefined) throw new Error('help button not found: ' + label)
+    return found
+  }
+
+  it('operator reading credential and proxy labels finds guidance in help tooltips while status stays inline', async () => {
+    // Given a rendered setup panel with nothing proxied
+    const { api } = apiDouble()
+    const container = await renderPanel(api)
+
+    // When the operator has not opened any help hint
+    // Then neither explanation occupies body text and the detected proxy status stays inline
+    expect(container.textContent).not.toContain(zh['setup.tokenHint'])
+    expect(container.textContent).not.toContain(zh['setup.proxyHint'])
+    expect(proxyEffectiveLine(container).textContent).toBe(zh['setup.proxyDirect'])
+    expect(container.querySelector('[data-dsh-part="github-credential"]')?.textContent).toContain('GITHUB_TOKEN')
+
+    // When the operator clicks the token label help button
+    const tokenHelp = hintTrigger(container, '? ' + zh['setup.tokenLabel'])
+    act(() => { tokenHelp.click() })
+
+    // Then the token guidance opens in one portaled tooltip and closes on a second click
+    expect(document.querySelectorAll('[role="tooltip"]')).toHaveLength(1)
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(zh['setup.tokenHint'])
+    expect(container.textContent).not.toContain(zh['setup.tokenHint'])
+    act(() => { tokenHelp.click() })
+    expect(document.querySelector('[role="tooltip"]')).toBeNull()
+
+    // When the operator clicks the proxy title help button
+    const proxyHelp = hintTrigger(container, '? ' + zh['setup.proxyTitle'])
+    act(() => { proxyHelp.click() })
+
+    // Then the proxy guidance opens in the tooltip and the token label still binds its input
+    expect(document.querySelectorAll('[role="tooltip"]')).toHaveLength(1)
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(zh['setup.proxyHint'])
+    expect(tokenInput(container).getAttribute('aria-label')).toBe(zh['setup.tokenLabel'])
+  })
+
+  it('operator opening repository guidance does not toggle the repository disclosure', async () => {
+    // Given a rendered setup panel whose repository list is collapsed
+    const { api } = apiDouble([{ owner: 'deepseek-ai', repository: 'dsh-web', inclusionLabel: 'dsh' }])
+    const container = await renderPanel(api)
+    expect(repositoriesToggle(container).getAttribute('aria-expanded')).toBe('false')
+    expect(container.textContent).not.toContain(zh['setup.repositoriesHint'])
+
+    // When the operator clicks the help button beside the repository disclosure
+    const help = hintTrigger(container, '? ' + zh['setup.repositoryLabel'])
+    act(() => { help.click() })
+
+    // Then the hint opens in a tooltip outside the toggle and the list stays collapsed
+    expect(help.closest('button')?.getAttribute('aria-expanded') ?? null).toBeNull()
+    expect(document.querySelectorAll('[role="tooltip"]')).toHaveLength(1)
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(zh['setup.repositoriesHint'])
+    expect(repositoriesToggle(container).getAttribute('aria-expanded')).toBe('false')
+    expect(repositoriesRegion(container)).toBeNull()
+
+    // When the operator dismisses the hint and expands the repository list
+    act(() => { help.click() })
+    await expandRepositories(container)
+
+    // Then the list opens with its repository row and the hint still stays out of body text
+    expect(repositoriesToggle(container).getAttribute('aria-expanded')).toBe('true')
+    expect(repositoriesRegion(container)?.textContent).toContain('deepseek-ai/dsh-web')
+    expect(container.textContent).not.toContain(zh['setup.repositoriesHint'])
+  })
+})

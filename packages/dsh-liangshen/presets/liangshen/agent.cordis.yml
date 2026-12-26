@@ -108,6 +108,9 @@
 - id: tool-skill
   name: '@deepseek-ai/dsh-tool-skill'
 
+- id: skill-gate
+  name: ./skill-gate.mjs
+
 
 # The Gateway resolves goals through a host-generated descriptor, so an
 # entry-local realm would hide the service; mount only its command and tool.

@@ -32,7 +32,8 @@ A visual Skill Explorer for DeepSeek Harness (DSH) Web GUI and desktop client: b
   description, when-to-use, invocation marks, an enable/disable switch
   (rewrites `disable-model-invocation` in the SKILL.md frontmatter,
   hot-refreshed by the model catalog; a plugin-provided file has no such path,
-  so its switch is recorded in the panel's own store instead), a duplicate
+  so its switch is recorded in the explorer store and also gates model
+  loads), a duplicate
   action (a copy of the skill as a starting point in the create form), an edit
   action and a delete button
   (moves the file into `.trash`, recoverable). The refresh control hides while
@@ -66,8 +67,8 @@ A visual Skill Explorer for DeepSeek Harness (DSH) Web GUI and desktop client: b
   registry (bundled / runtime entries). The scan reads `customSkillDirs`
   from this plugin's own config **and** from every live `skill-filesystem`
   loader row, so the documented placement (the provider row in a profile
-  patch) is manageable too. The plugin never changes the skill loading or
-  injection semantics — it is a pure GUI management layer.
+  patch) is manageable too. Model-invocation switches are enforced on model
+  loads; manual `/skill` user invocation follows `userInvocable` unchanged.
 - A skill the write routes cannot serve is badged by what actually backs
   it, instead of silently missing its controls. A plugin provider that
   reports a real instruction file (the official `SkillSummary.path`) is
@@ -76,9 +77,28 @@ A visual Skill Explorer for DeepSeek Harness (DSH) Web GUI and desktop client: b
   at all is listed as **"No local file"**. Both stay pathless, so neither row
   offers an edit or delete control that would answer 404. A **"Provided by
   plugin"** row does carry the enable switch (#1854): because the file belongs
-  to the provider, the host records the switch in the panel's own store and
-  the row reads as switched off (see the known limitations). Only a
+  to the provider, the switch is stored in the explorer store and blocks
+  model loads while leaving manual `/skill` invocation available. Only a
   **"No local file"** row has no switch at all.
+- **Model skill gate** (`src/skill-gate.ts`): a session's model skill
+  whitelist is its enabled model-invocable skills (from `ctx.skills` for that
+  agent's scope and workspace) minus provider-toggled-off skills, narrowed
+  further when a `selection` list is supplied, or forced empty by
+  `defaultSkillSelection: 'none'` (plugin config, default `'auto'`). When
+  that whitelist is empty — including the user clearing every skill or
+  choosing default `none` — `agent.ctx.tools.restrict` with `deny: ['skill']`
+  removes the `skill` tool from the next step's `ToolStep` declarations,
+  `assembly.tools` wire catalog, and PTC `run_code` SDK bindings. While
+  non-empty, `skill` stays declared and a `ctx.tools.guard` check refuses
+  named loads outside the session whitelist (`SKILL_DISABLED` for
+  provider-toggled-off skills, `SKILL_NOT_IN_WHITELIST` otherwise), covering
+  native calls and `run_code` inner `tools.skill(...)` calls alike. Refresh
+  runs on `agent/created` (before the loop starts), `skills/change`, and
+  every write route before it responds. The restriction mask is installed
+  or lifted only on empty/non-empty transitions and never touches other
+  tools or `tool_activate` active namespaces, and `<available_skills>`
+  filtering edits only message text blocks while keeping `source.entries`
+  intact so official catalog digests do not churn.
 - A skill is listed only when the official provider would load it: its
   SKILL.md declares a non-empty `name` and `description`, and the name
   satisfies the official skill-name grammar. A file the official provider
@@ -117,7 +137,7 @@ sidebar.
 | `/api/dsh-skill-explorer/list` | GET | Grouped skill list |
 | `/api/dsh-skill-explorer/read` | GET | One skill's editable fields and body (`?name=&path=`) |
 | `/api/dsh-skill-explorer/set-enabled` | POST | Enable/disable (rewrites frontmatter) |
-| `/api/dsh-skill-explorer/set-provider-enabled` | POST | Enable/disable a plugin-provided skill (recorded in the panel's own store) |
+| `/api/dsh-skill-explorer/set-provider-enabled` | POST | Enable/disable a plugin-provided skill (stored in explorer store; gates model loads) |
 | `/api/dsh-skill-explorer/create` | POST | Create a skill (user, agents or project root) |
 | `/api/dsh-skill-explorer/import` | POST | Batch-create skills from a directory or a .zip archive |
 | `/api/dsh-skill-explorer/update` | POST | Edit an existing skill in place (name and location unchanged) |
@@ -155,7 +175,9 @@ sidebar.
   the store can only ever hold identities this panel actually showed; enabling
   only removes a record, so it is allowed unconditionally and a stored record
   stays removable after its plugin is gone. Both directions are idempotent, so
-  a double click or a retried request cannot stack duplicates.
+  a double click or a retried request cannot stack duplicates. The host skill
+  gate reads this store synchronously (stat-cached and updated in memory on
+  write) so a switch-off refuses model loads on the very next guard check.
 - The import route is the one creation surface that reads content outside the
   skill roots, and its read set is narrow: a host directory the user names is
   scanned one level for `<name>/SKILL.md` or `<name>.md`, symbolic links and dot
@@ -205,11 +227,13 @@ sidebar.
   viewing scope. A skill absent from the panel is therefore not necessarily
   absent from the model: the official `skill` tool catalog is the authority on
   what a session can load.
-- The switch on a **"Provided by plugin"** row is a panel-local view
-  decision: it changes what this panel lists as invocable, not what the host
-  registry loads, so the model still receives the skill. Taking such a skill
-  away from the model for real means removing or disabling it where its
-  provider gets it.
+- The switch on a **"Provided by plugin"** row gates model invocation
+  through the skill gate (named loads and `<available_skills>` advertisement,
+  plus `skill` tool removal once no model-invocable skill remains); it does
+  not rewrite provider files, so the host registry still lists the candidate
+  and manual `/skill` commands still follow `userInvocable`. DSH host exposes
+  no per-session `threadSkillIds` field, so without a caller-supplied
+  `selection` the session whitelist is the agent's currently enabled skills.
 - Linked skills cannot be deleted (see the security model); enable/disable works
   normally on them (rewriting the target's `SKILL.md` frontmatter). Both
   directory and single-file links list normally; a single-file link (pointing

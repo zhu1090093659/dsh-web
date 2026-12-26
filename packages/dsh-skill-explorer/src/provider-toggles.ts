@@ -9,16 +9,17 @@
  * `$DSH_HOME/dsh-skill-explorer/` listing the provider-backed skills the user
  * switched off in the panel, keyed by the stable pair (provider, skill name).
  *
- * It is a PANEL-LOCAL decision: the host registry still loads the skill, so the
- * panel copy and the README say so plainly instead of pretending the model
- * stopped receiving it. What the store does change is this panel's invocable
- * view (see applyProviderToggles in collect.ts), which is the scope the issue
- * accepts.
+ * It marks the skill off for model invocation without rewriting the provider's
+ * files: applyProviderToggles in collect.ts reflects it in this panel's
+ * invocable view, and the host skill gate (skill-gate.ts) enforces it on model
+ * loads and turn catalogs. Manual user invocations (userInvocable) stay governed
+ * by the official skill provider.
  *
  * Writes are atomic (unique temp file, fsync, rename), so an interrupted write
  * can never leave a half-written document behind.
  */
 
+import { statSync, readFileSync } from 'node:fs'
 import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { isSkillName } from './collect.ts'
@@ -37,6 +38,22 @@ const MAX_DISABLED = 512
 
 const MAX_PROVIDER_LENGTH = 200
 
+interface ProviderToggleCacheEntry {
+  stamp: string
+  doc: ProviderToggleDocument
+}
+
+const toggleCache = new Map<string, ProviderToggleCacheEntry>()
+
+function fileStamp(file: string): string | undefined {
+  try {
+    const stat = statSync(file)
+    return `${stat.mtimeMs}:${stat.size}:${stat.ino}`
+  } catch {
+    return undefined
+  }
+}
+
 /** Per-process counter so two concurrent writes never share a temp file name. */
 let tempSeq = 0
 
@@ -46,6 +63,31 @@ export function providerToggleFile(dshHome: string): string {
 
 export function emptyProviderToggles(): ProviderToggleDocument {
   return { version: 1, disabled: [] }
+}
+
+/**
+ * Synchronous read with stat-based caching for the tool guard, which runs on
+ * the synchronous tool pipeline and cannot await readFile. Same-process writes
+ * through setProviderSkillEnabled seed the cache directly so the next guard
+ * evaluation never sees pre-write state even within one filesystem mtime tick.
+ */
+export function readProviderTogglesSync(dshHome: string): ProviderToggleDocument {
+  const file = providerToggleFile(dshHome)
+  const stamp = fileStamp(file) ?? 'missing'
+  const cached = toggleCache.get(dshHome)
+  if (cached !== undefined && cached.stamp === stamp) return cached.doc
+  if (stamp === 'missing') {
+    const doc = emptyProviderToggles()
+    toggleCache.set(dshHome, { stamp, doc })
+    return doc
+  }
+  try {
+    const doc = deserializeProviderToggles(readFileSync(file, 'utf8'))
+    toggleCache.set(dshHome, { stamp, doc })
+    return doc
+  } catch {
+    return cached?.doc ?? emptyProviderToggles()
+  }
 }
 
 /**
@@ -118,9 +160,14 @@ export function serializeProviderToggles(doc: ProviderToggleDocument): string {
  */
 export async function readProviderToggles(dshHome: string): Promise<ProviderToggleDocument> {
   try {
-    return deserializeProviderToggles(await readFile(providerToggleFile(dshHome), 'utf8'))
+    const doc = deserializeProviderToggles(await readFile(providerToggleFile(dshHome), 'utf8'))
+    const file = providerToggleFile(dshHome)
+    toggleCache.set(dshHome, { stamp: fileStamp(file) ?? 'missing', doc })
+    return doc
   } catch {
-    return emptyProviderToggles()
+    const doc = emptyProviderToggles()
+    toggleCache.set(dshHome, { stamp: fileStamp(providerToggleFile(dshHome)) ?? 'missing', doc })
+    return doc
   }
 }
 
@@ -145,7 +192,7 @@ async function writeJsonAtomic(path: string, value: string): Promise<void> {
 }
 
 /**
- * Record (or clear) the panel-local switch for one provider-backed skill.
+ * Record (or clear) the model-invocation switch for one provider-backed skill.
  *
  * Both directions are idempotent: switching the same skill off twice keeps one
  * record instead of stacking duplicates, and switching on a skill that is not
@@ -170,5 +217,6 @@ export async function setProviderSkillEnabled(
   ).sort(compareIdentities)
   const next: ProviderToggleDocument = { version: 1, disabled }
   await writeJsonAtomic(providerToggleFile(dshHome), serializeProviderToggles(next))
+  toggleCache.set(dshHome, { stamp: fileStamp(providerToggleFile(dshHome)) ?? 'missing', doc: next })
   return next
 }

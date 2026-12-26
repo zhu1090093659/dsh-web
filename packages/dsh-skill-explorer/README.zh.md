@@ -29,7 +29,7 @@ DSH Web GUI 与官方桌面客户端的**技能中心**：按来源分级浏览�
   （名称命中排在前面，Esc 清空），并与工作区选择叠加生效；
   每行显示描述、适用场景、可调用标记、启用/禁用开关（改写 SKILL.md
   frontmatter 的 `disable-model-invocation`，模型目录热刷新；插件提供的文件
-  没有这条可写路径，其开关改由面板自己的存储记录）、复制为模板入口（把该技能复制为
+  没有这条可写路径，其开关由技能中心存储记录并同样拦截模型加载）、复制为模板入口（把该技能复制为
   创建表单的起点）、编辑入口与删除按钮
   （文件移入 `.trash`，可恢复）；加载进行中隐藏刷新按钮。
 - **筛选与来源折叠**：搜索框与三个筛选维度叠加——要显示的来源分组、启用/禁用
@@ -53,14 +53,26 @@ DSH Web GUI 与官方桌面客户端的**技能中心**：按来源分级浏览�
   `ctx.skills` 注册表（bundled / runtime 条目）合并。扫描既读本插件自己的
   `customSkillDirs`，也读每一条在用的 `skill-filesystem` loader 行的同名
   配置，因此官方文档推荐的配法（写在 profile patch 的 provider 行上）同样可管理。
-  本插件不改变 skill 的加载/注入语义——纯 GUI 管理层。
+  模型调用开关在模型加载侧强制执行；手动 `/skill` 用户调用仍按 `userInvocable` 不变处理。
 - 写路由无法操作的技能会按它实际的本地形态打标，而不是静默缺失控件：
   插件 provider 报告了真实指令文件（官方 `SkillSummary.path`）的技能显示为
   **「由插件提供」**——文件确实存在，只是不在本面板扫描的技能根目录下；
   只有完全没有文件的注册项才显示为 **「无本地文件」**。两者都不带可写路径，
   因此都不会出现必然 404 的编辑/删除控件。**「由插件提供」**的行带有启用/
-  禁用开关（#1854）：文件属于 provider，因此宿主把开关记在面板自己的存储里，
-  该行显示为已停用（见「已知限制」）；只有**「无本地文件」**的行完全没有开关。
+  禁用开关（#1854）：文件属于 provider，因此开关记在技能中心的存储里并由
+  模型门禁拦截加载，同时保留手动 `/skill` 调用；只有**「无本地文件」**的行完全没有开关。
+- **模型技能门禁**（`src/skill-gate.ts`）：会话的模型技能白名单是该 agent 作用域与
+  工作区下启用的模型可调用技能（`ctx.skills`）减去 provider 开关停用的技能，在调用方
+  给出 `selection` 列表时进一步收窄，或被插件配置 `defaultSkillSelection: 'none'`
+  （默认 `'auto'`）强制置空。白名单为空时——包括用户清空全部技能或默认选择 `none`——
+  `agent.ctx.tools.restrict`（`deny: ['skill']`）把 `skill` 工具从下一步的 `ToolStep`
+  声明、`assembly.tools` 线协议工具目录与 PTC `run_code` SDK 绑定中移除。白名单非空时，
+  `skill` 保持声明，`ctx.tools.guard` 拒绝白名单外的按名加载（provider 开关停用报
+  `SKILL_DISABLED`，其余不在白名单报 `SKILL_NOT_IN_WHITELIST`），同时覆盖原生工具调用与
+  `run_code` 程序内的 `tools.skill(...)` 调用。刷新发生在 `agent/created`（循环启动前）、
+  `skills/change` 与每条写路由响应前。门禁的 `restrict` 只在空白/非空切换时安装或解除，
+  不动其他工具或 `tool_activate` 已激活命名空间；`<available_skills>` 过滤只改写消息
+  文本块并保留 `source.entries` 原样，因此官方目录 digest 不会抖动。
 - 只有官方 provider 会加载的技能才被列出：SKILL.md 必须声明非空的 `name`
   与 `description`，且 name 满足官方技能名文法。被官方 provider 丢弃的文件
   在面板里同样不出现，面板不会展示模型收不到的技能。
@@ -96,7 +108,7 @@ dsh plugin --profile web add link:$(pwd)/packages/dsh-skill-explorer
 | `/api/dsh-skill-explorer/list` | GET | 分级技能列表 |
 | `/api/dsh-skill-explorer/read` | GET | 单个技能的可编辑字段与正文（`?name=&path=`） |
 | `/api/dsh-skill-explorer/set-enabled` | POST | 启用/禁用（改写 frontmatter） |
-| `/api/dsh-skill-explorer/set-provider-enabled` | POST | 启用/禁用插件提供的技能（记入面板自己的存储） |
+| `/api/dsh-skill-explorer/set-provider-enabled` | POST | 启用/禁用插件提供的技能（记入技能中心存储并拦截模型加载） |
 | `/api/dsh-skill-explorer/create` | POST | 创建技能（user/agents/project 根） |
 | `/api/dsh-skill-explorer/import` | POST | 从目录或 .zip 压缩包批量创建技能 |
 | `/api/dsh-skill-explorer/update` | POST | 原地修改已有技能（名称与位置不变） |
@@ -125,7 +137,8 @@ dsh plugin --profile web add link:$(pwd)/packages/dsh-skill-explorer
   既不接收也不写入路径：客户端只发送身份，不发送位置。停用要求最新一次收集
   仍能把该组合解析为 `provider-file` 行，因此存储里只可能出现面板确实展示过
   的身份；启用只做删除记录，故无条件放行——插件卸载后残留的记录仍可清除。
-  两个方向都是幂等的，重复点击或重试不会堆出重复记录。
+  两个方向都是幂等的，重复点击或重试不会堆出重复记录。宿主技能门禁以同步 stat 缓存读取
+  该存储（同进程写入即时更新内存缓存），开关一关，下一次 guard 判定即拒绝模型加载。
 - 导入路由是唯一会读取技能根之外内容的创建入口，其读取面很窄：用户指定的
   宿主机目录只扫描一层 `<名称>/SKILL.md` 或 `<名称>.md`，其中的符号链接与
   点目录被跳过而非跟随；压缩包则由浏览器读取后提交。写入只新建文档所述
@@ -160,10 +173,11 @@ dsh plugin --profile web add link:$(pwd)/packages/dsh-skill-explorer
   `customSkillDirs` 或 preset 作用域提供方到达 agent 的技能不在此覆盖范围内，
   因为面板读取注册表时不带 viewing scope。因此面板里没有的技能，不一定模型也没有：
   会话能加载什么，以官方 `skill` 工具目录为准。
-- **「由插件提供」**行的开关是**仅本面板生效**的视图决定：它改变的是本面板
-  列出的可调用状态，宿主注册表照旧加载该技能，模型仍会收到它。要真正让这类
-  技能不再进入模型，需要在它的 provider 获取它的位置（插件配置或随包文件）
-  移除或停用它。
+- **「由插件提供」**行的开关现在经技能门禁拦截模型调用（按名加载与
+  `<available_skills>` 展示，并在没有剩余模型可调用技能时移除 `skill` 工具）；
+  它不改写 provider 文件，宿主注册表仍列出该候选，手动 `/skill` 指令仍按
+  `userInvocable` 放行。DSH 宿主没有会话级 `threadSkillIds` 字段，因此调用方未提供
+  `selection` 时，会话白名单即该 agent 当前启用的技能集。
 - 链接技能不可删除、不可编辑（见安全模型）；启用/禁用对链接技能正常（改写目标
   `SKILL.md` frontmatter）。目录型与「单文件」链接都能正常列出；「单文件」
   符号链接（指向单个 `.md`）在原子改写（rename）时会被替换为一个普通文件

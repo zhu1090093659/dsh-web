@@ -1,8 +1,8 @@
 /**
  * The /api/dsh-skill-explorer route family: list (grouped by source), read
  * (one skill's editable fields and body), set enabled (rewrites SKILL.md
- * frontmatter), set provider enabled (records a panel-local switch for a
- * plugin-provided skill, which has no writable path), create, update (rewrites
+ * frontmatter), set provider enabled (records a model-invocation switch in the
+ * explorer store for a plugin-provided skill, which has no writable path), create, update (rewrites
  * an existing SKILL.md in place), delete (move to .trash), import (batch-create
  * skills from a directory or a .zip archive) and health. Every route carries
  * the shared trust fence (loopback or official Host connection admission) plus
@@ -54,6 +54,7 @@ export interface SkillRoutesDeps {
   activeSessionCwds(): string[]
   logger: { warn(error: unknown): void }
   connection?: () => HostConnectionService | undefined
+  afterSkillChange?: () => Promise<void>
 }
 
 export const DEFAULT_CWD = (): string => process.cwd()
@@ -205,10 +206,20 @@ export function makeRoutes(ctx: Context, deps: SkillRoutesDeps): WebRoute[] {
     }
   }
 
+  const notifySkillStateChanged = async (): Promise<void> => {
+    notifySkillCatalogChanged()
+    if (deps.afterSkillChange === undefined) return
+    try {
+      await deps.afterSkillChange()
+    } catch (error) {
+      logger.warn(error)
+    }
+  }
+
   /**
    * Find a currently listed plugin-provided skill by its stable identity.
    *
-   * The write route for the panel-local switch has no path to certify, so it
+   * The write route for the explorer provider switch has no path to certify, so it
    * uses the identity the panel displayed: a fresh collection must resolve the
    * same (provider, name) pair to a `provider-file` row. Anything else — an
    * editable row (its own switch rewrites the file), a virtual row (no file),
@@ -314,7 +325,7 @@ export function makeRoutes(ctx: Context, deps: SkillRoutesDeps): WebRoute[] {
           const skill = await resolveScannedSkill(name, path, panelCwd(), res)
           if (skill === undefined) return
           const frontmatter = setFrontmatterField(skill.path, 'disable-model-invocation', !enabled)
-          notifySkillCatalogChanged()
+          await notifySkillStateChanged()
           writeJson(res, 200, {
             name,
             enabled: frontmatter.disableModelInvocation !== true,
@@ -352,7 +363,7 @@ export function makeRoutes(ctx: Context, deps: SkillRoutesDeps): WebRoute[] {
           if (enabled) {
             // while its record is still stored, and that record must remain
             await setProviderSkillEnabled(dshHome, identity, true)
-            notifySkillCatalogChanged()
+            await notifySkillStateChanged()
             writeJson(res, 200, { ok: true, name: identity.name, provider: identity.provider, disabled: false })
             return
           }
@@ -363,7 +374,7 @@ export function makeRoutes(ctx: Context, deps: SkillRoutesDeps): WebRoute[] {
             return
           }
           await setProviderSkillEnabled(dshHome, identity, false)
-          notifySkillCatalogChanged()
+          await notifySkillStateChanged()
           writeJson(res, 200, { ok: true, name: identity.name, provider: identity.provider, disabled: true })
         } catch (error) {
           logger.warn(error)
@@ -414,7 +425,7 @@ export function makeRoutes(ctx: Context, deps: SkillRoutesDeps): WebRoute[] {
               ? agentsSkillRoot(agentsHome)
               : projectSkillRoot(findProjectRoot(cwd))
           const target = await writeSkillFile(baseDir, name, description, typeof whenToUse === 'string' ? whenToUse : undefined, content)
-          notifySkillCatalogChanged()
+          await notifySkillStateChanged()
           writeJson(res, 200, { ok: true, name, path: target })
         } catch (error) {
           if (error instanceof Error && /already exists/.test(error.message)) {
@@ -461,7 +472,7 @@ export function makeRoutes(ctx: Context, deps: SkillRoutesDeps): WebRoute[] {
               : projectSkillRoot(findProjectRoot(cwd))
           const { skills } = await collectSkills(await collectOptions(workspace))
           const report = await importSkills({ baseDir, targetLevel, source: resolved, existing: skills })
-          notifySkillCatalogChanged()
+          await notifySkillStateChanged()
           writeJson(res, 200, { ok: true, ...report })
         } catch (error) {
           if (error instanceof ImportRequestError) {
@@ -512,7 +523,7 @@ export function makeRoutes(ctx: Context, deps: SkillRoutesDeps): WebRoute[] {
           }
           const disabled = parseFrontmatter(readFileSync(skill.path, 'utf8')).disableModelInvocation === true
           const target = await overwriteSkillFile(skill.path, name, description.trim(), typeof whenToUse === 'string' ? whenToUse : undefined, content, disabled)
-          notifySkillCatalogChanged()
+          await notifySkillStateChanged()
           writeJson(res, 200, { ok: true, name, path: target, disabled })
         } catch (error) {
           logger.warn(error)
@@ -545,7 +556,7 @@ export function makeRoutes(ctx: Context, deps: SkillRoutesDeps): WebRoute[] {
             return
           }
           const moved = await trashSkillFile(skill.path)
-          notifySkillCatalogChanged()
+          await notifySkillStateChanged()
           writeJson(res, 200, { ok: true, name, moved })
         } catch (error) {
           logger.warn(error)

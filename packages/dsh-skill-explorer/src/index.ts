@@ -17,6 +17,7 @@ import { captureConnection } from './access.ts'
 import { makeRoutes, ROUTES } from './routes.ts'
 import { customSkillDirsFromLoader, normalizeSkillRoots, type CollectOptions, type LoaderEntryLike } from './collect.ts'
 import { mountOnce } from './mount-once.ts'
+import { installSkillGate } from './skill-gate.ts'
 
 export const name = 'skill-explorer'
 
@@ -43,6 +44,11 @@ export interface Config {
   customSkillDirs?: string[]
   dshHome?: string
   agentsHome?: string
+  /**
+   * Skill selection when a session never explicitly chose skills: 'auto' keeps
+   * every enabled skill, 'none' removes the skill tool until skills are enabled.
+   */
+  defaultSkillSelection?: 'auto' | 'none'
 }
 
 /**
@@ -98,6 +104,11 @@ function applyImpl(ctx: Context, config?: Config): void {
   }
 
   const connection = captureConnection(ctx)
+  const gate = installSkillGate(ctx, {
+    dshHome,
+    registry: skillCtx.skills,
+    defaultSelection: config?.defaultSkillSelection === 'none' ? 'none' : 'auto',
+  })
   const routes = makeRoutes(ctx, {
     dshHome,
     agentsHome,
@@ -106,6 +117,7 @@ function applyImpl(ctx: Context, config?: Config): void {
     activeSessionCwds,
     logger: { warn: (error: unknown) => ctx.logger.warn(error) },
     connection,
+    afterSkillChange: () => gate.refresh(),
   })
 
   ctx.effect(() => {

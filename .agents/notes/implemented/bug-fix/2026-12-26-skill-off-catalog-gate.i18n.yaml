@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-26-skill-off-catalog-gate.md: 80fd3f1bc54fa4c213342472031a337bec3004db
+2026-12-26-skill-off-catalog-gate.zh.md: 05778ea4ead73d3f2137ab2eec9b7f245a89c7e9

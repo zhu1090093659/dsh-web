@@ -30,6 +30,7 @@ export const REPO_ROOT = resolve(SCRIPT_DIR, '..')
 // header plus a trailing switch) instead of a section of its own.
 const SETTINGS_CONSUMERS = ['dsh-web-settings', 'dsh-task-board', 'dsh-task-board-github', 'dsh-task-board-team', 'dsh-task-board-ssh', 'dsh-market', 'dsh-liangshen', 'dsh-agents', 'dsh-usage', 'dsh-browser-view']
 const SETTINGS_CARD_CONSUMERS = [...SETTINGS_CONSUMERS]
+const HELP_HINT_CONSUMERS = ['dsh-agents', 'dsh-browser-view', 'dsh-liangshen', 'dsh-market', 'dsh-plugin-manager', 'dsh-remote-bridge', 'dsh-session-archive', 'dsh-session-id', 'dsh-skill-explorer', 'dsh-ssh', 'dsh-task-board', 'dsh-task-board-github', 'dsh-task-board-ssh', 'dsh-task-board-team', 'dsh-usage', 'dsh-web-settings']
 // Consumers of the entry-bound form fallback: every package whose card binds a
 // of the card trio — dsh-session-archive carries its own card but binds the
 // local browser preference and binds no Host namespace, so it needs no entry-
@@ -64,6 +65,16 @@ const MANIFEST = [
     file: 'RangeBubble.tsx',
     source: 'shared/client/settings/RangeBubble.tsx',
     targets: SETTINGS_CARD_CONSUMERS.map(pkg => `packages/${pkg}/src/client/RangeBubble.tsx`),
+  },
+  {
+    file: 'HelpHint.tsx',
+    source: 'shared/client/settings/HelpHint.tsx',
+    targets: HELP_HINT_CONSUMERS.map(pkg => `packages/${pkg}/src/client/HelpHint.tsx`),
+  },
+  {
+    file: 'help-hint.module.css',
+    source: 'shared/client/settings/help-hint.module.css',
+    targets: HELP_HINT_CONSUMERS.map(pkg => `packages/${pkg}/src/client/help-hint.module.css`),
   },
   {
     // legacy first-level settings navigation. The service owns keyed mounting;

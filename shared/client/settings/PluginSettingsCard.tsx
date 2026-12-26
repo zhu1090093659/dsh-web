@@ -5,7 +5,10 @@
 
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { CardShell } from './settings-form.ts'
+import { HelpHint } from './HelpHint.tsx'
 import { RangeBubble } from './RangeBubble.tsx'
+
+export { HelpHint } from './HelpHint.tsx'
 import { SegmentGroup } from './SegmentGroup.tsx'
 import css from './settings-card.module.css'
 
@@ -179,8 +182,10 @@ export interface FieldProps {
   id: string
   label: string
   hint: string
-  /** Full hint text exposed as the paragraph title when the visible hint is shortened. */
+  /** Full hint text shown inside the help bubble when a shorter label is desired. */
   hintTitle?: string
+  /** Accessible name for the help trigger; defaults to label. */
+  helpLabel?: string
   text: string
   /** True when the effective value comes from the user layer. */
   overridden: boolean
@@ -192,6 +197,19 @@ export interface FieldProps {
   onEdit: (text: string) => void
   /** Clears the field so it re-inherits the composition layer. */
   onReset: () => void
+}
+
+function FieldHeadLabel(props: { id?: string, label: string, hint?: string, hintTitle?: string, helpLabel?: string }) {
+  return (
+    <span className={css.labelGroup}>
+      {props.id === undefined
+        ? <span className={css.label}>{props.label}</span>
+        : <label className={css.label} htmlFor={props.id}>{props.label}</label>}
+      {props.hint !== undefined && props.hint !== ''
+        ? <HelpHint content={props.hintTitle ?? props.hint} label={props.helpLabel ?? `? ${props.label}`} />
+        : null}
+    </span>
+  )
 }
 
 /**
@@ -246,7 +264,7 @@ export function ValueField(props: FieldProps & {
   return (
     <div className={css.field}>
       <div className={css.head}>
-        <label className={css.label} htmlFor={props.id}>{props.label}</label>
+        <FieldHeadLabel id={props.id} label={props.label} hint={props.hint} hintTitle={props.hintTitle} helpLabel={props.helpLabel} />
         {props.overridden
           ? (
             <span className={css.badges}>
@@ -282,9 +300,7 @@ export function ValueField(props: FieldProps & {
             {input}
           </RangeBubble>
         )}
-      <p className={props.invalid ? css.invalid : css.hint} title={props.hintTitle}>
-        {props.invalid ? props.invalidLabel : props.hint}
-      </p>
+      {props.invalid ? <p className={css.invalid}>{props.invalidLabel}</p> : null}
     </div>
   )
 }
@@ -555,9 +571,7 @@ export function BooleanField(props: FieldProps & {
   return (
     <div className={stacked ? `${css.field} ${css.fieldWide}` : css.field}>
       <div className={css.head}>
-        {segmented
-          ? <span className={css.label}>{props.label}</span>
-          : <label className={css.label} htmlFor={props.id}>{props.label}</label>}
+        <FieldHeadLabel id={segmented ? undefined : props.id} label={props.label} hint={props.hint} hintTitle={props.hintTitle} helpLabel={props.helpLabel} />
         {props.overridden
           ? (
             <span className={css.badges}>
@@ -596,7 +610,7 @@ export function BooleanField(props: FieldProps & {
             onEdit={props.onEdit}
           />
         )}
-      <p className={css.hint} title={props.hintTitle}>{props.hint}</p>
+      {props.invalid ? <p className={css.invalid}>{props.invalidLabel}</p> : null}
     </div>
   )
 }
@@ -613,9 +627,7 @@ export function ChoiceField(props: FieldProps & {
   return (
     <div className={stacked ? `${css.field} ${css.fieldWide}` : css.field}>
       <div className={css.head}>
-        {segmented
-          ? <span className={css.label}>{props.label}</span>
-          : <label className={css.label} htmlFor={props.id}>{props.label}</label>}
+        <FieldHeadLabel id={segmented ? undefined : props.id} label={props.label} hint={props.hint} hintTitle={props.hintTitle} helpLabel={props.helpLabel} />
         {props.overridden
           ? (
             <span className={css.badges}>
@@ -654,9 +666,7 @@ export function ChoiceField(props: FieldProps & {
             onEdit={props.onEdit}
           />
         )}
-      <p className={props.invalid ? css.invalid : css.hint} title={props.hintTitle}>
-        {props.invalid ? props.invalidLabel : props.hint}
-      </p>
+      {props.invalid ? <p className={css.invalid}>{props.invalidLabel}</p> : null}
     </div>
   )
 }

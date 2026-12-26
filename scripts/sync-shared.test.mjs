@@ -65,9 +65,9 @@ test('copies cover the settings trio for all consumers plus host and http helper
   // the card chrome, form primitives, stylesheet, entry fallback, card seat,
   // bubble) and deliberately none of the entry-bound form fallback: its fields
   // dsh-task-board-ssh also adds src/mount-once.ts (the host-half single-instance
-  assert.equal(entries.length, 146)
+  assert.equal(entries.length, 178)
   const clientTrio = entries.filter(entry => entry.target.includes('/src/client/'))
-  assert.equal(clientTrio.length, 84)
+  assert.equal(clientTrio.length, 116)
   const hostCopies = entries.filter(entry => entry.target.includes('/src/host/')
     || entry.target.includes('/src/dsh-home.ts')
     || entry.target.includes('/src/mount-once.ts')

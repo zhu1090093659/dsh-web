@@ -189,17 +189,16 @@
   overflow-wrap: anywhere;
 }
 
-/* Label and control share one centered line; the hint spans below so it never squeezes the label. */
+/* Label and control share one centered line; only validation errors span a second row. */
 .field {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas:
-    "head control"
-    "hint hint";
+    "head control";
   align-items: center;
   column-gap: 20px;
   row-gap: 6px;
-  padding: 14px 0;
+  padding: 12px 0;
 }
 
 .field > .head {
@@ -207,8 +206,14 @@
   min-width: 0;
 }
 
-.field > :is(.hint, .invalid) {
+.field > .hint {
   grid-area: hint;
+  min-width: 0;
+}
+
+.field > .invalid {
+  grid-column: 1 / -1;
+  grid-row: 2;
   min-width: 0;
 }
 
@@ -227,9 +232,12 @@
   grid-template-columns: minmax(0, 1fr);
   grid-template-areas:
     "head"
-    "control"
-    "hint";
+    "control";
   row-gap: 8px;
+}
+
+.fieldWide > .invalid {
+  grid-row: 3;
 }
 
 .fieldWide > :not(.head, .hint, .invalid) {
@@ -253,6 +261,13 @@
   gap: 4px 10px;
   min-width: 0;
   display: flex;
+}
+
+.labelGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
 .label {
@@ -474,9 +489,12 @@
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
       "head"
-      "control"
-      "hint";
+      "control";
     row-gap: 8px;
+  }
+
+  .field > .invalid {
+    grid-row: 3;
   }
 
   .field > :not(.head, .hint, .invalid) {

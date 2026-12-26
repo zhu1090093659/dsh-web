@@ -162,7 +162,7 @@ describe('plugin settings card chrome', () => {
     expect(bodyPhase(container)).toBe('shown')
   })
 
-  it('user editing a card sees every row as a label, a hint and a control', () => {
+  it('user editing a card sees each label with its help button and control, opening hints on demand', () => {
     renderCard({
       children: (
         <>
@@ -185,17 +185,36 @@ describe('plugin settings card chrome', () => {
 
     const size = screen.getByLabelText('Size') as HTMLInputElement
     expect(size.value).toBe('8')
-    expect(screen.getByText('Cells across').tagName).toBe('P')
+    expect(screen.queryByText('Cells across')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '? Size' }))
+    expect(screen.getByRole('tooltip').textContent).toBe('Cells across')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('tooltip')).toBeNull()
 
     expect(screen.getByRole('group', { name: 'Enabled' }).querySelectorAll('button')).toHaveLength(3)
     expect(screen.getByRole('button', { name: 'On' }).getAttribute('aria-pressed')).toBe('true')
     expect(screen.getByRole('button', { name: 'Off' }).getAttribute('aria-pressed')).toBe('false')
-    expect(screen.getByText('Turn the pet on').tagName).toBe('P')
+    expect(screen.queryByText('Turn the pet on')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '? Enabled' }))
+    expect(screen.getByRole('tooltip').textContent).toBe('Turn the pet on')
+    fireEvent.keyDown(document, { key: 'Escape' })
 
     expect(screen.getByRole('group', { name: 'Mode' }).querySelectorAll('button')).toHaveLength(3)
     expect(screen.getByRole('button', { name: 'Fast' }).getAttribute('aria-pressed')).toBe('true')
     expect(screen.getByRole('button', { name: 'Slow' }).getAttribute('aria-pressed')).toBe('false')
-    expect(screen.getByText('Fast or slow').tagName).toBe('P')
+    expect(screen.queryByText('Fast or slow')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '? Mode' }))
+    expect(screen.getByRole('tooltip').textContent).toBe('Fast or slow')
+  })
+
+  it('user entering an invalid draft still sees the inline error while the explanation stays behind the help button', () => {
+    renderCard({ children: <ValueField {...row({ invalid: true, hintTitle: 'Whole cells between 1 and 64' })} /> })
+
+    expect(screen.getByText('Enter a whole number').className).toBe(css.invalid)
+    expect(screen.queryByText('Cells across')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '? Size' }))
+    expect(screen.getByRole('tooltip').textContent).toBe('Whole cells between 1 and 64')
   })
 
   it('user on a read-only document sees why above rows that keep label, hint and control', () => {
@@ -205,7 +224,8 @@ describe('plugin settings card chrome', () => {
     const size = screen.getByLabelText('Size') as HTMLInputElement
     expect(size.value).toBe('8')
     expect(size.disabled).toBe(true)
-    expect(screen.getByText('Cells across').tagName).toBe('P')
+    expect(screen.queryByText('Cells across')).toBeNull()
+    expect(screen.getByRole('button', { name: '? Size' }).tagName).toBe('BUTTON')
   })
 
   it('user on a deployment that does not serve the namespace sees the explanation instead', () => {
@@ -225,7 +245,8 @@ describe('plugin settings card chrome', () => {
     })
 
     expect((screen.getByLabelText('Size') as HTMLInputElement).value).toBe('8')
-    expect(screen.getByText('Cells across').tagName).toBe('P')
+    expect(screen.queryByText('Cells across')).toBeNull()
+    expect(screen.getByRole('button', { name: '? Size' }).tagName).toBe('BUTTON')
     expect(screen.getByRole('status').textContent).toBe(copy['settings.notExposed'])
   })
 

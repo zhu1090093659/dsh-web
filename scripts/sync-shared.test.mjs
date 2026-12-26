@@ -56,13 +56,13 @@ test('copies cover the settings trio for all consumers plus host and http helper
   // derivations plus the entry-bound form fallback its card binds through. That
   // is six client copies and no package-root test setup — the provider's own
   // component tests mount nothing that needs the browser module loader.
-  // Host connection-trust copies plus the task-board host helpers bring the
-  // totals to 140 entries / 82 client copies / 47 host copies.
+  // Host connection-trust copies plus the task-board host helpers and four
+  // fiber-lifecycle copies bring the totals to 144 entries / 82 client copies / 51 host copies.
   // dsh-browser-view's real-browser settings card adds seven client copies:
   // the card chrome, form primitives, stylesheet, entry fallback, card seat,
   // bubble) and deliberately none of the entry-bound form fallback: its fields
   // dsh-task-board-ssh also adds src/mount-once.ts (the host-half single-instance
-  assert.equal(entries.length, 140)
+  assert.equal(entries.length, 144)
   const clientTrio = entries.filter(entry => entry.target.includes('/src/client/'))
   assert.equal(clientTrio.length, 82)
   const hostCopies = entries.filter(entry => entry.target.includes('/src/host/')
@@ -71,9 +71,11 @@ test('copies cover the settings trio for all consumers plus host and http helper
     || entry.target.includes('/src/loopback.ts')
     || entry.target.includes('/src/pair-access.ts')
     || entry.target.includes('/src/connection-trust.ts')
+    || entry.target.includes('/src/fiber-lifecycle.ts')
+    || entry.target.includes('/src/core/fiber-lifecycle.ts')
     || entry.target.includes('/src/agent/')
     || entry.target.endsWith('/packages/dsh-task-board/src/http.ts'))
-  assert.equal(hostCopies.length, 47)
+  assert.equal(hostCopies.length, 51)
 })
 
 test('checkSync detects drift and applySync repairs it', async () => {

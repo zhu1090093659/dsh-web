@@ -1406,4 +1406,31 @@ describe('observed-archive backfill', () => {
       vi.useRealTimers()
     }
   })
+
+  it('operator sees ledger entries removed when workspace/session-deleted reports externally deleted sessions', async () => {
+    // Given an archive ledger tracking two sessions, one deleted externally and one retained
+    const host = createFakeHost({
+      feedItems: [{ sessionId: 'session-keep', updatedAt: 10 }],
+      persistedIds: ['session-keep'],
+      archivedSessionIds: ['session-keep'],
+    })
+    await seedLedger(host, {
+      'session-gone': { archivedAt: 100, source: 'manual' },
+      'session-keep': { archivedAt: 200, source: 'manual' },
+    })
+    const service = await settledService(host)
+    try {
+      // When workspace/session-deleted notifies the service about session-gone
+      const removed = await service.handleExternalSessionsDeleted(['session-gone', 'session-missing'])
+
+      // Then only session-gone is removed from the ledger while session-keep remains
+      expect(removed).toBe(1)
+      expect(service.ledgerSnapshot().entries['session-gone']).toBeUndefined()
+      expect(service.ledgerSnapshot().entries['session-keep']?.archivedAt).toBe(200)
+      const persisted = JSON.parse(readFileSync(join(host.home, 'dsh-session-archive', 'archive-ledger.json'), 'utf8')) as { entries: Record<string, unknown> }
+      expect(Object.keys(persisted.entries)).toEqual(['session-keep'])
+    } finally {
+      service.stop()
+    }
+  })
 })

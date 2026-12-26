@@ -11,12 +11,12 @@ export interface HostConnectionService {
 
 function resolveConnection(ctx: Context): HostConnectionService | undefined {
   try {
-    const candidate = typeof ctx.get === 'function'
+    const candidate: unknown = typeof ctx.get === 'function'
       ? (ctx.get('connection', false) ?? ctx.get('connection'))
-      : (ctx as { connection?: HostConnectionService }).connection
-    return candidate !== undefined && candidate !== null && typeof candidate.admit === 'function'
-      ? candidate
-      : undefined
+      : (ctx as { connection?: unknown }).connection
+    if (candidate === undefined || candidate === null || typeof candidate !== 'object') return undefined
+    const service = candidate as HostConnectionService
+    return typeof service.admit === 'function' ? service : undefined
   } catch {
     return undefined
   }

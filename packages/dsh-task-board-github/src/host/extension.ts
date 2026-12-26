@@ -36,6 +36,8 @@ export interface GitHubExtensionOptions {
   stateFile?: string
     /** Proxy settings belong to the mount key because the client fixes its transport when built. */
   proxy?: () => ProxyConfiguration
+  fiberSignal?: AbortSignal
+  runTask?: <T>(callback: () => Promise<T>) => Promise<T | undefined>
 }
 
 function requireTaskId(request: TaskBoardExtensionActionRequest): string {
@@ -79,6 +81,8 @@ export function createGitHubExtension(options: GitHubExtensionOptions = {}): Tas
       analyzer: options.analyzer,
       defaultModel: options.defaultModel,
       stateFile: options.stateFile,
+      fiberSignal: options.fiberSignal,
+      runTask: options.runTask,
     })
     return service
   }

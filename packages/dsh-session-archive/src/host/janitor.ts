@@ -45,6 +45,7 @@ import {
   removeSessionDir,
 } from './session-files.ts'
 import { dshHome as resolveDshHome } from '../dsh-home.ts'
+import { combineAbortSignals, readFiberSignal, runAsFiberTask, tryRunAsFiberTask } from './fiber-lifecycle.ts'
 import { archiveSession, removeFromWorkspaceRows, unarchiveSessions, unarchiveSeamAvailable } from './workspace-store.ts'
 
 export class PlanMismatchError extends Error {
@@ -405,7 +406,8 @@ export class ArchiveService {
 
 
   async inventory(): Promise<InventoryView> {
-    const built = await buildInventory(this.sources(), AbortSignal.timeout(30_000))
+    const signal = combineAbortSignals(AbortSignal.timeout(30_000), readFiberSignal(this.ctx)) ?? AbortSignal.timeout(30_000)
+    const built = await buildInventory(this.sources(), signal)
     const workspaces: WorkspaceView[] = built.workspaces
     return {
       generatedAt: Date.now(),
@@ -524,7 +526,7 @@ export class ArchiveService {
 
 
   async deleteSessions(ids: readonly string[], options: { currentSessionId?: string; expectedTotal?: number; source?: 'manual' | 'auto' } = {}): Promise<BatchResponse> {
-    return this.withLock(async () => {
+    return runAsFiberTask(this.ctx, () => this.withLock(async () => {
       const built = await buildInventory(this.sources(), AbortSignal.timeout(30_000))
       const protectedMap = this.protectedReason(options.currentSessionId, built.rows)
       const plan = planDelete(built.rows, ids, protectedMap)
@@ -547,7 +549,7 @@ export class ArchiveService {
       } finally {
         for (const id of plan.targets) this.busy.delete(id)
       }
-    })
+    }))
   }
 
   /**
@@ -1046,59 +1048,82 @@ export class ArchiveService {
     }, delay)
   }
 
-  private async tick(): Promise<void> {
-    if (this.disposed) return
-    const anythingEnabled = this.config.autoArchiveEnabled || this.config.autoDeleteEnabled || this.config.recordManualArchive
-    if (anythingEnabled) {
-      const currentSessionId = undefined
-      try {
-        if (this.config.autoArchiveEnabled) await this.runAutoCycle('archive', currentSessionId)
-      } catch (error) {
-        if (!(error instanceof BusyError)) {
-          this.autoState.lastArchiveRun = {
-            at: Date.now(),
-            total: 0, ok: 0, skipped: 0, failed: 1,
-            entries: [{ id: 'cycle', status: 'failed', reason: 'error', detail: error instanceof Error ? error.message.slice(0, 200) : String(error) }],
-          }
-          await this.flushState()
+  async handleExternalSessionsDeleted(sessionIds: readonly string[]): Promise<number> {
+    if (this.disposed || !this.loaded || sessionIds.length === 0) return 0
+    let removed = 0
+    for (const rawId of sessionIds) {
+      if (typeof rawId !== 'string' || rawId === '') continue
+      const canonical = canonicalSessionId(rawId)
+      for (const key of canonical === rawId ? [rawId] : [rawId, canonical]) {
+        if (Object.hasOwn(this.ledger.entries, key)) {
+          delete this.ledger.entries[key]
+          removed += 1
         }
       }
-      if (this.config.recordManualArchive && !this.config.autoDeleteEnabled) {
+    }
+    this.dirIndex.invalidate()
+    this.projcacheIndex.invalidate()
+    if (removed > 0) await this.flushLedger()
+    return removed
+  }
+
+  private async tick(): Promise<void> {
+    if (this.disposed || readFiberSignal(this.ctx)?.aborted === true) return
+    await tryRunAsFiberTask(this.ctx, async () => {
+      if (this.disposed) return
+      const anythingEnabled = this.config.autoArchiveEnabled || this.config.autoDeleteEnabled || this.config.recordManualArchive
+      if (anythingEnabled) {
+        const currentSessionId = undefined
         try {
-          await this.cycleObservedArchives()
+          if (this.config.autoArchiveEnabled) await this.runAutoCycle('archive', currentSessionId)
+        } catch (error) {
+          if (!(error instanceof BusyError)) {
+            this.autoState.lastArchiveRun = {
+              at: Date.now(),
+              total: 0, ok: 0, skipped: 0, failed: 1,
+              entries: [{ id: 'cycle', status: 'failed', reason: 'error', detail: error instanceof Error ? error.message.slice(0, 200) : String(error) }],
+            }
+            await this.flushState()
+          }
+        }
+        if (this.config.recordManualArchive && !this.config.autoDeleteEnabled) {
+          try {
+            await this.cycleObservedArchives()
+          } catch (error) {
+            if (!(error instanceof BusyError)) {
+              this.autoState.lastDeleteRun = {
+                at: Date.now(),
+                total: 0, ok: 0, skipped: 0, failed: 1,
+                entries: [{ id: 'cycle', status: 'failed', reason: 'error', detail: `observed-archive backfill: ${error instanceof Error ? error.message.slice(0, 200) : String(error)}` }],
+              }
+              await this.flushState()
+            }
+          }
+        }
+        try {
+          if (this.config.autoDeleteEnabled) await this.runAutoCycle('delete', currentSessionId)
         } catch (error) {
           if (!(error instanceof BusyError)) {
             this.autoState.lastDeleteRun = {
               at: Date.now(),
               total: 0, ok: 0, skipped: 0, failed: 1,
-              entries: [{ id: 'cycle', status: 'failed', reason: 'error', detail: `observed-archive backfill: ${error instanceof Error ? error.message.slice(0, 200) : String(error)}` }],
+              entries: [{ id: 'cycle', status: 'failed', reason: 'error', detail: error instanceof Error ? error.message.slice(0, 200) : String(error) }],
             }
             await this.flushState()
           }
         }
       }
-      try {
-        if (this.config.autoDeleteEnabled) await this.runAutoCycle('delete', currentSessionId)
-      } catch (error) {
-        if (!(error instanceof BusyError)) {
-          this.autoState.lastDeleteRun = {
-            at: Date.now(),
-            total: 0, ok: 0, skipped: 0, failed: 1,
-            entries: [{ id: 'cycle', status: 'failed', reason: 'error', detail: error instanceof Error ? error.message.slice(0, 200) : String(error) }],
-          }
-          await this.flushState()
-        }
-      }
-    }
-    this.autoState.nextCheckAt = Date.now() + Math.max(15, this.config.checkIntervalMin) * 60_000
-    await this.flushState()
-    this.armScheduler(false)
+      this.autoState.nextCheckAt = Date.now() + Math.max(15, this.config.checkIntervalMin) * 60_000
+      await this.flushState()
+      this.armScheduler(false)
+    })
   }
 
 
   async preview(id: string): Promise<SessionPreviewView> {
     const controller = this.serviceFace<{ inspect?(sessionId: string, signal?: AbortSignal): Promise<{ meta?: { createdAt?: number; cwd?: string }; events?: readonly unknown[] }> }>('sessionController')
-    const built = await buildInventory(this.sources(), AbortSignal.timeout(30_000))
+    const signal = combineAbortSignals(AbortSignal.timeout(30_000), readFiberSignal(this.ctx)) ?? AbortSignal.timeout(30_000)
+    const built = await buildInventory(this.sources(), signal)
     const row: ArchiveSessionRow | undefined = built.rows.find((entry) => entry.id === id)
     if (row === undefined) {
       throw new Error('session not found')

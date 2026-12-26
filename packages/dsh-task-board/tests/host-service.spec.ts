@@ -1477,3 +1477,37 @@ describe('host timer service resolution', () => {
     expect(bothCalls).toEqual(['std'])
   })
 })
+
+describe('fiber lifecycle wiring', () => {
+  it('operator sees polling routed through the injected fiber task tracker', async () => {
+    // Given a host service configured with a task tracker and an immediate timer
+    const ledger = new HostTaskLedger(root(), () => NOW)
+    const { gateway } = makeGateway(request => {
+      if (request.namespace === 'session' && request.method === 'list') return { items: [] }
+      return {}
+    })
+    let trackedCalls = 0
+    let scheduled: (() => void) | undefined
+    const service = new TaskBoardHostService(gateway, {
+      ledger,
+      now: () => NOW,
+      timers: {
+        timeout: cb => { scheduled = cb; return () => {} },
+        interval: cb => { scheduled = cb; return () => {} },
+      },
+      runTask: callback => {
+        trackedCalls += 1
+        return callback()
+      },
+    })
+
+    // When the service starts and triggers its initial poll
+    service.start()
+    scheduled?.()
+    await flushLaunchChain()
+    service.dispose()
+
+    // Then the poll executed inside the fiber task tracker
+    expect(trackedCalls).toBeGreaterThanOrEqual(1)
+  })
+})

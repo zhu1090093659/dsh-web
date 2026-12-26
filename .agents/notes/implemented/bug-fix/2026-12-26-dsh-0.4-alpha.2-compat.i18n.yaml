@@ -1,4 +1,4 @@
 # Bilingual-pair consistency record: the git blob hash of each side as of the
 # last confirmed-consistent state. Both languages carry equal authority.
-2026-12-26-dsh-0.4-alpha.2-compat.md: 2804e2bbca9b92b5fff278185b5449d46988e711
-2026-12-26-dsh-0.4-alpha.2-compat.zh.md: 8d2b5abd753e97d46f32ee47705336008116a895
+2026-12-26-dsh-0.4-alpha.2-compat.md: 2c39525099eedcbf453b6169cf692b046fdef43e
+2026-12-26-dsh-0.4-alpha.2-compat.zh.md: 5caa39d1d8d7d579722c2d5055db23da9d597238

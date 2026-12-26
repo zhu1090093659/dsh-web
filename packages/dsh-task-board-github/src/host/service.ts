@@ -101,6 +101,8 @@ export interface GitHubSyncServiceOptions {
   proxy?: () => ProxyConfiguration
     /** Optional provider-owned state file persisting deleted-issue skip tombstones. */
   stateFile?: string
+  fiberSignal?: AbortSignal
+  runTask?: <T>(callback: () => Promise<T>) => Promise<T | undefined>
 }
 
 const DEFAULT_TIMERS: HostTimerFace = {
@@ -140,6 +142,9 @@ export class GitHubSyncService {
   private readonly analyses = new Map<string, { controller: AbortController; done: Promise<void> }>()
   private readonly ciInFlight = new Set<string>()
   private readonly stateFile: string | undefined
+  private readonly fiberSignal: AbortSignal | undefined
+  private readonly runTask: <T>(callback: () => Promise<T>) => Promise<T | undefined>
+  private detachFiberAbort: (() => void) | undefined
   private skipEntries: IssueSkipEntry[] = []
   private skipSet = new Set<string>()
 
@@ -155,6 +160,8 @@ export class GitHubSyncService {
     this.analyzer = options.analyzer
     this.defaultModel = options.defaultModel
     this.stateFile = options.stateFile
+    this.fiberSignal = options.fiberSignal
+    this.runTask = options.runTask ?? (callback => callback())
     this.loadSyncState()
   }
 
@@ -250,6 +257,20 @@ export class GitHubSyncService {
 
   start(): void {
     if (this.stopped || this.pollTimer !== undefined) return
+    if (this.fiberSignal !== undefined && this.detachFiberAbort === undefined) {
+      if (this.fiberSignal.aborted) {
+        this.dispose()
+        return
+      }
+      const onAbort = (): void => {
+        this.stop()
+        for (const { controller } of this.analyses.values()) controller.abort()
+      }
+      this.fiberSignal.addEventListener('abort', onAbort, { once: true })
+      this.detachFiberAbort = () => {
+        this.fiberSignal?.removeEventListener('abort', onAbort)
+      }
+    }
     this.reindex()
     this.clearStalePendingAnalyses()
     const intervals = this.repositories
@@ -266,7 +287,9 @@ export class GitHubSyncService {
   }
 
   private runBackgroundSync(): void {
-    void this.syncAll().then(result => {
+    if (this.stopped || this.fiberSignal?.aborted === true) return
+    void this.runTask(() => this.syncAll()).then(result => {
+      if (result === undefined) return
       if (result.errors.length > 0) {
         console.warn('[dsh-task-board-github] sync reported errors: ' + result.errors.join(' | '))
       }
@@ -284,6 +307,8 @@ export class GitHubSyncService {
 
   dispose(): void {
     this.stopped = true
+    this.detachFiberAbort?.()
+    this.detachFiberAbort = undefined
     this.stop()
     this.identityIndex.clear()
     for (const { controller } of this.analyses.values()) controller.abort()

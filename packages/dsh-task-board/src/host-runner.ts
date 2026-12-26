@@ -37,8 +37,10 @@ interface GatewayRequest {
   signal?: AbortSignal
 }
 
+import { bindFiberAbort } from './fiber-lifecycle.ts'
 export function createOwnerPeer(ctx: Context): GatewayPeer {
   const controller = new AbortController()
+  const detachAbort = bindFiberAbort(ctx, controller)
   let completion: Promise<void> | undefined
   const peer: GatewayPeer = {
     id: `task-board-owner:${crypto.randomUUID()}` as GatewayPeer['id'],
@@ -48,6 +50,7 @@ export function createOwnerPeer(ctx: Context): GatewayPeer {
     interactions: 'none',
     dispose() {
       if (completion === undefined) {
+        detachAbort()
         controller.abort()
         completion = Promise.resolve()
       }

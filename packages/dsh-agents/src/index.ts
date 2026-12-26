@@ -1,4 +1,5 @@
 import type { Context, Volatile } from '@deepseek-ai/cordis'
+import { AgentsError } from './core/errors.ts'
 import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
@@ -22,6 +23,13 @@ import { NativeLaunchCoordinator } from './host/native-launch.ts'
 import { AGENTS_HARNESS_NATIVE_SERVICE, createAgentsHarnessNativeFace } from './host/remote-harness.ts'
 import { AgentsHostService } from './host/service.ts'
 import { readService } from './host/services.ts'
+import { FormationService, type FormationUsageFace } from './host/formation-service.ts'
+import { createScopedSkillBinder } from './host/formation-skills.ts'
+import { createHostSessionMessenger } from './host/host-messaging.ts'
+import { memberTargetHandle } from './host/team-delegate.ts'
+import type { FormationToolHost } from './host/formation-tools.ts'
+import type { FormationCandidate } from './core/formation.ts'
+import type { TeamDefinition, MemberDefinition } from './protocol.ts'
 import { PLUGIN_TOOL_SECTION_ORDERS, visibleToolText } from './tool-surface.ts'
 
 /** Optional Host faces degrade their feature instead of blocking the row. */
@@ -297,6 +305,20 @@ export function apply(ctx: Context, config?: Config): void {
     return service.teamContext(sessionId, teamMode)
   }
 
+  let formationRef: FormationService | undefined
+  const requireFormations = (): FormationService => {
+    if (formationRef === undefined) throw new AgentsError('formation-unavailable', 'the formation service is not mounted')
+    return formationRef
+  }
+  const formationsToolFace: FormationToolHost = {
+    listPresets: () => requireFormations().listPresets(),
+    listViews: () => requireFormations().listViews(),
+    getView: id => requireFormations().getView(id),
+    start: (input, context) => requireFormations().start(input, context),
+    step: (input, context) => requireFormations().step(input, context),
+    debrief: (input, context) => requireFormations().debrief(input, context),
+  }
+
   ctx.effect(() => {
     const disposers: Array<() => void> = []
     try {
@@ -346,10 +368,122 @@ export function apply(ctx: Context, config?: Config): void {
         log: (message, detail) => warn(ctx, '[dsh-agents] ' + message, detail),
       })
       disposers.push(() => { leadMonitor.dispose() })
+      const memberCandidate = (team: TeamDefinition, member: MemberDefinition, teams: readonly TeamDefinition[]): FormationCandidate => {
+        let adapter: string | undefined
+        if (member.harness !== undefined) {
+          try { adapter = harnessService.get(member.harness)?.adapter } catch { adapter = undefined }
+        }
+        return {
+          target: memberTargetHandle(team, member, { teams }),
+          name: member.name,
+          runtime: member.harness !== undefined ? 'harness' : 'dsh',
+          ...(member.harness === undefined ? {} : { harness: member.harness }),
+          ...(adapter === undefined ? {} : { adapter }),
+          ...(member.preset === undefined ? {} : { preset: member.preset }),
+          ...(member.model === undefined ? {} : { model: member.model }),
+          ...(member.brief === undefined ? {} : { brief: member.brief }),
+        }
+      }
+      const formationService = new FormationService({
+        dir: agentsHomeDirectory(),
+        asks: {
+          openAsk: input => leadMonitor.openAsk(input),
+          closeAsk: (askId, reason) => leadMonitor.asks.close(askId, reason),
+        },
+        usage: () => {
+          const face = readService<FormationUsageFace>(ctx, 'dshUsage', false)
+          return face !== undefined && typeof face.spendSince === 'function' ? face : undefined
+        },
+        skillBinder: createScopedSkillBinder(ctx),
+        resolveAgent: sessionId => resolveAgents(ctx)?.get(sessionId),
+        messenger: createHostSessionMessenger({
+          agents: () => resolveAgents(ctx),
+          gateway,
+          warn: (message, detail) => warn(ctx, '[dsh-agents] ' + message, detail),
+        }),
+        resolveWorkspaceRoot: ({ squadId, cwd, leadSessionId }) => {
+          if (cwd !== undefined && cwd.trim() !== '') return cwd
+          if (squadId !== undefined) {
+            const team = service.promptView().teams.find(candidate => candidate.id === squadId || candidate.name === squadId)
+            if (team?.workspaceId !== undefined) {
+              const dir = service.workspaceDirectory(team.workspaceId)
+              if (dir !== undefined) return dir
+            }
+          }
+          if (leadSessionId !== undefined) {
+            const c = resolveAgents(ctx)?.get(leadSessionId)?.session.header.cwd
+            if (typeof c === 'string' && c.trim() !== '') return c
+          }
+          return undefined
+        },
+        resolveCandidates: ({ squadId, explicit }) => {
+          const view = service.promptView()
+          const team = squadId === undefined ? undefined : view.teams.find(candidate => candidate.id === squadId || candidate.name === squadId)
+          if (squadId !== undefined && team === undefined) {
+            return { reason: 'no squad matches "' + squadId + '"', code: 'team-not-found' as const }
+          }
+          if (explicit !== undefined) {
+            return { candidates: [...explicit], ...(team !== undefined ? { squadName: team.name } : {}) }
+          }
+          if (team === undefined) return { reason: 'pass squadId or explicit candidates to plan a formation' }
+          return {
+            candidates: team.members.map(member => memberCandidate(team, member, view.teams)),
+            squadName: team.name,
+          }
+        },
+        lookupExtraTarget: (ref) => {
+          const raw = ref.trim()
+          if (raw === '') return undefined
+          try {
+            const profileName = raw.startsWith('harness:') ? raw.slice('harness:'.length) : raw
+            const matches = harnessService.profiles().filter(profile => profile.enabled && (profile.id === profileName || profile.name === profileName))
+            const profile = matches.length === 1 ? matches[0] : undefined
+            if (profile !== undefined) {
+              return {
+                target: 'harness:' + profile.id,
+                name: profile.name,
+                runtime: 'harness' as const,
+                harness: profile.id,
+                adapter: profile.adapter,
+                ...(profile.model === undefined ? {} : { model: profile.model }),
+                ...(profile.description === undefined ? {} : { brief: profile.description }),
+              }
+            }
+          } catch {
+            // Harness ledger is optional during early mount.
+          }
+          const teams = service.promptView().teams
+          for (const team of teams) {
+            const member = team.members.find(candidate => candidate.id === raw)
+            if (member !== undefined) return memberCandidate(team, member, teams)
+          }
+          return undefined
+        },
+        log: (message, detail) => warn(ctx, '[dsh-agents] ' + message, detail),
+      })
+      formationRef = formationService
+      disposers.push(() => {
+        formationService.dispose()
+        if (formationRef === formationService) formationRef = undefined
+      })
+      const injectForBudget = optionalInject(ctx)
+      if (injectForBudget !== undefined) {
+        try {
+          const subscription = injectForBudget.call(ctx, ['dshUsage'], (scope: Context) => {
+            scope.effect(() => {
+              formationService.refreshUsageFeed()
+              return () => undefined
+            }, 'dsh-agents: formation budget spend feed')
+          })
+          disposers.push(() => { void subscription.dispose?.() })
+        } catch {
+          // Budget feed attaches lazily on tool calls when inject is unavailable.
+        }
+      }
       disposers.push(ctx.on('subagent/start', (info) => { leadMonitor.handleSubagentStart(info) }))
       disposers.push(ctx.on('subagent/end', (info) => { leadMonitor.handleSubagentEnd(info) }))
       disposers.push(ctx.on('user-questions/request', (request, next) => leadMonitor.interceptQuestion(request, next)))
-      for (const route of makeAgentsRoutes(service, isTrusted, nativeLaunch, leadMonitor)) disposers.push(ctx.webServer.register(route))
+      for (const route of makeAgentsRoutes(service, isTrusted, nativeLaunch, leadMonitor, formationsToolFace)) disposers.push(ctx.webServer.register(route))
       void nativeMirror.restore().catch((error: unknown) => { warn(ctx, '[dsh-agents] native mirror restore failed', error) })
       const systemPrompt = resolveSystemPrompt(ctx)
       if (systemPrompt !== undefined) {
@@ -438,7 +572,7 @@ export function apply(ctx: Context, config?: Config): void {
   let disposeSection: (() => void) | undefined
   ctx.effect(() => {
     const registry = resolveToolRegistry(ctx)
-    const disposers = registry === undefined ? [] : buildAgentsTools(service, { delegate: (request, context) => delegation.delegate(request, context) }).map(tool => registry.register(tool))
+    const disposers = registry === undefined ? [] : buildAgentsTools(service, { delegate: (request, context) => delegation.delegate(request, context) }, formationsToolFace).map(tool => registry.register(tool))
     return () => {
       for (const dispose of disposers.splice(0)) dispose()
       disposeSection?.()

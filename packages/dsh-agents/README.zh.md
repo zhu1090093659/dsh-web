@@ -82,11 +82,11 @@ DSH Web GUI 的 Agent 小队：可复用的成员定义（agent 预设、权限�
 
 ## 模型可调用工具面
 
-每个会话都拿到 host 半区提供的十二个小队工具：只读配置目录、十个定义管理与独立运行工具，加上 `agents_delegate`。它们在进程内直接调用 `AgentsHostService`：不新增路由、不发 HTTP 请求、不复制业务校验，因此一次工具调用与浏览器页面走的是同一个账本、同一套规则。每个启用的 Harness 配置另加一个自己的委派工具（见 CLI Harness）。
+每个会话都拿到 host 半区提供的十六个小队工具：只读配置目录、十个定义管理与独立运行工具、`agents_delegate`，以及四个阵型工具。它们在进程内直接调用 `AgentsHostService`：不新增路由、不发 HTTP 请求、不复制业务校验，因此一次工具调用与浏览器页面走的是同一个账本、同一套规则。每个启用的 Harness 配置另加一个自己的委派工具（见 CLI Harness）。
 
 | 工具 | 参数 | 成功值 |
 | --- | --- | --- |
-| `squads_catalog` | `{}` | `{ ok: true, presets, models, workspaces, harnesses, permissions }`——只列当前可用项，Harness 仅含已启用配置 |
+| `squads_catalog` | `{}` | `{ ok: true, presets, models, workspaces, harnesses, permissions, formations }`——只列当前可用项，Harness 仅含已启用配置，`formations` 列出四种阵型预设 |
 | `squads_list` | `{}` | `{ ok: true, squads }`——每个小队及其成员数与精简成员名册 |
 | `squads_read` | `{ squadId }` | `{ ok: true, squad }`——完整定义，含成员简报与时间戳 |
 | `squads_create` | `{ name, description?, workspaceId?, leadPreset?, leadHarness?, members? }` | `{ ok: true, squad }` |
@@ -98,8 +98,21 @@ DSH Web GUI 的 Agent 小队：可复用的成员定义（agent 预设、权限�
 | `squads_run_member` | `{ squadId, memberId, firstMessage? }` | `{ ok: true, run }` |
 | `squads_run_squad` | `{ squadId, goal? }` | `{ ok: true, run }` |
 | `agents_delegate` | `{ target, prompt, name?, description? }` | `{ kind: 'activation', name }`——把小队成员或 Harness 启动为调用会话的 teammate |
+| `squad_formation_plan` | `{ formation, task, squadId?, candidates?, objectives?, budgetCny?, budgetTokens?, confirmBriefing?, cwd?, ... }` | `{ ok: true, operation, briefing, askId? }`——记录阵型运行、物化私有技能，默认向人打开简报确认 Unified Ask |
+| `squad_formation_status` | `{ operationId? }` | `{ ok: true, operation }` 或 `{ ok: true, presets, operations }`——读取当前阶段、预算消耗、步骤、教训与 Ask id |
+| `squad_formation_step` | `{ operationId, action?, slotKeys?, reports?, text?, target?, lost? }` | `{ ok: true, operation, action, message, ... }`——门控认领槽位、登记报告与教训，或暂停、恢复与结束 |
+| `squad_formation_debrief` | `{ operationId, signoff? }` | `{ ok: true, operation, won, text, runs, lessonsAdded }`——在宿主上实跑测试 objectives 判定胜负并记录失败教训 |
 
-### 对话生成小队配置
+### 阵型编队运行
+
+阵型运行通过官方 Agent Teams 运行期与四个 `squad_formation_*` 工具协调 Lead 与小队：本包在宿主侧记录计划与步骤门禁，Lead 仍用 `agents_delegate` 启动真实 DSH teammate（官方子代理，支持 `send_message` 与共享任务板）。阵型状态存放在独立的 `formation-operations.json` 账本，不写进小队 `ledger.json`，小队与成员定义的存储格式保持不变。
+
+- **四种阵型预设**：`relay` 每次只让一名工程师上场，交接后先经审查再继续下一位；`pincer` 按互不重叠的分区（`areas`，或候选自带 `area`，或 objectives 中不同的 `dir`）给每位工程师分配一块区域并行推进，最后统一审查；`race` 把同一个任务同时交给多个尝试，各自在独立的同级 git worktree 路径和 `formation/<op>/<slotKey>` 分支里完成，由 reviewer 比较各分支选出最优；`cover` 严格交替一步工程师工作与一步审查，绝不连续两步不审查。
+- **默认异构 reviewer**：未指定 `reviewerTarget` 时，规划器为 reviewer 选择与首个 engineer 不同 agent 的候选——不同的 Harness 适配器、Harness agent 对 DSH 会话，或与首个工程师不同的 DSH 模型/预设钉住——优先选尚未占用的候选。显式指定 `reviewerTarget` 时尊重指定值；若候选池只有一种 agent，规划器回落到其他成员（单人池则回落首个工程师本人），并如实输出 `reviewerHeterogeneous: false` 与 `reviewerSeparateMember`，不虚报异构。
+- **人确认简报**：`confirmBriefing` 默认为 `true`。运行初始处于 `phase: 'briefing'`，宿主在 `LeadReportMonitor` 上打开 Unified Ask（由 `GET /dsh-agents/api/asks` 与 `POST /dsh-agents/api/asks/answer` 提供，带 `askId` + `version` 校验）。简报确认前只有指定的 `scoutTarget` 斥候槽位可认领，工程师认领一律以 `formation-gate` 拒绝，直到人选择 `Go`（或附自定义意见批准）或 `End operation`。人答 `Go` 后进入 `battle` 阶段并向 Lead 会话发送 Host 消息；显式传 `confirmBriefing: false` 才会在创建时免除确认。
+- **测试 objectives 决定胜负**：`squad_formation_debrief` 在宿主上通过 shell 在 `<workspaceRoot>/<dir>` 下真实执行每条 objective `command`。启动任何进程前会先校验并解析所有 objective `dir`（含 `realpath` 符号链接检查），遇到绝对路径、`..` 段或符号链接逃逸一律以 `objective-outside-workspace` 拒绝。只有全部 objectives 退出码为 0 才算胜——有 objectives 时传 `signoff: true` 也不能替代绿灯测试——或在未设置 objectives 时由 `signoff: true` 审查签核判胜。失败的 debrief 保持运行处于 active，返回有界失败输出尾部（每条命令末尾 8 KiB）与退出码，把失败与报告自动沉淀为教训，并把近期教训带进同一小队后续简报。超时命令按 `timeoutMs`（默认 120 秒，范围 1-600 秒）杀掉进程树（POSIX 上按进程组杀）。
+- **经 dsh-usage 预算暂停**：`budgetCny` 和/或 `budgetTokens` 通过可选的 Cordis 服务 `dshUsage` 计量（`spendSince(createdAt)` 加推送回调 `onSpend`，不跑轮询计时器）。超过预算上限立即暂停（`paused: true`、`pauseReason: 'budget'`），`start` 认领与 `resume` 都以 `formation-paused` 拒绝，并向人打开带 `Raise budget` 与 `End operation` 选项（支持自定义文本）的预算 Unified Ask。`Raise budget` 把超出的额度翻倍——或采用自定义文本中高于当前消耗的总额度——`End operation` 则关闭运行；两者都会把决定以非打断 Host 消息发给 Lead（`next-turn` 消息，仅在空闲时唤醒），绝不模拟终端打字。未挂载或暂停 `dsh-usage` 时如实报告未计量（`budgetUnmeasurable: true`，省略 `budgetSpentCny`），绝不伪造为 0。
+- **不遮蔽他人的私有技能**：每次运行把内置 `formation-<kind>` 阵型技能（以及可选的自定义 `skills`）物化到 `$DSH_HOME/dsh-agents/private-skills/<name>/SKILL.md`，绝不写入 `~/.agents/skills`、`$DSH_HOME/skills`、工作区 `.agents/skills` 或 `.dsh/skills` 以及各 CLI 的技能目录，并拒绝从私有根经符号链接逃逸。技能只注册到用 `createScope` 为该 Lead `Agent` 创建的 `ctx.skills` 作用域层，绝不进入全局技能层：其它会话看不到它们，同名技能（例如某个 agent 自己的 `swarm`）保持原样；运行结束或插件卸载时移除作用域注册。
 
 小队页头部的「对话生成配置」按钮通过 `POST /dsh-agents/api/squad/design` 创建一个带本地化标题的普通聊天，并排队发送一份分步骤的引导消息；它不写小队账本、不创建运行记录，也不启动任何成员。按钮只负责把需求澄清带进对话，真正的配置由对话助手在用户确认后通过已有的 `squads_*` 工具保存。引导要求助手先读取 `squads_catalog` 与 `squads_list`，再询问用途、工作区和分工；不确定的字段继承宿主默认，评审类职责优先建议只读权限、实现类才建议工作区写权限，且不得擅自建议完全访问或虚构选项。写入前必须展示小队名称、用途、工作区、Lead 运行方式与每位成员的角色、运行时、约束和简报，得到明确确认后才允许创建或修改；保存后只报告已保存的内容，不自动试运行，也不改动 Harness 配置。
 
@@ -117,7 +130,7 @@ DSH Web GUI 的 Agent 小队：可复用的成员定义（agent 预设、权限�
 
 ### 与任务板工具的区别
 
-这十一个是跨会话工具，因此每个会话都看得到，也都不需要 Team 模式。`agents_delegate` 不开 Team 模式也能作为普通委派使用；只对启用了 Team 的根会话或小队 Lead 出现的，是列出其目标的 `team:squad` 名册。任务板工具——`team_task_create`、`team_task_list`、`team_task_get` 与 `team_task_update`——属于部署自己的 Agent Teams 行，由原生 Team 模式圈定作用范围——本包为整队 Lead 打开它，用户也可以在任何根会话手动启用——那一块共享任务板也来自那里。`send_message`、`wait_agent`、`interrupt_agent` 是宿主自己的子代理协调工具。本包一个都不挂载、不替换任何工具，也不关闭任何原生工具：普通会话的原生子代理面原样保留，启用 Team 的会话拿到 Team 模式解锁的那块任务板。
+这十六个是跨会话工具，因此每个会话都看得到，也都不需要 Team 模式。`agents_delegate` 不开 Team 模式也能作为普通委派使用；只对启用了 Team 的根会话或小队 Lead 出现的，是列出其目标的 `team:squad` 名册。任务板工具——`team_task_create`、`team_task_list`、`team_task_get` 与 `team_task_update`——属于部署自己的 Agent Teams 行，由原生 Team 模式圈定作用范围——本包为整队 Lead 打开它，用户也可以在任何根会话手动启用——那一块共享任务板也来自那里。`send_message`、`wait_agent`、`interrupt_agent` 是宿主自己的子代理协调工具。本包一个都不挂载、不替换任何工具，也不关闭任何原生工具：普通会话的原生子代理面原样保留，启用 Team 的会话拿到 Team 模式解锁的那块任务板。
 
 ### 失败面
 
@@ -237,6 +250,11 @@ POST /dsh-agents/api/member/delete
 POST /dsh-agents/api/run
 POST /dsh-agents/api/squad/run
 POST /dsh-agents/api/squad/design
+GET  /dsh-agents/api/squad/formations
+POST /dsh-agents/api/squad/formations/start
+POST /dsh-agents/api/squad/formations/read
+POST /dsh-agents/api/squad/formations/step
+POST /dsh-agents/api/squad/formations/debrief
 POST /dsh-agents/api/describe
 POST /dsh-agents/api/harness
 POST /dsh-agents/api/harness/delete
@@ -253,6 +271,7 @@ POST /dsh-agents/api/harness/close
 - `state` 还会带上本部署提供的工作区与 agent 预设（各自没有可提供项时省略该字段），小队表单的工作区、Lead 预设两格因此是下拉选择而不是手打 id。它还会带上 `harnesses`、`harnessAdapters` 与可选的 `sshHosts`：没有挂载 Harness host 服务时省略 Harness 字段，Harness 账本损坏时只省略 `harnesses`，而不是让这次读取失败。
 - `harness` 收 `{ harness: HarnessProfileDraft }` 回 `{ harness: HarnessProfile }`；`harness/delete` 收 `{ harnessId, confirm: true }` 回 `{ ok: true }`；`harness/probe` 收 `{ harnessId }`，做一次版本探测后回 `{ version }`；`harness/run` 收 `{ harnessId, firstMessage, parentSessionId? }` 并回 `{ id, session? }`。全部路由沿用 loopback 与同源围栏；写操作路由仅接受 POST JSON，请求体上限 64 KiB。
 - `describe` 用本部署自己的模型路由（优先目录默认，否则目录第一条）起草一段小队简介，只回正文：没有模型服务或没有可用路由时以稳定 code 拒绝，表单退回可编辑模板，而不是存下一段空简介。
+- 阵型路由与 `squad_formation_*` 工具共用同一 loopback/同源围栏与 64 KiB JSON 上限：`/squad/formations`（GET）列出预设与近期运行，`/start` 创建，`/read` 收 `{ operationId }` 读取，`/step` 门控认领与报告，`/debrief` 实跑 objectives。其 HTTP 拒绝码为 `formation-unavailable`（503）、`formation-not-found`（404）、`formation-paused`（409）、`formation-gate`（409）与 `objective-outside-workspace`（400）。简报与预算提问复用既有 Unified Ask 路由（`GET /asks`、`POST /asks/answer`）：`GET /asks` 返回未回答的 Ask，`POST /asks/answer` 校验 `{ askId, version, answers }`（`ask-stale`、`ask-version-mismatch`、`ask-already-answered`、`ask-not-pending` 回 409，`ask-invalid-answer` 回 400）。
 - 失败一律是 JSON：稳定 code 加一句有界文字；协议上不出现堆栈、账本内容或会话文本。
 
 ## 存储
@@ -262,6 +281,8 @@ POST /dsh-agents/api/harness/close
 - 不可读、损坏或代次不符的账本会被明确报出并原样保留：本插件从不重置、隔离或覆盖用户的定义。
 - Harness 账本 `$DSH_HOME/dsh-agents/harnesses.json`（schema 版本 1）以同样方式写入并在 `harnesses.json.lock` 下持有；缺失的 Harness 账本在首次打开时创建为空账本，不可读或损坏的则以 `ledger-corrupt` 报出并原样保留。
 - 插件正常卸载会取消所有被跟踪的 Harness 运行，并取消或关闭所有存活的 Harness 会话；宿主异常崩溃后，脱离的本地或远端 CLI 进程可能仍在运行，而记录里的运行会在下次打开时被校正为 `failed`。
+- 阵型运行存放在 `$DSH_HOME/dsh-agents/formation-operations.json`（schema 版本 1，保留最新 100 次，采用与小队账本相同的 fsync 临时文件加 rename 原子写入）。打开时清理过期的 `briefingAskId` 与 `budgetAskId`，仍为简报等待态的运行重新打开简报 Ask；不可读或损坏的文件以 `ledger-corrupt` 拒绝并保持字节原样。
+- 私有阵型技能文件存放在 `$DSH_HOME/dsh-agents/private-skills/<name>/SKILL.md`（在所有共享技能根目录之外）；文件保留在磁盘上便于审计，而存活的 `ctx.skills` 注册只绑定在活动运行的 Lead 作用域上，运行结束或卸载时即释放。
 
 ## 安全模型
 
@@ -273,6 +294,8 @@ POST /dsh-agents/api/harness/close
 - Harness 配置的 `command`、`args`、`env` 与 `cwd` 是用户自写的配置，以宿主用户权限（`ssh` 传输时为 SSH 账户权限）执行。本插件没有自己的凭据存储——各 CLI 使用自己的登录——但 `env` 条目（包括用户放入的 API key）以明文存放在仅所有者可读的 Harness 账本（0600）中，并返回给受信任的 agents 面板；持久 SSH 会话也会把它们写进远端 0700 会话目录的 `session.sh`，该目录在关闭或启动失败后删除。旧 `ssh` 运行器以 umask 077 创建远端运行目录（0700 目录；启动器写入的文件在同一 umask 下为 0600），并在确认结算后删除。
 - 提示词经 stdio（一次性兜底路径经 stdin 或 argv）传给 CLI，并被发送到该供应商的模型；Harness 工具不向模型提供模型或预设选择。
 - `agentsHarnessNative` 是宿主进程内的能力面，不注册任何 HTTP 路由；其 `catalog()` 返回完整的 `HarnessProfile`（含 `env` 与 `settings`），消费方插件在向网络或浏览器转发前必须自行投影为非机密字段。它的 `options`/`launch` 在宿主侧构建并校验 profile，要求目标适配器声明持久流式协议且 `dsh-ssh` 提供 `openChannel`，远端 `cwd` 必须是绝对 POSIX 路径。
+- Objective 命令是传给 `squad_formation_plan`（或 `/squad/formations/start`）的 shell 命令，在 debrief 时以宿主用户权限在宿主上执行。只有工作目录被限制在工作区根目录内（相对 `dir` 加执行前的 `realpath` 符号链接检查），命令字符串本身并不是沙箱。确认简报或对不可信计划跑 debrief 前请先审阅 objectives。
+- 私有技能的作用域注册隔离的是各 Lead `Agent` 的技能目录可见性，因此不会遮蔽其它 agent 的同名技能；作用域分层不是文件系统、进程或网络沙箱。预算暂停门控的是本包的 `squad_formation_step` 认领；若 Lead 无视门禁直接调用 `agents_delegate`，阵型状态本身不拦截该原生工具调用。
 
 ## 已知限制
 
@@ -306,6 +329,10 @@ POST /dsh-agents/api/harness/close
 - 悬浮实时面板是客户端内存状态：页面刷新后不自动重新弹出，但会话在存活期内仍可在当前 DSH 会话的活动面板找到；以 `runId` 唤醒的 Harness 成员若走一次性兜底没有实时会话，面板会提示到智能体面板运行记录查看。
 - `@` 唤醒不接受附件；行内（非首位）`@` 选取只插入纯文字提及。手工输入 `@名称` 并加空格认领依赖本地已缓存的状态，持久化草稿中的芯片恢复依赖同一名称仍可解析。
 - Harness 成员与 Harness Lead 都只绑定已配置的 Harness 档案；command、env、权限与传输在「Harness」页签配置，成员的 Harness 绑定与 DSH 预设字段互斥，Lead 的 `leadHarness` 与 `leadPreset` 互斥。
+- 阵型运行由 Lead 会话驱动 `squad_formation_*` 与 `agents_delegate`，宿主不另起并行进程池或 PTY 会话。经 `agents_delegate` 启动的外部 Harness teammate 是一次性运行，收不到 `send_message` 返工消息；需要评审返工闭环的工作请用 DSH 成员目标。
+- `budgetCny` 读取的是 `dsh-usage` 折算的 CNY 成本，而 `dsh-usage` 只为 DeepSeek 官方路由计价；订阅、中转与非 DeepSeek 路由只记录 tokens、折算成本为 0。非 DeepSeek 路由占大头时请搭配或改用 `budgetTokens`。
+- Unified Ask 账本与答案等待器保存在内存中。宿主重启打开时会先剥离旧 ask id：仍处简报期的运行重新打开简报 Ask，仍超预算上限的运行在打开时立即重开预算 Ask；重启前的旧 ask id 作答会回 `ask-not-pending` 或 `ask-stale`。
+- `dsh-usage` 消费样本环最多保留 8,192 条、7 天（`spend-events.json`）：运行时长超过该窗口时只统计保留窗口内的样本。
 
 ## 测试
 

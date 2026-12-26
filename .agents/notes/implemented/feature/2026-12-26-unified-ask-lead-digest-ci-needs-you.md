@@ -34,7 +34,7 @@ Host answer endpoints return JSON `{ ok: false, code, error }` on failure. `dsh-
 ## Consequences
 
 - Clients and mobile/web reviewers get one `askId` + `version` contract across team-hub asks and Lead child asks, and stale or duplicate answers get explicit 409 codes instead of double-settling an agent.
-- P2-2 can reuse `LeadReportMonitor.openAsk`/`ask` and `/dsh-agents/api/asks` for briefing confirmation and budget questions without building another question registry.
+- P2-2 shipped formation briefing and budget questions through `LeadReportMonitor.openAsk`/`ask` and `/dsh-agents/api/asks` without building another question registry — see [Squad formation presets, heterogeneous reviewers, test objectives gates, budget pauses, and private skills](2026-12-26-squad-formations-objectives-budget-private-skills.md).
 - Leads receive a single self-contained status digest in pending inbox order without mid-turn steering; child threads with incomplete closing evidence get one automatic evidence prompt back.
 - GitHub CI failures become visible needs-you items with bounded automatic original-session retries (3 per failure episode, distinct head runs only) and clear degradation when `sessions.followUp` is absent.
 - Existing hubs and boards keep working: hub create/answer fields and board `sessions`/`describeTask` members are optional and probed; older hubs' `question.answered` events without `ask_id` still match by `question_id`.

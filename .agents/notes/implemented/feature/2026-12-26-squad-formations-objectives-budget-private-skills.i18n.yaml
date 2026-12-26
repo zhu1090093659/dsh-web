@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-26-squad-formations-objectives-budget-private-skills.md: 6f8a616e36e910e53729b29a6abc0a0107cce75b
+2026-12-26-squad-formations-objectives-budget-private-skills.zh.md: f9b59d71d5d5c8cfb784c9f6717fd2c38115a8c3

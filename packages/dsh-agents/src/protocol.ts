@@ -138,6 +138,11 @@ export const AGENTS_ERROR_CODES = [
   'ask-not-pending',
   'ask-invalid-answer',
   'ask-unavailable',
+  'formation-unavailable',
+  'formation-not-found',
+  'formation-paused',
+  'formation-gate',
+  'objective-outside-workspace',
   'internal-error',
 ] as const
 
@@ -1297,6 +1302,11 @@ export const DSH_AGENTS_ROUTE_PATHS = [
   DSH_AGENTS_API_PREFIX + '/run',
   DSH_AGENTS_API_PREFIX + '/squad/run',
   DSH_AGENTS_API_PREFIX + '/squad/design',
+  DSH_AGENTS_API_PREFIX + '/squad/formations',
+  DSH_AGENTS_API_PREFIX + '/squad/formations/start',
+  DSH_AGENTS_API_PREFIX + '/squad/formations/read',
+  DSH_AGENTS_API_PREFIX + '/squad/formations/step',
+  DSH_AGENTS_API_PREFIX + '/squad/formations/debrief',
   DSH_AGENTS_API_PREFIX + '/describe',
   DSH_AGENTS_API_PREFIX + '/harness',
   DSH_AGENTS_API_PREFIX + '/harness/delete',
@@ -1320,3 +1330,10 @@ export const DSH_AGENTS_ROUTE_PATHS = [
   DSH_AGENTS_API_PREFIX + '/native-mirror/status',
   DSH_AGENTS_API_PREFIX + '/native-mirror/close',
 ] as const
+
+export {
+  gateFormationDebriefBody,
+  gateFormationReadBody,
+  gateFormationStartBody,
+  gateFormationStepBody,
+} from './core/formation-record.ts'

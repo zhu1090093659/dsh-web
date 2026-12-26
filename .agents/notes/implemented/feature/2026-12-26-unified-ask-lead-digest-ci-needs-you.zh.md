@@ -34,7 +34,7 @@ Host 作答端点失败时返回 JSON `{ ok: false, code, error }`。`dsh-agents
 ## Consequences
 
 - 客户端与移动/Web 审阅人在 team-hub 提问和 Lead 子线程提问上得到统一的 `askId` + `version` 契约，过期或重复回答返回明确的 409 错误码，不再让 Agent 被重复结算。
-- P2-2 可以直接复用 `LeadReportMonitor.openAsk`/`ask` 与 `/dsh-agents/api/asks` 做简报确认和预算询问，无需另建提问登记处。
+- P2-2 已通过 `LeadReportMonitor.openAsk`/`ask` 与 `/dsh-agents/api/asks` 落地了阵型简报确认与预算询问，没有另建提问登记处——见 [阵型预设、异构 reviewer、测试 objectives 门禁、预算暂停与私有技能](2026-12-26-squad-formations-objectives-budget-private-skills.md)。
 - Lead 以收件箱待消费顺序收到一条自包含的状态摘要而不会在回合中途被 steer；结束证据不全的子线程会收到一次自动的证据补报指令。
 - GitHub CI 失败变成可见的 needs-you 项，并带有上限明确（每个失败周期最多 3 次、仅针对新 head 运行）的自动原会话重试；缺少 `sessions.followUp` 时也有清晰的降级。
 - 旧版 hub 与旧版看板仍能工作：hub 创建/作答字段与看板 `sessions`/`describeTask` 成员都是可选且先探测的；旧版 hub 不带 `ask_id` 的 `question.answered` 事件仍按 `question_id` 匹配。

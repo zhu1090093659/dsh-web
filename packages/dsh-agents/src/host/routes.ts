@@ -36,8 +36,13 @@ import {
   parseSquadDesignRequestBody,
   parseSquadRunRequestBody,
   parseTeamDeleteRequestBody,
+  gateFormationDebriefBody,
+  gateFormationReadBody,
+  gateFormationStartBody,
+  gateFormationStepBody,
   type AgentsErrorBody,
 } from '../protocol.ts'
+import type { FormationToolHost } from './formation-tools.ts'
 import type { AgentsHostService } from './service.ts'
 import type { NativeRouteFace } from './native-launch.ts'
 
@@ -149,7 +154,7 @@ export function replyFailure(res: ServerResponse, error: unknown): void {
 }
 
 /** Register exactly the frozen contract paths, in contract order. */
-export function makeAgentsRoutes(service: AgentsHostService, isTrusted: AgentsTrust = isTrustedAgentsRequest, native?: NativeRouteFace, leadMonitor?: LeadReportMonitor): WebRoute[] {
+export function makeAgentsRoutes(service: AgentsHostService, isTrusted: AgentsTrust = isTrustedAgentsRequest, native?: NativeRouteFace, leadMonitor?: LeadReportMonitor, formations?: FormationToolHost): WebRoute[] {
   const guard = (req: IncomingMessage, res: ServerResponse): boolean => {
     if (req.headers['sec-fetch-site'] !== 'cross-site' && isTrusted(req)) return true
     refuse(res, 403, 'forbidden', 'this route is served to this machine\'s own browser only')
@@ -176,6 +181,30 @@ export function makeAgentsRoutes(service: AgentsHostService, isTrusted: AgentsTr
       }
     },
   })
+  const routeGatePost = <T>(
+    path: string,
+    gate: (value: unknown) => { value: T } | { reason: string },
+    run: (body: T) => unknown,
+  ): WebRoute => ({
+    kind: 'exact',
+    path,
+    handler: async (req, res): Promise<void> => {
+      if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed', 'this route serves POST only')
+      if (!guard(req, res)) return
+      try {
+        const gated = gate(await post(req, res))
+        if ('reason' in gated) return refuse(res, 400, 'invalid-request', gated.reason)
+        writeJson(res, 200, await run(gated.value))
+      } catch (error) {
+        replyFailure(res, error)
+      }
+    },
+  })
+  const requireFormations = (): FormationToolHost => {
+    if (formations === undefined) throw new AgentsError('formation-unavailable', 'the formation service is not available')
+    return formations
+  }
+
   const routePost = <T>(
     path: string, parse: (value: unknown) => T | undefined, invalid: string,
     run: (body: T, native: NativeRouteFace) => unknown, needsNative = false,
@@ -265,6 +294,15 @@ export function makeAgentsRoutes(service: AgentsHostService, isTrusted: AgentsTr
       }),
     routePost(DSH_AGENTS_API_PREFIX + '/squad/run', parseSquadRunRequestBody, 'the squad run request does not name one team', async body => ({ run: await service.runSquad(body) })),
     routePost(DSH_AGENTS_API_PREFIX + '/squad/design', parseSquadDesignRequestBody, 'the squad design request needs a non-blank guided prompt within its length cap', body => service.openSquadDesigner(body)),
+    get(DSH_AGENTS_API_PREFIX + '/squad/formations', () => ({ ok: true, presets: requireFormations().listPresets(), operations: requireFormations().listViews() })),
+    routeGatePost(DSH_AGENTS_API_PREFIX + '/squad/formations/start', gateFormationStartBody,
+      body => ({ ok: true, ...requireFormations().start(body, body.leadSessionId === undefined ? {} : { leadSessionId: body.leadSessionId }) })),
+    routeGatePost(DSH_AGENTS_API_PREFIX + '/squad/formations/read', gateFormationReadBody,
+      body => ({ ok: true, operation: requireFormations().getView(body.operationId) })),
+    routeGatePost(DSH_AGENTS_API_PREFIX + '/squad/formations/step', gateFormationStepBody,
+      body => ({ ok: true, ...requireFormations().step(body) })),
+    routeGatePost(DSH_AGENTS_API_PREFIX + '/squad/formations/debrief', gateFormationDebriefBody,
+      async body => ({ ok: true, ...await requireFormations().debrief(body) })),
     routePost(DSH_AGENTS_API_PREFIX + '/describe', parseDescribeRequestBody, 'the describe request names no squad',
       async body => {
         // Let the Host bound the model call; the browser reads the response body before waiting.

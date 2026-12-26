@@ -113,7 +113,7 @@ afterEach(() => {
 })
 
 describe('tool registration gate', () => {
-  it('operator on an enabled row gets exactly the eleven declared squad tools', () => {
+  it('operator on an enabled row gets exactly the declared squad tools', () => {
     // Given an enabled row whose deployment serves a tool registry, When it mounts
     const live = activate(Config({ enabled: true }))
 

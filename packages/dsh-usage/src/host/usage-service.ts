@@ -16,6 +16,9 @@ import { createLedgerDocument, deserializeLedger, foldUsage, ledgerDayKeys, loca
 import type { BalanceView, CredentialKind, ObservedSpendView, PlanView, ProviderSnapshotState, ProviderSnapshotView, UsageDayView, UsageLedgerDocument, UsageOverviewView, UsageTokenTotals } from '../core/types.ts'
 import { addTotals, emptyTotals } from '../core/types.ts'
 import { resolveSpendDisplay, type SpendDisplay } from '../core/spend.ts'
+import { appendSpendSample, deserializeSpendSamples, pruneSpendSamples, sumSpendSince, type DshUsageServiceFace, type SpendSample, type SpendTotals } from '../core/spend-budget.ts'
+
+export type { DshUsageServiceFace } from '../core/spend-budget.ts'
 
 
 export interface SpendWatch {
@@ -278,11 +281,15 @@ export class UsageService {
   private readonly persistDir: string
   private readonly ledgerPath: string
   private readonly snapshotsPath: string
+  private readonly spendEventsPath: string
 
   private ledger: UsageLedgerDocument = createLedgerDocument()
   private readonly snapshots = new Map<string, ProviderSnapshotState>()
 
   private spendWatch: SpendWatch | undefined
+
+  private spendSamples: SpendSample[] = []
+  private readonly spendListeners = new Set<(sample: SpendSample) => void>()
 
   private readonly sessionRoutes = new WeakMap<Session, { provider: string; model: string }>()
 
@@ -300,6 +307,10 @@ export class UsageService {
   private loaded = false
   private disposed = false
 
+  isDisposed(): boolean {
+    return this.disposed
+  }
+
   private lastPrune: { dayKey: string; retainDays: number } | undefined
 
   private descriptorSnapshot: { at: number; rows: Array<{ ns: string; value: unknown }> } | undefined
@@ -312,6 +323,7 @@ export class UsageService {
     this.persistDir = join(dshHome(), 'dsh-usage')
     this.ledgerPath = join(this.persistDir, 'usage-ledger.json')
     this.snapshotsPath = join(this.persistDir, 'provider-snapshots.json')
+    this.spendEventsPath = join(this.persistDir, 'spend-events.json')
   }
 
 
@@ -445,6 +457,17 @@ export class UsageService {
     return this.daySummary(dateKey)
   }
 
+  spendSince(sinceMs: number): SpendTotals {
+    return sumSpendSince(this.spendSamples, sinceMs)
+  }
+
+  onSpend(listener: (sample: SpendSample) => void): () => void {
+    this.spendListeners.add(listener)
+    return () => {
+      this.spendListeners.delete(listener)
+    }
+  }
+
 
   private daySummary(dateKey: string): UsageDayView {
     const day = this.ledger.days[dateKey] ?? {}
@@ -510,8 +533,20 @@ export class UsageService {
         if (usage === undefined) return
         const route = this.sessionRoutes.get(session)
         if (route === undefined || route.provider === '') return
-        foldUsage(this.ledger, Date.now(), route.provider, route.model || 'unknown', this.totalsFrom(usage, route.provider, route.model || 'unknown', Date.now()))
+        const nowMs = Date.now()
+        const model = route.model || 'unknown'
+        const totals = this.totalsFrom(usage, route.provider, model, nowMs)
+        foldUsage(this.ledger, nowMs, route.provider, model, totals)
+        const sample: SpendSample = { at: nowMs, costCny: totals.cost, tokens: totalTokens(totals), calls: totals.calls }
+        this.spendSamples = appendSpendSample(this.spendSamples, sample, nowMs)
         this.scheduleFlush()
+        for (const listener of [...this.spendListeners]) {
+          try {
+            listener(sample)
+          } catch {
+
+          }
+        }
       }
     } catch {
       // A malformed event must not break the session loop.
@@ -575,6 +610,13 @@ export class UsageService {
       }
     } catch {
 
+    }
+    try {
+      const rawSpend = await readFile(this.spendEventsPath, 'utf8').catch(() => undefined)
+      const loadedSpend = rawSpend === undefined ? [] : deserializeSpendSamples(JSON.parse(rawSpend))
+      this.spendSamples = pruneSpendSamples([...loadedSpend, ...this.spendSamples], Date.now())
+    } catch {
+      this.spendSamples = pruneSpendSamples(this.spendSamples, Date.now())
     } finally {
 
       this.loaded = true
@@ -602,6 +644,11 @@ export class UsageService {
     try {
       await mkdir(dirname(this.ledgerPath), { recursive: true })
       await writeJsonAtomic(this.ledgerPath, this.ledger)
+    } catch {
+
+    }
+    try {
+      await writeJsonAtomic(this.spendEventsPath, { version: 1, samples: this.spendSamples })
     } catch {
 
     }
@@ -965,3 +1012,44 @@ export class UsageService {
   }
 
 }
+
+
+export class UsageSpendBridge implements DshUsageServiceFace {
+  private current: UsageService | undefined
+  private detachCurrent: (() => void) | undefined
+  private readonly listeners = new Set<(sample: SpendSample) => void>()
+
+  attach(service: UsageService | undefined): void {
+    this.detachCurrent?.()
+    this.detachCurrent = undefined
+    this.current = service
+    if (service !== undefined) {
+      this.detachCurrent = service.onSpend((sample) => {
+        for (const listener of [...this.listeners]) {
+          try {
+            listener(sample)
+          } catch {
+
+          }
+        }
+      })
+    }
+  }
+
+  spendSince(sinceMs: number): SpendTotals | undefined {
+    return this.current === undefined || this.current.isDisposed() ? undefined : this.current.spendSince(sinceMs)
+  }
+
+  onSpend(listener: (sample: SpendSample) => void): () => void {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  dispose(): void {
+    this.attach(undefined)
+    this.listeners.clear()
+  }
+}
+

@@ -57,6 +57,11 @@ const STATUS_BY_CODE: Record<AgentsErrorCode, number> = {
   'ask-not-pending': 409,
   'ask-invalid-answer': 400,
   'ask-unavailable': 503,
+  'formation-unavailable': 503,
+  'formation-not-found': 404,
+  'formation-paused': 409,
+  'formation-gate': 409,
+  'objective-outside-workspace': 400,
   'internal-error': 500,
 }
 

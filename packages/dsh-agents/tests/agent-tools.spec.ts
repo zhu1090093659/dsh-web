@@ -98,12 +98,12 @@ afterEach(() => {
 })
 
 describe('the declared surface', () => {
-  it('operator gets exactly the twelve declared squad tools, each with a description and a renderer', () => {
+  it('operator gets exactly the sixteen declared squad tools, each with a description and a renderer', () => {
     // Given a live Host service, When the surface is built, Then it is the declared list in order.
     const live = harness()
     const names = live.tools.map(tool => tool.name)
     expect(names).toEqual([...AGENTS_TOOL_NAMES])
-    expect(names).toHaveLength(12)
+    expect(names).toHaveLength(16)
     expect(new Set(names).size).toBe(names.length)
     expect(live.tools.every(tool => tool.description.length > 0)).toBe(true)
     expect(live.tools.every(tool => typeof tool.output.render === 'function')).toBe(true)

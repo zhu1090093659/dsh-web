@@ -13,6 +13,7 @@ import {
   type PredictionInputFacts,
 } from '../src/client/prediction.ts'
 import { PredictionTurnTail, type PredictionTurnTailProps } from '../src/client/predictionOverlay.tsx'
+import type { StorageLike } from '../src/client/prediction-storage.ts'
 import css from '../src/client/prediction.module.css'
 import { zh } from '../src/client/locales.ts'
 
@@ -40,6 +41,15 @@ function okResponse(candidates: readonly string[]) {
 
 async function flushMicrotasks(): Promise<void> {
   for (let i = 0; i < 50; i += 1) await Promise.resolve()
+}
+
+function memoryStorage(): StorageLike {
+  const data = new Map<string, string>()
+  return {
+    getItem: key => data.get(key) ?? null,
+    setItem: (key, value) => { data.set(key, String(value)) },
+    removeItem: key => { data.delete(key) },
+  }
 }
 
 function makeFakeActions(initialDraftRev = 5) {
@@ -184,7 +194,7 @@ async function makeReadyController(candidates = ['补充单元测试', '运行�
   const controller = new PredictionClientController(
     { locale: { getLocale: () => ({ active: 'zh' }) } } as unknown as Context,
     () => ({ promptPrediction: true, predictionCandidates: 3 }),
-    { fetchImpl, addKeyListener: () => () => {}, isLiangShenSession: () => true },
+    { fetchImpl, addKeyListener: () => () => {}, isLiangShenSession: () => true, storage: memoryStorage() },
   )
   cleanups.push(() => { controller.dispose() })
   const fake = makeFakeActions(draftRev)

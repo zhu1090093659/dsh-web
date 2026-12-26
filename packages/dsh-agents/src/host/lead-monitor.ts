@@ -123,6 +123,13 @@ function stateForStopReason(stopReason: string): ThreadReportState {
   return 'error'
 }
 
+// Agent.wake is absent in 0.3.0-rc.4; fresh sends wake via send's wakeup flag and only replaced pending items need this.
+function wakePendingIfSupported(agent: Agent): void {
+  if (agent.status !== 'idle' || !('wake' in agent)) return
+  const wake = agent.wake
+  if (typeof wake === 'function') (wake as () => void).call(agent)
+}
+
 export class LeadReportMonitor {
   readonly asks = new UnifiedAskLedger()
   readonly #options: LeadReportMonitorOptions
@@ -374,12 +381,12 @@ export class LeadReportMonitor {
     const stillPending = pendingId !== undefined && agent.inbox.nextTurn.some(item => item.id === pendingId)
     if (stillPending && pendingId !== undefined) {
       agent.inbox.replace(pendingId, message)
+      wakePendingIfSupported(agent)
     } else {
-      agent.send(message, 'next-turn', false)
+      agent.send(message, 'next-turn', agent.status === 'idle')
     }
     const nextState: LeadDigestState = { pendingId: message.id, lastText: digest.text }
     this.#digests.set(leadSessionId, nextState)
-    if (agent.status === 'idle') agent.wake()
   }
 
   dispose(): void {

@@ -24,8 +24,7 @@ export function createHostSessionMessenger(deps: {
           content: [{ type: 'text', text }],
           source: { kind: 'user' },
         })
-        agent.send(message, 'next-turn', false)
-        if (agent.status === 'idle') agent.wake()
+        agent.send(message, 'next-turn', agent.status === 'idle')
         return true
       }
     } catch (error) {

@@ -64,8 +64,8 @@ function makeFakeAgent(sessionId: string, parentSession?: string, initialStatus:
       const text = message.content.map(block => block.type === 'text' ? block.text : '').join('')
       sent.push({ target, wakeup, text })
       if (target === 'next-turn') inbox.nextTurn = [...inbox.nextTurn, message]
+      if (wakeup && status === 'idle') wakes.count += 1
     },
-    wake() { wakes.count += 1 },
     followup() {},
   } as unknown as Agent
   return { agent, inbox, sent, wakes, setStatus(next) { status = next } }
@@ -194,6 +194,7 @@ describe('Lead thread reporting and unified Ask', () => {
 
     // Then the digest is queued once and the idle driver is woken once
     expect(lead.sent).toHaveLength(1)
+    expect(lead.sent[0]?.wakeup).toBe(true)
     expect(lead.wakes.count).toBe(1)
     expect(lead.inbox.nextTurn).toHaveLength(1)
   })

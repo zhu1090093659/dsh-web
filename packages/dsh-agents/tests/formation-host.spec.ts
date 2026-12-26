@@ -28,8 +28,8 @@ function makeFakeAgent(sessionId: string, initialStatus: 'idle' | 'running' = 'i
       const text = message.content.map(block => (block.type === 'text' ? block.text : '')).join('')
       sent.push({ target, wakeup, text })
       if (target === 'next-turn') inbox.nextTurn.push(message)
+      if (wakeup && status === 'idle') wakes.count += 1
     },
-    wake() { wakes.count += 1 },
     followup() {},
   } as unknown as Agent
   return {
@@ -170,7 +170,8 @@ describe('briefing human confirmation gate', () => {
       expect(live.lead.texts()).toContain('<squad-formation id="' + started.operation.id + '">')
       expect(live.lead.texts()).toContain('confirmed the formation briefing')
       expect(live.lead.texts()).toContain('keep diffs small')
-      expect(live.lead.sent.every(item => item.target === 'next-turn' && item.wakeup === false)).toBe(true)
+      expect(live.lead.sent.every(item => item.target === 'next-turn')).toBe(true)
+      expect(live.lead.sent.at(-1)?.wakeup).toBe(true)
       expect(live.lead.wakes.count).toBe(beforeWakes + 1)
 
       const claimed = live.service.step({ operationId: started.operation.id, action: 'start', slotKeys: ['engineer-1'] })

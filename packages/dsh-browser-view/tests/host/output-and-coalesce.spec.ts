@@ -56,7 +56,8 @@ describe('browser long output: truncation, overflow pointer, toolCallId retentio
     expect(validateJsonSchemaValue(evaluateTool.output.schema, value as never)).toEqual([])
     const rendered = evaluateTool.output.render({} as never, value as never)
     const text = rendered.map(block => block.type === 'text' ? block.text : '').join('\n')
-    expect(text).toContain(String(value.overflowPath))
+    expect((JSON.parse(text) as { overflowPath?: string }).overflowPath).toBe(String(value.overflowPath))
+    expect(value.summary).toContain('(full text: ' + String(value.overflowPath) + ')')
   })
 
   it('operator returns small browser_evaluate results without overflowPath or disk writes', async () => {

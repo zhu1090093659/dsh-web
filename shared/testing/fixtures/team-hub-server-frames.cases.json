@@ -1,0 +1,272 @@
+{
+  "minCases": 16,
+  "cases": [
+    {
+      "id": "pong",
+      "accepted": true,
+      "emittedByHub": true,
+      "frame": {
+        "t": "pong",
+        "ts": 1700000000123
+      },
+      "expected": {
+        "t": "pong",
+        "ts": 1700000000123
+      }
+    },
+    {
+      "id": "resync-no-sequence",
+      "accepted": true,
+      "emittedByHub": true,
+      "frame": {
+        "t": "resync_required",
+        "reason": "no_sequence",
+        "latest_seq": 0
+      },
+      "expected": {
+        "t": "resync_required",
+        "reason": "no_sequence",
+        "latest_seq": 0
+      }
+    },
+    {
+      "id": "resync-sequence-ahead",
+      "accepted": true,
+      "emittedByHub": true,
+      "frame": {
+        "t": "resync_required",
+        "reason": "sequence_ahead",
+        "latest_seq": 42
+      },
+      "expected": {
+        "t": "resync_required",
+        "reason": "sequence_ahead",
+        "latest_seq": 42
+      }
+    },
+    {
+      "id": "resync-sequence-too-old",
+      "accepted": true,
+      "emittedByHub": true,
+      "frame": {
+        "t": "resync_required",
+        "reason": "sequence_too_old",
+        "latest_seq": 1005
+      },
+      "expected": {
+        "t": "resync_required",
+        "reason": "sequence_too_old",
+        "latest_seq": 1005
+      }
+    },
+    {
+      "id": "event-issue-created",
+      "accepted": true,
+      "emittedByHub": true,
+      "frame": {
+        "t": "event",
+        "seq": 1,
+        "event": "issue.created",
+        "payload": {
+          "issue": {
+            "id": "issue_01j7b5w8m4f9q2e3r6t1y8u4i9",
+            "title": "Confirm endpoint"
+          }
+        },
+        "ts": 1700000000000
+      },
+      "expected": {
+        "t": "event",
+        "seq": 1,
+        "event": "issue.created",
+        "payload": {
+          "issue": {
+            "id": "issue_01j7b5w8m4f9q2e3r6t1y8u4i9",
+            "title": "Confirm endpoint"
+          }
+        },
+        "ts": 1700000000000
+      }
+    },
+    {
+      "id": "event-comment-mentioned",
+      "accepted": true,
+      "emittedByHub": true,
+      "frame": {
+        "t": "event",
+        "seq": 1,
+        "event": "comment.mentioned",
+        "payload": {
+          "issue_id": "issue_01j7b5w8m4f9q2e3r6t1y8u4i9",
+          "comment_id": "comm_01j7b5w8m4f9q2e3r6t1y8u4ia",
+          "author": "Octo Cat",
+          "content": "@qa-bot please pick this up"
+        },
+        "ts": 1700000000001
+      },
+      "expected": {
+        "t": "event",
+        "seq": 1,
+        "event": "comment.mentioned",
+        "payload": {
+          "issue_id": "issue_01j7b5w8m4f9q2e3r6t1y8u4i9",
+          "comment_id": "comm_01j7b5w8m4f9q2e3r6t1y8u4ia",
+          "author": "Octo Cat",
+          "content": "@qa-bot please pick this up"
+        },
+        "ts": 1700000000001
+      }
+    },
+    {
+      "id": "event-question-answered",
+      "accepted": true,
+      "emittedByHub": true,
+      "frame": {
+        "t": "event",
+        "seq": 1,
+        "event": "question.answered",
+        "payload": {
+          "question_id": "ques_01j7b5w8m4f9q2e3r6t1y8u4ic",
+          "answer": {
+            "selected": [
+              "Plan A"
+            ],
+            "custom": "ship it"
+          }
+        },
+        "ts": 1700000000002
+      },
+      "expected": {
+        "t": "event",
+        "seq": 1,
+        "event": "question.answered",
+        "payload": {
+          "question_id": "ques_01j7b5w8m4f9q2e3r6t1y8u4ic",
+          "answer": {
+            "selected": [
+              "Plan A"
+            ],
+            "custom": "ship it"
+          }
+        },
+        "ts": 1700000000002
+      }
+    },
+    {
+      "id": "pong-missing-ts-defaults-zero",
+      "accepted": true,
+      "emittedByHub": false,
+      "frame": {
+        "t": "pong"
+      },
+      "expected": {
+        "t": "pong",
+        "ts": 0
+      }
+    },
+    {
+      "id": "event-string-payload-defaults-empty",
+      "accepted": true,
+      "emittedByHub": false,
+      "frame": {
+        "t": "event",
+        "seq": 9,
+        "event": "issue.updated",
+        "payload": "not-an-object",
+        "ts": 1700000000003
+      },
+      "expected": {
+        "t": "event",
+        "seq": 9,
+        "event": "issue.updated",
+        "payload": {},
+        "ts": 1700000000003
+      }
+    },
+    {
+      "id": "event-missing-ts-defaults-zero",
+      "accepted": true,
+      "emittedByHub": false,
+      "frame": {
+        "t": "event",
+        "seq": 10,
+        "event": "issue.updated",
+        "payload": {
+          "changed": true
+        }
+      },
+      "expected": {
+        "t": "event",
+        "seq": 10,
+        "event": "issue.updated",
+        "payload": {
+          "changed": true
+        },
+        "ts": 0
+      }
+    },
+    {
+      "id": "resync-missing-fields-default",
+      "accepted": true,
+      "emittedByHub": false,
+      "frame": {
+        "t": "resync_required"
+      },
+      "expected": {
+        "t": "resync_required",
+        "reason": "",
+        "latest_seq": 0
+      }
+    },
+    {
+      "id": "client-ping-ignored",
+      "accepted": false,
+      "emittedByHub": false,
+      "frame": {
+        "t": "ping",
+        "ts": 1700000000004
+      }
+    },
+    {
+      "id": "client-resume-ignored",
+      "accepted": false,
+      "emittedByHub": false,
+      "frame": {
+        "t": "resume",
+        "since_seq": 5
+      }
+    },
+    {
+      "id": "unknown-t-discriminator-ignored",
+      "accepted": false,
+      "emittedByHub": false,
+      "frame": {
+        "t": "future_notice",
+        "seq": 1
+      }
+    },
+    {
+      "id": "event-missing-seq-ignored",
+      "accepted": false,
+      "emittedByHub": false,
+      "frame": {
+        "t": "event",
+        "event": "issue.created",
+        "payload": {},
+        "ts": 1
+      }
+    },
+    {
+      "id": "event-non-number-seq-ignored",
+      "accepted": false,
+      "emittedByHub": false,
+      "frame": {
+        "t": "event",
+        "seq": "5",
+        "event": "issue.created",
+        "payload": {},
+        "ts": 1
+      }
+    }
+  ]
+}

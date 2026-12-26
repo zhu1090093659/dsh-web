@@ -1,0 +1,138 @@
+[
+  {
+    "id": "pong",
+    "result": {
+      "t": "pong",
+      "ts": 1700000000123
+    }
+  },
+  {
+    "id": "resync-no-sequence",
+    "result": {
+      "t": "resync_required",
+      "reason": "no_sequence",
+      "latest_seq": 0
+    }
+  },
+  {
+    "id": "resync-sequence-ahead",
+    "result": {
+      "t": "resync_required",
+      "reason": "sequence_ahead",
+      "latest_seq": 42
+    }
+  },
+  {
+    "id": "resync-sequence-too-old",
+    "result": {
+      "t": "resync_required",
+      "reason": "sequence_too_old",
+      "latest_seq": 1005
+    }
+  },
+  {
+    "id": "event-issue-created",
+    "result": {
+      "t": "event",
+      "seq": 1,
+      "event": "issue.created",
+      "payload": {
+        "issue": {
+          "id": "issue_01j7b5w8m4f9q2e3r6t1y8u4i9",
+          "title": "Confirm endpoint"
+        }
+      },
+      "ts": 1700000000000
+    }
+  },
+  {
+    "id": "event-comment-mentioned",
+    "result": {
+      "t": "event",
+      "seq": 1,
+      "event": "comment.mentioned",
+      "payload": {
+        "issue_id": "issue_01j7b5w8m4f9q2e3r6t1y8u4i9",
+        "comment_id": "comm_01j7b5w8m4f9q2e3r6t1y8u4ia",
+        "author": "Octo Cat",
+        "content": "@qa-bot please pick this up"
+      },
+      "ts": 1700000000001
+    }
+  },
+  {
+    "id": "event-question-answered",
+    "result": {
+      "t": "event",
+      "seq": 1,
+      "event": "question.answered",
+      "payload": {
+        "question_id": "ques_01j7b5w8m4f9q2e3r6t1y8u4ic",
+        "answer": {
+          "selected": [
+            "Plan A"
+          ],
+          "custom": "ship it"
+        }
+      },
+      "ts": 1700000000002
+    }
+  },
+  {
+    "id": "pong-missing-ts-defaults-zero",
+    "result": {
+      "t": "pong",
+      "ts": 0
+    }
+  },
+  {
+    "id": "event-string-payload-defaults-empty",
+    "result": {
+      "t": "event",
+      "seq": 9,
+      "event": "issue.updated",
+      "payload": {},
+      "ts": 1700000000003
+    }
+  },
+  {
+    "id": "event-missing-ts-defaults-zero",
+    "result": {
+      "t": "event",
+      "seq": 10,
+      "event": "issue.updated",
+      "payload": {
+        "changed": true
+      },
+      "ts": 0
+    }
+  },
+  {
+    "id": "resync-missing-fields-default",
+    "result": {
+      "t": "resync_required",
+      "reason": "",
+      "latest_seq": 0
+    }
+  },
+  {
+    "id": "client-ping-ignored",
+    "result": null
+  },
+  {
+    "id": "client-resume-ignored",
+    "result": null
+  },
+  {
+    "id": "unknown-t-discriminator-ignored",
+    "result": null
+  },
+  {
+    "id": "event-missing-seq-ignored",
+    "result": null
+  },
+  {
+    "id": "event-non-number-seq-ignored",
+    "result": null
+  }
+]

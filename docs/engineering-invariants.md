@@ -46,3 +46,5 @@
 - **修复即补属性**：每修复一类解析器、编码、状态机、锁协议、安全围栏或数值边界 bug，优先复用零外部依赖的 [shared/testing/pbt.ts](../shared/testing/pbt.ts)（固定 seed + 自动 shrinking）编写或扩充 `*-pbt.spec.ts` / `*-pbt.test.mjs`，避免仅写单点示例断言。
 - **严守测试纪律**：主仓新增 `.spec.ts` 为零基线，必须同时满足 `scripts/test-standards.mjs` 的 7 项规则（角色开头标题、`// Given` / `// When` / `// Then`、无任意 `sleep`、无 `vi.mock`/`vi.spyOn`、无纯调用次数断言、无 `toBeDefined()` 同义反复断言、不直接 spawn 本地 `sh`/`/bin/sh`，多平台细则见 [development.md](development.md#多平台开发与测试)）及 `oxlint` 规则（如 `unicorn/prefer-set-has`、`unicorn/no-new-array`、`no-control-regex`）。
 - **有限域优先穷举证明**：对小域真值表（如 loopback 判定、RFC 6455 帧头、重定向凭据剥离）、小图/树结构（如 DAG 环与深度）、双宿主锁交错协议与日历分窗，优先编写确定性穷举/BFS 模型检查或符号证明，先复现旧实现反例，再验证新实现零反例。
+- **跨语言共享 fixtures 防呆空表**：跨 TS/Go 共读的测试向量统一放 `shared/testing/fixtures/*.cases.json`，信封带 `minCases` 与唯一 `id`，TS 与 Go 测试各自断言非空与至少 N 条并由门禁保证双侧共读；命名、信封与迁移规则见 [development.md](development.md#测试与门禁)。
+- **golden 只作差分补充**：提交入库的 golden 不替代独立 oracle 与 PBT，默认逐字节比对，只允许显式环境变量在本地更新并审 diff（CI 拒绝更新），禁用 vitest `-u` 快照；规则正文见 [development.md](development.md#测试与门禁)。

@@ -58,6 +58,8 @@
 `tests/support/fake-hub.ts` 是按 `team-hub/PROTOCOL.md` 写的进程内 fake（REST 走注入的
 fetch seam，WS 走注入的 socket 工厂）。断言写在行为上：领取过滤、租约节奏、重连幂等、
 结算映射、问题生命周期、审批不认领、@ 投递、返工与两项能力缺失时的降级。
+跨语言错误信封与 server 帧测试读 `shared/testing/fixtures/*.cases.json`（Go hub 测试
+读同一份文件），差分 golden 走 `shared/testing/golden.ts` 的 `assertGolden`。
 
 ## 提交前检查
 

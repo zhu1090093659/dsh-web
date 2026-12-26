@@ -67,6 +67,10 @@ node scripts/link-profile.mjs       # 把仓内与本地卫星包链接进本机
 
 用于 bug 回归的新 PBT 建议配独立参考预言机并在同一 `it` 内写 2 条具体错误变异输出的负断言（例如先定义 `oracleMatches(got, expected)`，正属性断言为 `true` 后再断言两个变异体 `toBe(false)`），使 CI 每次运行都机器检查预言机非空泛，不必在 CI 里回放历史 commit。智能体家族的性能与删减口径见 `benchmarks/agents/README.md`，用 `pnpm bench:agents` 复现。SSH 相关基准用 `pnpm bench:ssh`（23 个场景）复现；高价值纯 CSS 视口几何场景用 `pnpm bench:ssh:css-geometry`（脚本 `benchmarks/ssh/css-geometry-properties.mjs`，自起隔离 headless Chrome 随机调试端口，不触碰 8099 服务）在独立浏览器中测量。
 
+跨语言共享测试向量统一放 `shared/testing/fixtures/`（仅测试相对导入，不进 `sync-shared` 运行时清单），命名固定为 `<kebab-domain>-<kebab-topic>.cases.json`（状态对账真值表等表格式向量同样用该后缀）。文件信封固定为 `{ "minCases": N, "cases": [{ "id": "...", ... }] }`：`minCases` 是 `>= 2` 的整数，`cases` 非空且长度 `>= minCases`，每项 `id` 为非空不重复字符串。TS 测试用 `loadFixtureCases`（`shared/testing/fixtures.ts`）并显式传入字面量下限，Go 测试用 `runtime.Caller` 定位仓根后读取同一 JSON（参照 `team-hub/go/internal/hub/helpers_test.go` 的 `migrationsDir`）；两侧测试体都必须各自断言 `cases` 非空且条数 `>= 字面量 N`，不能只信文件内的 `minCases` 自证。`team-hub` REST/WS 接口样本继续以 `team-hub/contract/*.json` 为唯一事实源（TS `dsh-task-board-team` 与 Go `team-hub/go` 共读）；协议错误信封与 server 帧跨语言向量放 `shared/testing/fixtures/`。`scripts/golden-discipline.mjs`（经 `scripts/golden-discipline.test.mjs` 随 `pnpm test:scripts` 运行）机械拦截空表、低于下限、非 `.cases.json` 命名以及只有单侧语言读取的 fixture。
+
+golden 仅作差分补充，不替代独立 oracle 与 PBT。提交入库的 golden（非 `tmpdir` 临时 golden）所在测试文件必须同时使用独立参考预言机（`oracle` 命名函数）与 `shared/testing/pbt.ts` 的 PBT（`forAll` 或 `createPrng`），并对具体错误变异输出做负断言。所有 golden 断言走 `assertGolden`（`shared/testing/golden.ts`）：默认逐字节比对，不一致时报带 `-`/`+` 行的 diff；只有显式环境变量（默认 `DSH_UPDATE_GOLDEN`，可用 `updateEnv` 指定套件专属变量）值严格为 `'1'` 或 `'true'` 时才写盘并打印 diff，其它非空值（如 `0`、`yes`）一律视为不更新；`CI` 为真值时拒绝更新。本地更新后必须审阅 `git diff` 再提交。禁止在测试里使用 `toMatchSnapshot` / `toMatchInlineSnapshot`（vitest `-u` 会静默批量重写、绕过显式环境变量审阅）或直接 `writeFileSync` 写 `.golden.` 路径（由 `scripts/golden-discipline.mjs` 在 `pnpm test:scripts` 中统一门禁）。
+
 ## 多平台开发与测试
 
 宿主可执行测试的平台（Linux、macOS、Windows）与被测远端平台是两件事：插件远端脚本的目标多是 POSIX/Linux，但跑测试的本机可能是原生 Windows Node。跨平台测试按「被测语义」选择运行方式或守卫，不用注释断言、扩大跳过范围来消红，保持 Linux CI 用例覆盖范围不变。

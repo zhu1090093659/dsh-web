@@ -894,6 +894,9 @@ All error responses adhere to a single unified JSON schema:
 | Code | HTTP Status | Description |
 | --- | --- | --- |
 | `UNAUTHORIZED` | 401 | Missing, malformed, or invalid authentication token. |
+| `INVALID_OAUTH_CODE` | 400 | Authorization code exchange failed, or the code is unknown or expired. |
+| `INVALID_PKCE` | 400 | PKCE `code_verifier` is missing or does not match the stored `code_challenge`. |
+| `INVALID_REFRESH_TOKEN` | 401 | Refresh token is unknown, revoked, or expired. |
 | `FORBIDDEN` | 403 | Caller lacks required role or permission for this operation. |
 | `NOT_FOUND` | 404 | Target resource (team, member, host, issue, question) does not exist. |
 | `ISSUE_NOT_FOUND` | 404 | Target issue does not exist. |
@@ -902,6 +905,8 @@ All error responses adhere to a single unified JSON schema:
 | `USER_NOT_FOUND` | 404 | The email has no account in the account service, so nothing was created (invite and bootstrap). |
 | `CONFLICT` | 409 | Resource state conflict (e.g. duplicate slug, question already answered). |
 | `ALREADY_MEMBER` | 409 | The invited account already holds a membership: `details.member_id` names it. |
+| `NOT_LINKED` | 409 | No member of this hub is bound to the authenticated account subject yet. |
+| `IDENTITY_TAKEN` | 409 | This account subject is already bound to another member of the team. |
 | `VALIDATION_FAILED` | 400 | Request body failed structural validation or schema constraints. |
 | `UNSUPPORTED_PROTOCOL_VERSION` | 400 | Requested protocol version major number is unsupported. |
 | `INVALID_STATE_TRANSITION` | 422 | Attempted lifecycle transition disallowed by state machine. |

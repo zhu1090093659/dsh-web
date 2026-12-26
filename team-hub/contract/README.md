@@ -6,7 +6,10 @@ sides read these files instead of restating the shapes:
 
 - the Go hub answers exactly the shapes they record;
 - the plugin's fake hub and its tests read the same files, so a change on either
-  side that is not reflected here fails a test.
+  side that is not reflected here fails a test;
+- the Go hub tests read `ws-handshake.json` and `ws-events.json` directly, while
+  cross-language error envelopes and server-frame vectors live in
+  `shared/testing/fixtures/` (see `docs/development.md`, section 测试与门禁).
 
 | File | Interface |
 | --- | --- |

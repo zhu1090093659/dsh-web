@@ -203,6 +203,16 @@ export class LeadReportMonitor {
     return this.openAsk(input).answer
   }
 
+  closeAsk(askId: string, reason: AskClosedReason = 'withdrawn'): boolean {
+    const closed = this.asks.close(askId, reason)
+    const waiter = this.#waiters.get(askId)
+    if (waiter !== undefined) {
+      this.#waiters.delete(askId)
+      waiter.fail(new UnifiedAskError('ask-not-pending', 'the unified ask was closed before answering'))
+    }
+    return closed
+  }
+
   async interceptQuestion(
     request: LeadQuestionRequest,
     next: () => Promise<LeadQuestionAnswer>,
@@ -294,7 +304,7 @@ export class LeadReportMonitor {
       state: 'working',
       runId: String(info.runId),
       ...(existing?.lastReply === undefined ? {} : { lastReply: existing.lastReply }),
-      evidenceReworks: 0,
+      evidenceReworks: existing?.evidenceReworks ?? 0,
     })
     this.#scheduleFlush(leadSessionId)
   }

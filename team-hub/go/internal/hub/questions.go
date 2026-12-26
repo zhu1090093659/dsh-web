@@ -257,7 +257,7 @@ func (h *Hub) AnswerQuestion(teamID string, actor *Principal, questionID string,
 	}
 	result, err := h.db.Exec(
 		"UPDATE questions SET status = 'answered', first_responder_member_id = ?, answer_json = ?, "+
-			"answered_at = ? WHERE id = ? AND status = 'pending' AND ask_id = ? AND ask_version = ?",
+			"answered_at = ? WHERE id = ? AND status = 'pending' AND COALESCE(ask_id, id) = ? AND COALESCE(ask_version, 1) = ?",
 		actor.Member.ID, encoded, now, questionID, question.AskID, question.AskVersion)
 	if err != nil {
 		return err

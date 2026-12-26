@@ -7,6 +7,7 @@ import type { SubagentRunEndInfo, SubagentRunInfo } from '@deepseek-ai/dsh-subag
 import { DSH_AGENTS_API_PREFIX } from '../src/protocol.ts'
 import { makeAgentsRoutes } from '../src/host/routes.ts'
 import { LeadReportMonitor, type LeadTimers } from '../src/host/lead-monitor.ts'
+import { UnifiedAskError } from '../src/core/ask.ts'
 import { evaluateEvidenceReport } from '../src/core/lead-report.ts'
 import { buildEvidenceReworkPrompt, buildLeadDigest, groupLeadThreads } from '../src/core/lead-report.ts'
 import type { AgentsHostService } from '../src/host/service.ts'
@@ -223,6 +224,49 @@ describe('Lead thread reporting and unified Ask', () => {
     expect(reworks).toHaveLength(1)
   })
 
+  it('operator sees a cold-resumed child session keep its used evidence rework budget instead of looping', () => {
+    // Given a child session that already consumed its single evidence rework and was sent back
+    const { monitor, reworks, lead, timers } = makeMonitor()
+    monitor.handleSubagentStart(startInfo('r-1', 'child-1', 'lead-1'))
+    monitor.handleSubagentEnd(endInfo('r-1', 'child-1', 'lead-1', 'Done, everything is handled.'))
+    expect(reworks).toHaveLength(1)
+    expect(monitor.groupsFor('lead-1').running.map(item => item.sessionId)).toEqual(['child-1'])
+
+    // When the host cold-restores the same child session under a new runId and the second report still lacks evidence
+    monitor.handleSubagentStart(startInfo('r-2', 'child-1', 'lead-1'))
+    monitor.handleSubagentEnd(endInfo('r-2', 'child-1', 'lead-1', 'Still handled, no sections here either.'))
+    timers.advance(8_000)
+
+    // Then no second rework is sent, the thread stays done and the Lead digest flags evidence missing
+    expect(reworks).toHaveLength(1)
+    expect(reworks[0]?.targetId).toBe('child-1')
+    const groups = monitor.groupsFor('lead-1')
+    expect(groups.running).toHaveLength(0)
+    expect(groups.completed.map(item => item.sessionId)).toEqual(['child-1'])
+    expect(groups.completed[0]?.evidence?.ok).toBe(false)
+    expect(lead.sent.at(-1)?.text ?? '').toContain('evidence missing')
+  })
+
+  it('operator gives a distinct child session its own evidence rework budget independent of an exhausted sibling', () => {
+    // Given child-1 has exhausted its evidence rework budget and remains done with missing evidence
+    const { monitor, reworks } = makeMonitor()
+    monitor.handleSubagentStart(startInfo('r-1', 'child-1', 'lead-1'))
+    monitor.handleSubagentEnd(endInfo('r-1', 'child-1', 'lead-1', 'Missing sections.'))
+    monitor.handleSubagentStart(startInfo('r-2', 'child-1', 'lead-1'))
+    monitor.handleSubagentEnd(endInfo('r-2', 'child-1', 'lead-1', 'Still missing sections.'))
+    expect(reworks.map(item => item.targetId)).toEqual(['child-1'])
+
+    // When a different child session starts and finishes with an evidence-free report
+    monitor.handleSubagentStart(startInfo('r-3', 'child-2', 'lead-1'))
+    monitor.handleSubagentEnd(endInfo('r-3', 'child-2', 'lead-1', 'Another child without evidence.'))
+
+    // Then child-2 gets its own first rework while child-1 stays done and is not re-sent
+    expect(reworks.map(item => item.targetId)).toEqual(['child-1', 'child-2'])
+    const groups = monitor.groupsFor('lead-1')
+    expect(groups.completed.map(item => item.sessionId)).toEqual(['child-1'])
+    expect(groups.running.map(item => item.sessionId)).toEqual(['child-2'])
+  })
+
   it('operator sees evidence parsing reject partial sections while accepting explicit none for unverified work', () => {
     // Given three candidate reports with different completeness
     // When each is evaluated against the three-section contract
@@ -327,6 +371,33 @@ describe('Lead thread reporting and unified Ask', () => {
     // Then the waiter resolves with that validated answer
     expect(receipt.askId).toBe(ask.askId)
     expect(await answer).toMatchObject({ askId: ask.askId, version: 1 })
+    expect(monitor.listAsks()).toHaveLength(0)
+  })
+
+  it('operator closing an open Host Ask with closeAsk rejects its waiter, removes it from listAsks and returns false on repeat', async () => {
+    // Given a Host-owned Ask opened via openAsk whose answer promise is still pending
+    const { monitor } = makeMonitor()
+    const opened = monitor.openAsk({
+      source: 'question',
+      title: 'Confirm budget change',
+      questions: [{ id: 'b1', question: 'Raise budget?', options: [{ label: 'Approve' }] }],
+    })
+    const outcome = opened.answer.then(
+      () => 'resolved',
+      (error: unknown) => error,
+    )
+    expect(monitor.listAsks().map(ask => ask.askId)).toEqual([opened.ask.askId])
+
+    // When closeAsk is called once with the default reason and then called again for the same askId
+    const firstClosed = monitor.closeAsk(opened.ask.askId)
+    const secondClosed = monitor.closeAsk(opened.ask.askId)
+    const settled = await outcome
+
+    // Then the waiter rejects with ask-not-pending, the ask is no longer listed and the second close reports false
+    expect(firstClosed).toBe(true)
+    expect(secondClosed).toBe(false)
+    expect(settled).toBeInstanceOf(UnifiedAskError)
+    expect((settled as UnifiedAskError).code).toBe('ask-not-pending')
     expect(monitor.listAsks()).toHaveLength(0)
   })
 

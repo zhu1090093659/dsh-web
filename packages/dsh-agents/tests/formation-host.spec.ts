@@ -79,6 +79,7 @@ function makeHarness(overrides: { usage?: FormationUsageFace } = {}) {
   const agentsMap = new Map<string, ReturnType<typeof makeFakeAgent>>()
   const lead = makeFakeAgent('lead-session-1', 'idle')
   agentsMap.set('lead-session-1', lead)
+  const openedAsks: Array<{ askId: string; answer: Promise<unknown> }> = []
   const monitor = new LeadReportMonitor({
     agents: () => ({ get: (id: string) => agentsMap.get(id)?.agent }),
     timers: noopTimers,
@@ -89,8 +90,12 @@ function makeHarness(overrides: { usage?: FormationUsageFace } = {}) {
     now: () => 1_700_000_000_000 + (++seq) * 10,
     idFactory: () => 'op-fixed-' + String(++seq),
     asks: {
-      openAsk: input => monitor.openAsk(input),
-      closeAsk: (askId, reason) => monitor.asks.close(askId, reason),
+      openAsk: (input) => {
+        const opened = monitor.openAsk(input)
+        openedAsks.push({ askId: opened.ask.askId, answer: opened.answer })
+        return opened
+      },
+      closeAsk: (askId, reason) => monitor.closeAsk(askId, reason),
     },
     ...(overrides.usage === undefined ? {} : { usage: () => overrides.usage }),
     messenger: createHostSessionMessenger({
@@ -102,6 +107,7 @@ function makeHarness(overrides: { usage?: FormationUsageFace } = {}) {
     service,
     monitor,
     lead,
+    openedAsks,
     startInput(overrides: Record<string, unknown> = {}): FormationStartInput {
       const base = gateFormationStartBody({
         formation: 'cover',
@@ -192,6 +198,39 @@ describe('briefing human confirmation gate', () => {
       expect(live.service.getView(started.operation.id).phase).toBe('ended')
       expect(live.lead.texts()).toContain('declined the formation briefing')
       expect(() => live.service.step({ operationId: started.operation.id, action: 'start', slotKeys: ['engineer-1'] })).toThrow()
+    } finally {
+      live.dispose()
+    }
+  })
+
+  it('operator ending a briefing operation withdraws its pending briefing Ask and settles its waiter without changing ended', async () => {
+    // Given a briefing-phase operation whose briefing Unified Ask is still unanswered on the real monitor
+    const live = makeHarness()
+    try {
+      const started = live.service.start(live.startInput(), { leadSessionId: 'lead-session-1' })
+      expect(started.operation.phase).toBe('briefing')
+      const askId = started.askId as string
+      expect(live.monitor.listAsks().map(ask => ask.askId)).toEqual([askId])
+      const opened = live.openedAsks.find(item => item.askId === askId)
+      if (opened === undefined) throw new Error('missing tracked briefing ask')
+      const askOutcome = opened.answer.then(
+        () => 'resolved',
+        (error: unknown) => error,
+      )
+
+      // When the operator ends the operation before any answer arrives and whenIdle drains all microtasks
+      const ended = live.service.step({ operationId: started.operation.id, action: 'end' })
+      await live.service.whenIdle()
+      const outcome = await askOutcome
+
+      // Then the waiter promise rejects with ask-not-pending and the late rejection handler leaves the operation ended
+      expect(ended.operation.phase).toBe('ended')
+      expect(outcome).toBeInstanceOf(UnifiedAskError)
+      expect((outcome as UnifiedAskError).code).toBe('ask-not-pending')
+      const view = live.service.getView(started.operation.id)
+      expect(view.phase).toBe('ended')
+      expect(view.briefingAskId).toBeUndefined()
+      expect(live.monitor.listAsks()).toHaveLength(0)
     } finally {
       live.dispose()
     }
@@ -385,7 +424,7 @@ describe('budget integration with dsh-usage face', () => {
         dir: storeDir,
         asks: {
           openAsk: input => live.monitor.openAsk(input),
-          closeAsk: (askId, reason) => live.monitor.asks.close(askId, reason),
+          closeAsk: (askId, reason) => live.monitor.closeAsk(askId, reason),
         },
         usage: () => feed,
         resolveWorkspaceRoot: () => ws,

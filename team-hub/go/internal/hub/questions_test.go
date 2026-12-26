@@ -391,3 +391,54 @@ func TestQuestionAskIdentityAndVersionAreChecked(t *testing.T) {
 		}
 	}
 }
+
+func TestAnswerQuestionAcceptsLegacyNullAskColumns(t *testing.T) {
+	fixture := newQuestionFixture(t)
+	questionID := "ques_legacy_null_ask_identity"
+	now := time.Now().UnixMilli()
+	_, err := fixture.server.hub.DB().Exec(
+		`INSERT INTO questions (id, team_id, issue_id, host_id, agent_id, question_text,
+				options_json, multi_select, ask_id, ask_version, status, first_responder_member_id, answer_json, answered_at,
+				created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, NULL, 0, NULL, NULL, 'pending', NULL, NULL, NULL, ?, ?)`,
+		questionID, fixture.team.teamID, fixture.issueID, fixture.host.hostID,
+		stringField(fixture.host.agents[0], "id"), "Legacy binary inserted NULL ask columns?",
+		now, now+QuestionTTLMS)
+	if err != nil {
+		t.Fatalf("insert legacy NULL ask question: %v", err)
+	}
+	loaded, err := fixture.server.hub.FindQuestion(fixture.team.teamID, questionID)
+	if err != nil {
+		t.Fatalf("find legacy NULL ask question: %v", err)
+	}
+	if loaded.AskID != questionID || loaded.AskVersion != 1 {
+		t.Fatalf("normalized default ask identity: %+v", loaded)
+	}
+	answerPath := "/api/v1/teams/" + fixture.team.teamID + "/questions/" + questionID + "/answer"
+
+	stale := fixture.server.api("POST", answerPath, apiOptions{
+		token: fixture.team.admin.accessToken,
+		body:  map[string]any{"custom": "yes", "ask_id": questionID, "ask_version": float64(2)},
+	})
+	if stale.status != http.StatusConflict || errorCode(stale.body) != string(CodeQuestionStale) {
+		t.Fatalf("wrong version on NULL ask row: %d %s", stale.status, stale.text)
+	}
+	if status, _ := one[string](fixture.server, "SELECT status FROM questions WHERE id = ?", questionID); status != "pending" {
+		t.Fatalf("stale answer changed NULL ask row status: %s", status)
+	}
+
+	answered := fixture.server.api("POST", answerPath, apiOptions{
+		token: fixture.team.admin.accessToken,
+		body:  map[string]any{"custom": "ship the compatible build"},
+	})
+	if answered.status != http.StatusOK || answered.body["ok"] != true {
+		t.Fatalf("default identity answer on NULL ask row: %d %s", answered.status, answered.text)
+	}
+
+	repeat := fixture.server.api("POST", answerPath, apiOptions{
+		token: fixture.team.admin.accessToken,
+		body:  map[string]any{"custom": "ship it again"},
+	})
+	if repeat.status != http.StatusConflict || errorCode(repeat.body) != string(CodeQuestionAnswered) {
+		t.Fatalf("repeat answer on NULL ask row: %d %s", repeat.status, repeat.text)
+	}
+}

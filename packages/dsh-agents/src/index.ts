@@ -388,7 +388,7 @@ export function apply(ctx: Context, config?: Config): void {
         dir: agentsHomeDirectory(),
         asks: {
           openAsk: input => leadMonitor.openAsk(input),
-          closeAsk: (askId, reason) => leadMonitor.asks.close(askId, reason),
+          closeAsk: (askId, reason) => leadMonitor.closeAsk(askId, reason),
         },
         usage: () => {
           const face = readService<FormationUsageFace>(ctx, 'dshUsage', false)

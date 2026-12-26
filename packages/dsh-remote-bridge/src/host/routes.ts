@@ -30,7 +30,7 @@ function writeJson(res: ServerResponse, status: number, body: unknown): void {
 
 const DIAL_SCHEME: Readonly<Record<string, string>> = { 'https://': 'wss://', 'http://': 'ws://' }
 
-export function pairingDialUrlOf(origin: string, token: string): string {
+export function pairingDialUrlOf(origin: string, token: string, options: { readonly fragmentToken?: boolean } = {}): string {
   const base = origin.replace(/\/+$/, '')
   let dial = base
   for (const [scheme, socket] of Object.entries(DIAL_SCHEME)) {
@@ -39,7 +39,9 @@ export function pairingDialUrlOf(origin: string, token: string): string {
       break
     }
   }
-  return dial + WS_PATH + '?token=' + token
+  return options.fragmentToken === true
+    ? dial + WS_PATH + '#token=' + token
+    : dial + WS_PATH + '?token=' + token
 }
 
 export function makePairTokenHandler(deps: PairTokenRouteDeps): WebRoute['handler'] {
@@ -59,7 +61,6 @@ export function makePairTokenHandler(deps: PairTokenRouteDeps): WebRoute['handle
     } catch {
     }
     const ticket = deps.pairing.issueToken()
-    // Carry the token in the query because share-sheet handshakes cannot set an Authorization header.
     const host = req.headers.host ?? '127.0.0.1'
     const url = `ws://${host}${WS_PATH}?token=${ticket.value}`
 
@@ -74,9 +75,11 @@ export function makePairTokenHandler(deps: PairTokenRouteDeps): WebRoute['handle
       ...(deps.realtime === undefined ? {} : { realtime: deps.realtime }),
       ...(deps.lan === undefined ? {} : { lan: deps.lan }),
     })))()
+    const onLan = discovered !== undefined && isLanOrigin(discovered.origin, discovered.source)
+    // Loopback and LAN links keep ?token= for share-sheet clients without an Authorization header; public origins use the fragment so no intermediary receives it.
     const pairingUrl = discovered === undefined
       ? undefined
-      : pairingDialUrlOf(discovered.origin, ticket.value)
+      : pairingDialUrlOf(discovered.origin, ticket.value, { fragmentToken: !onLan })
     // Never log a public hostname or LAN literal beside the one-shot token.
 
 
@@ -84,9 +87,7 @@ export function makePairTokenHandler(deps: PairTokenRouteDeps): WebRoute['handle
 
 
 
-    const phone = discovered === undefined
-      ? ''
-      : ` (phone: ${isLanOrigin(discovered.origin, discovered.source) ? 'lan' : 'public'})`
+    const phone = discovered === undefined ? '' : ` (phone: ${onLan ? 'lan' : 'public'})`
     deps.log(`pair a device with ${url}${phone}`)
     writeJson(res, 200, {
       token: ticket.value,

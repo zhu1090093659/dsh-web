@@ -16,7 +16,7 @@ import { JobRoster, type JobRegistryFace } from './core/jobs.ts'
 import { ModelEffortPreferences } from './core/model-efforts.ts'
 import { BridgeHub } from './core/hub.ts'
 import { createOwnerPeer } from './core/owner-peer.ts'
-import { PairingService, createAeadSecretResolver } from './core/pairing.ts'
+import { PairingService, createAeadSecretLookup, createAeadSecretResolver } from './core/pairing.ts'
 import { LiveActivityNotifier } from './core/liveactivity.ts'
 import { PushNotifier, type PushRoute } from './core/push.ts'
 import { QuestionClaims } from './core/questions.ts'
@@ -98,7 +98,7 @@ import {
 } from './host/relay-secondary.ts'
 import { TunnelManager, type TunnelPhase } from './host/tunnel.ts'
 import { tunnelPlanOf, type TunnelPlan } from './host/tunnel-plan.ts'
-import { isWebSocketUpgrade, presentedTokenOf, readSecWebSocketKey, refuseUpgrade, serveUpgrade } from './host/websocket.ts'
+import { hasQueryToken, isWebSocketUpgrade, presentedTokenOf, readSecWebSocketKey, refuseUpgrade, serveUpgrade } from './host/websocket.ts'
 
 export const name = 'remote-bridge'
 
@@ -135,11 +135,36 @@ function makeUpgradeHandler(hub: BridgeHub, roster: DeviceRoster, log: (message:
       refuseUpgrade(socket, 400, 'Bad Request')
       return
     }
+    const publicIngress = isUntrustedRelayOrigin(edgeOriginOfHeaders(req.headers))
+    if (publicIngress && hasQueryToken(req.url)) {
+      refuseUpgrade(socket, 403, 'Forbidden')
+      return
+    }
     try {
       await roster.load()
     } catch (error) {
       log(`could not read the device roster: ${String(error)}`)
       refuseUpgrade(socket, 503, 'Service Unavailable')
+      return
+    }
+    if (publicIngress) {
+      const lookup = createAeadSecretLookup(pairing, roster)
+      let deviceId: string | undefined
+      serveUpgrade({
+        socket,
+        secWebSocketKey: key,
+        head,
+        hub,
+        aead: {
+          required: true,
+          resolveSecret: (rid) => {
+            const match = lookup(rid)
+            if (match?.deviceId !== undefined) deviceId = match.deviceId
+            return match?.secret
+          },
+        },
+        resolveAeadAuth: () => (deviceId === undefined ? undefined : { deviceId }),
+      })
       return
     }
     const token = presentedTokenOf(req)
@@ -152,7 +177,7 @@ function makeUpgradeHandler(hub: BridgeHub, roster: DeviceRoster, log: (message:
       hub,
       ...(auth === undefined ? {} : { auth }),
       aead: {
-        required: isUntrustedRelayOrigin(edgeOriginOfHeaders(req.headers)),
+        required: false,
         resolveSecret: createAeadSecretResolver(pairing, roster),
       },
     })

@@ -2,7 +2,7 @@
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import type { BridgeTransport, ConnectionAuth } from '../core/connection.ts'
-import { AeadSession, MAX_FRAME_BYTES, outboundPayloadOf } from '../core/envelope.ts'
+import { AeadSession, CLOSE_AEAD_POLICY, MAX_FRAME_BYTES, outboundPayloadOf } from '../core/envelope.ts'
 import type { BridgeHub } from '../core/hub.ts'
 import {
   CLOSE_PROTOCOL_ERROR,
@@ -57,6 +57,15 @@ export function queryTokenOf(requestUrl: string | undefined): string | undefined
   return value === null || value === '' ? undefined : value
 }
 
+export function hasQueryToken(requestUrl: string | undefined): boolean {
+  if (requestUrl === undefined || requestUrl === '') return false
+  try {
+    return new URL(requestUrl, 'http://127.0.0.1').searchParams.has('token')
+  } catch {
+    return true
+  }
+}
+
 export function presentedTokenOf(req: IncomingMessage): string | undefined {
   return bearerTokenOf(req) ?? queryTokenOf(req.url)
 }
@@ -94,18 +103,17 @@ export interface WebSocketAeadOptions {
   readonly resolveSecret: (rid: string) => string | undefined
 }
 
+export const AEAD_HANDSHAKE_TIMEOUT_MS = 10_000
+
 export interface UpgradeHandoff {
-
   readonly socket: Duplex
-
   readonly secWebSocketKey: string
-
   readonly head: Buffer
   readonly hub: BridgeHub
-
   readonly auth?: ConnectionAuth
-
   readonly aead?: WebSocketAeadOptions
+  readonly resolveAeadAuth?: () => ConnectionAuth | undefined
+  readonly aeadHandshakeTimeoutMs?: number
 }
 
 
@@ -121,13 +129,37 @@ export interface UpgradeHandoff {
 
 
 export function serveUpgrade(handoff: UpgradeHandoff): WebSocketCarrier {
-  const { socket, secWebSocketKey, head, hub, auth } = handoff
+  const { socket, secWebSocketKey, head, hub } = handoff
   stopNagleDelay(socket)
   const carrier = new WebSocketCarrier(socket, handoff.aead === undefined ? {} : { aead: handoff.aead })
+  let connection: ReturnType<BridgeHub['attach']> | undefined
+  let attached = false
+  let handshakeTimer: ReturnType<typeof setTimeout> | undefined
+  const clearHandshakeTimer = (): void => {
+    if (handshakeTimer !== undefined) clearTimeout(handshakeTimer)
+    handshakeTimer = undefined
+  }
+  const attach = (auth?: ConnectionAuth): void => {
+    if (attached || carrier.closed) return
+    attached = true
+    clearHandshakeTimer()
+    connection = hub.attach(carrier, auth)
+    carrier.onMessage(text => { void connection?.handleText(text) })
+  }
+  carrier.onClose(() => {
+    clearHandshakeTimer()
+    if (connection !== undefined) hub.detach(connection)
+  })
   carrier.handshake(secWebSocketKey)
-  const connection = hub.attach(carrier, auth)
-  carrier.onMessage(text => { void connection.handleText(text) })
-  carrier.onClose(() => { hub.detach(connection) })
+  if (handoff.resolveAeadAuth !== undefined && handoff.aead !== undefined) {
+    carrier.onAeadReady(() => { attach(handoff.resolveAeadAuth?.()) })
+    handshakeTimer = setTimeout(() => {
+      if (connection === undefined) carrier.close(CLOSE_AEAD_POLICY, 'AEAD handshake timed out')
+    }, handoff.aeadHandshakeTimeoutMs ?? AEAD_HANDSHAKE_TIMEOUT_MS)
+    handshakeTimer.unref()
+  } else {
+    attach(handoff.auth)
+  }
   if (head.length > 0) carrier.feed(head)
   return carrier
 }
@@ -152,6 +184,7 @@ export class WebSocketCarrier implements BridgeTransport {
   #closed = false
   #onMessage: ((text: string) => void) | undefined
   #onClose: (() => void) | undefined
+  #onAeadReady: (() => void) | undefined
 
   #deflate = false
 
@@ -179,6 +212,11 @@ export class WebSocketCarrier implements BridgeTransport {
         sendPlaintext: text => { this.#writePlaintext(text) },
         onPlaintext: text => { this.#receivePlaintext(text) },
         onClose: (code, reason) => { this.close(code, reason) },
+        onReady: () => {
+          const handler = this.#onAeadReady
+          this.#onAeadReady = undefined
+          handler?.()
+        },
       })
     }
   }
@@ -214,6 +252,14 @@ export class WebSocketCarrier implements BridgeTransport {
 
   onClose(handler: () => void): void {
     this.#onClose = handler
+  }
+
+  onAeadReady(handler: () => void): void {
+    if (this.#aead?.ready === true) {
+      handler()
+      return
+    }
+    this.#onAeadReady = handler
   }
 
 

@@ -194,6 +194,19 @@ export class DeviceRoster {
     return [...this.#devices.values()].map(row => row.tokenHash)
   }
 
+  deviceForTokenHash(hash: string): DeviceRecord | undefined {
+    if (!SHA256_HEX_RE.test(hash)) return undefined
+    const target = Buffer.from(hash, 'hex')
+    let matched: StoredDevice | undefined
+    for (const row of this.#devices.values()) {
+      const equal = SHA256_HEX_RE.test(row.tokenHash) && timingSafeEqual(Buffer.from(row.tokenHash, 'hex'), target)
+      if (equal) matched = row
+    }
+    if (matched === undefined) return undefined
+    const { tokenHash: _ignored, ...record } = matched
+    return record
+  }
+
   authenticate(token: string): DeviceRecord | undefined {
     if (token === '') return undefined
     // Compare every stored hash in constant time so the scan does not reveal which row matched.

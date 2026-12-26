@@ -31,7 +31,7 @@ describe('protocol v1 pairing code read', () => {
 
   it('operator on a host that knows its public origin gets the one-scan code', async () => {
     // Given a body that also names the origin a phone should dial
-    const pairingUrl = 'wss://abc.dsh-market.com/ios/v1?token=Zm9vYmFy'
+    const pairingUrl = 'wss://abc.dsh-market.com/ios/v1#token=Zm9vYmFy'
     const transport = answering(200, {
       token: 'Zm9vYmFy',
       expiresAt: 1_760_000_030_000,
@@ -55,7 +55,7 @@ describe('protocol v1 pairing code read', () => {
 
   it('operator on a host that named its address by configuration gets the same one-scan code', async () => {
     // Given a body whose origin came from the configured public base
-    const pairingUrl = 'wss://relay.example/ios/v1?token=Zm9vYmFy'
+    const pairingUrl = 'wss://relay.example/ios/v1#token=Zm9vYmFy'
     const transport = answering(200, {
       token: 'Zm9vYmFy',
       expiresAt: 1_760_000_030_000,
@@ -83,7 +83,7 @@ describe('protocol v1 pairing code read', () => {
       expiresAt: 1_760_000_030_000,
       origin: 'wss://abc.dsh-market.com',
       originSource: 'registry',
-      pairingUrl: 'wss://abc.dsh-market.com/ios/v1?token=Zm9vYmFy',
+      pairingUrl: 'wss://abc.dsh-market.com/ios/v1#token=Zm9vYmFy',
     })
     // When the panel reads it
     const outcome = await readPairToken({ fetchImpl: transport })
@@ -94,7 +94,7 @@ describe('protocol v1 pairing code read', () => {
       expiresAt: 1_760_000_030_000,
       origin: 'wss://abc.dsh-market.com',
       originSource: null,
-      pairingUrl: 'wss://abc.dsh-market.com/ios/v1?token=Zm9vYmFy',
+      pairingUrl: 'wss://abc.dsh-market.com/ios/v1#token=Zm9vYmFy',
     })
   })
 

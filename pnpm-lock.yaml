@@ -1159,6 +1159,9 @@ importers:
       '@deepseek-ai/dsh-client-store':
         specifier: 0.4.0-alpha.2
         version: 0.4.0-alpha.2(@deepseek-ai/cordis@4.2.2-alpha.4)(@types/react@19.3.3)(react@19.3.1)
+      '@deepseek-ai/dsh-client-ui-conversation':
+        specifier: ^0.4.0-alpha.2
+        version: 0.4.0-alpha.2(@deepseek-ai/cordis@4.2.2-alpha.4)
       '@deepseek-ai/dsh-client-ui-layout':
         specifier: ^0.4.0-alpha.2
         version: 0.4.0-alpha.2(@deepseek-ai/cordis@4.2.2-alpha.4)

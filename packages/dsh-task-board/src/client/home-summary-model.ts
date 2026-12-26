@@ -33,7 +33,8 @@ export interface HomeSummaryInput {
 }
 
 export function isHomeBaseTask(task: TaskRecord, visibility: readonly TaskBoardVisibilityPredicate[] = []): boolean {
-  if (task.archivedAt !== undefined || task.hidden === true) return false
+  // Matches the board default hideSubtasks view so home counts match default board columns.
+  if (task.archivedAt !== undefined || task.hidden === true || task.parentId !== undefined) return false
   return visibility.every(predicate => predicate(task))
 }
 

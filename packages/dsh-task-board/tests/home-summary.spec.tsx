@@ -136,12 +136,13 @@ describe('home summary pure selection model', () => {
     expect(picked).toMatchObject({ totalActive: 11, remainingCount: 0 })
   })
 
-  it('user never sees done, archived, hidden or visibility-filtered tasks in active rows or base counts', () => {
-    // Given a mix of done, archived, hidden, predicate-blocked and active tasks
+  it('user never sees done, archived, hidden, subtask or visibility-filtered tasks in active rows or base counts', () => {
+    // Given a mix of done, archived, hidden, subtask, predicate-blocked and active tasks
     const tasks = [
       task('done-needs-you', { status: 'done', needsYou: true }),
       task('archived', { status: 'running', archivedAt: NOW + 10 }),
       task('hidden', { status: 'todo', hidden: true }),
+      task('subtask-todo', { status: 'todo', parentId: 'keep-running' }),
       task('filtered', { status: 'running', workspaceId: 'ws-blocked' }),
       task('keep-running', { status: 'running' }),
       task('keep-failed', { status: 'failed' }),

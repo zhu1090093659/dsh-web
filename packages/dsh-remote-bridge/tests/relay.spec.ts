@@ -145,7 +145,6 @@ describe('relay: which road the channel stands on', () => {
       targets: () => [relayAddress()],
       sender: local.sender,
       mode: route,
-      titles: () => '重构推送通道',
       now: () => 1_000,
     })
     push.notify('turn-end', 's-1')
@@ -156,7 +155,7 @@ describe('relay: which road the channel stands on', () => {
     expect(push.mode).toBe('direct')
     expect(local.sent).toHaveLength(1)
     expect(centre.requests).toHaveLength(0)
-    expect(await relay.send(relayAddress(), { aps: { alert: { title: 'x', body: 'y' }, sound: 'default' }, s: 's-1', st: 'turn-end', url: 'whale://session/s-1' })).toEqual({ ok: true, status: 200 })
+    expect(await relay.send(relayAddress(), { aps: { alert: { title: 'x' }, sound: 'default' }, s: 's-1', st: 'turn-end', url: 'whale://session/s-1' })).toEqual({ ok: true, status: 200 })
     expect(centre.requests).toHaveLength(1)
   })
 
@@ -168,7 +167,6 @@ describe('relay: which road the channel stands on', () => {
       sender: new RelaySender({ url: 'https://relay.test', fetch: centre.fetch }),
       mode: pushRouteOf(false, true),
       available: () => true,
-      titles: () => '重构推送通道',
       now: () => 1_000,
     })
     push.noteSessions([{ id: 's-1', cwd: '/Users/zcl/code/dsh-web' }])
@@ -183,10 +181,11 @@ describe('relay: which road the channel stands on', () => {
     expect(centre.requests[0]?.body).toEqual({
       event: 'question',
       sessionId: 's-1',
-      title: '重构推送通道',
-      workspace: 'dsh-web',
     })
-    expect(Object.keys(centre.requests[0]?.body ?? {}).sort()).toEqual(['event', 'sessionId', 'title', 'workspace'])
+    expect(Object.keys(centre.requests[0]?.body ?? {}).sort()).toEqual(['event', 'sessionId'])
+    const rawBody = JSON.stringify(centre.requests[0]?.body)
+    expect(rawBody).not.toContain('重构推送通道')
+    expect(rawBody).not.toContain('dsh-web')
   })
 
   it('operator holds neither a key nor a relay token and the channel is off', async () => {
@@ -236,19 +235,22 @@ describe('relay: which road the channel stands on', () => {
 })
 
 describe('relay: the bodies the frozen contract names', () => {
-  it('operator reads the notification body and it carries no session content', () => {
-    // Given a notification built exactly as the direct path builds one
-    const notification: PushNotification = {
-      aps: { alert: { title: '回合结束', body: '回合结束' }, sound: 'default' },
+  it('operator reads the notification body and it carries only event kind and session id', () => {
+    // Given a notification whose alert title still carried legacy text
+    const notification = {
+      aps: { alert: { title: '机密标题' }, sound: 'default' as const },
+      w: 'secret-workspace',
       s: 's-1',
-      st: 'turn-end',
+      st: 'approval' as const,
       url: 'whale://session/s-1',
     }
     // When it is turned into the relay's body
     const body = buildRelayNotification(notification)
-    // Then only the four fields the contract names cross, and the deep link does not
-    expect(body).toEqual({ event: 'turn-end', sessionId: 's-1', title: '回合结束' })
-    expect(Object.keys(body).sort()).toEqual(['event', 'sessionId', 'title'])
+    // Then only the event kind and session id cross to the relay and neither title nor workspace does
+    expect(body).toEqual({ event: 'approval', sessionId: 's-1' })
+    expect(Object.keys(body).sort()).toEqual(['event', 'sessionId'])
+    expect(JSON.stringify(body)).not.toContain('机密标题')
+    expect(JSON.stringify(body)).not.toContain('secret-workspace')
   })
 
   it('operator reads the card body and the content state crosses verbatim', () => {
@@ -323,7 +325,7 @@ describe('relay: a centre that refuses', () => {
     const { sender } = senderOver(() => ({ status: 401, body: JSON.stringify({ ok: false, code: 'unauthorized' }) }))
     // When one delivery is attempted
     const result = await sender.send(relayAddress(), {
-      aps: { alert: { title: 'x', body: 'y' }, sound: 'default' },
+      aps: { alert: { title: 'x' }, sound: 'default' },
       s: 's-1',
       st: 'question',
       url: 'whale://session/s-1',
@@ -338,7 +340,7 @@ describe('relay: a centre that refuses', () => {
     const timeout = senderOver(() => new Error('The operation was aborted due to timeout'))
     const garbage = senderOver(() => ({ status: 200, body: 'not json' }))
     const delivery: PushNotification = {
-      aps: { alert: { title: 'x', body: 'y' }, sound: 'default' },
+      aps: { alert: { title: 'x' }, sound: 'default' },
       s: 's-1',
       st: 'approval' as const,
       url: 'whale://session/s-1',
@@ -362,7 +364,7 @@ describe('relay: a centre that refuses', () => {
     const { centre, sender } = senderOver(() => ({ status: 200, body: JSON.stringify({ ok: true, delivered: 1 }) }))
     // When a delivery is attempted for it
     const result = await sender.send({ ...relayAddress(), relayToken: undefined }, {
-      aps: { alert: { title: 'x', body: 'y' }, sound: 'default' },
+      aps: { alert: { title: 'x' }, sound: 'default' },
       s: 's-1',
       st: 'turn-end',
       url: 'whale://session/s-1',
@@ -378,7 +380,7 @@ describe('relay: a centre that refuses', () => {
     // When one delivery is attempted for that row
     // Then the failure is the honest answer
     expect(await sender.send(relayAddress(), {
-      aps: { alert: { title: 'x', body: 'y' }, sound: 'default' },
+      aps: { alert: { title: 'x' }, sound: 'default' },
       s: 's-1',
       st: 'turn-end',
       url: 'whale://session/s-1',

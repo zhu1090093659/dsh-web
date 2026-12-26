@@ -16,8 +16,6 @@ export function relayUrlFromEnv(env: NodeJS.ProcessEnv = process.env): string {
 export interface RelayNotificationRequest {
   readonly event: PushNotification['st']
   readonly sessionId: string
-  readonly title?: string
-  readonly workspace?: string
 }
 
 export interface RelayLiveActivityRequest {
@@ -33,8 +31,6 @@ export function buildRelayNotification(notification: PushNotification): RelayNot
   return {
     event: notification.st,
     sessionId: notification.s,
-    title: notification.aps.alert.title,
-    ...(notification.w === undefined || notification.w === '' ? {} : { workspace: notification.w }),
   }
 }
 

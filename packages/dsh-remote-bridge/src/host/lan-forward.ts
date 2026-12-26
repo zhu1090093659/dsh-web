@@ -3,6 +3,7 @@
 import { createServer, request as httpRequest, type ClientRequest, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { connect } from 'node:net'
 import type { Duplex } from 'node:stream'
+import { EDGE_ORIGIN_HEADER, EDGE_TOKEN_HEADER, edgeMarkerHeaders } from './edge-origin.ts'
 
 export const FORWARD_UPSTREAM_HOST = '127.0.0.1'
 
@@ -19,7 +20,15 @@ const HOP_BY_HOP = new Set([
 ])
 
 // Discard client-supplied forwarding headers so a LAN client cannot claim to be the desktop.
-const REWRITTEN = new Set(['host', 'x-forwarded-for', 'x-forwarded-proto', 'x-forwarded-host', 'cf-connecting-ip'])
+const REWRITTEN = new Set([
+  'host',
+  'x-forwarded-for',
+  'x-forwarded-proto',
+  'x-forwarded-host',
+  'cf-connecting-ip',
+  EDGE_TOKEN_HEADER,
+  EDGE_ORIGIN_HEADER,
+])
 
 export interface LanForwardState {
   listening: boolean
@@ -66,6 +75,7 @@ export function forwardedHeaders(
   headers.host = authority
   if (clientAddress !== undefined && clientAddress !== '') headers['x-forwarded-for'] = clientAddress
   headers['x-forwarded-proto'] = 'http'
+  Object.assign(headers, edgeMarkerHeaders('lan'))
   return headers
 }
 
@@ -94,6 +104,7 @@ export function forwardedHandshake(
   lines.push(`Host: ${authority}`)
   if (clientAddress !== undefined && clientAddress !== '') lines.push(`X-Forwarded-For: ${clientAddress}`)
   lines.push('X-Forwarded-Proto: http')
+  for (const [name, value] of Object.entries(edgeMarkerHeaders('lan'))) lines.push(`${name}: ${value}`)
   return `${lines.join('\r\n')}\r\n\r\n`
 }
 

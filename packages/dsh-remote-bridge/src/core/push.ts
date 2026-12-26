@@ -1,5 +1,4 @@
 
-import { basename } from 'node:path'
 
 export type PushEvent = 'turn-end' | 'turn-error' | 'question' | 'approval'
 
@@ -8,16 +7,9 @@ export type PushRoute = 'direct' | 'relay' | 'off'
 export const PUSH_DEDUPE_MS = 30_000
 export const PUSH_SESSION_INTERVAL_MS = 10_000
 export const PUSH_GLOBAL_PER_MINUTE = 30
-export const PUSH_WORKSPACE_LIMIT = 512
 export const PUSH_DEEP_LINK_PREFIX = 'whale://session/'
 export const PUSH_APPROVAL_CATEGORY = 'dev.dsh.Whale.category.approval'
-
-const PUSH_BODY: Readonly<Record<PushEvent, string>> = {
-  'turn-end': '回合结束',
-  'turn-error': '回合异常结束',
-  question: '有待回答的问题',
-  approval: '有待确认的审批',
-}
+export const PUSH_ALERT_TITLE = 'DSH'
 
 export interface PushAddress {
   readonly deviceToken: string
@@ -29,11 +21,10 @@ export interface PushAddress {
 
 export interface PushNotification {
   readonly aps: {
-    readonly alert: { readonly title: string; readonly body: string }
+    readonly alert: { readonly title: string }
     readonly sound: 'default'
     readonly category?: string
   }
-  readonly w?: string
   readonly s: string
   readonly st: PushEvent
   readonly url: string
@@ -70,17 +61,11 @@ export interface PushSender {
   send(target: PushAddress, notification: PushNotification): Promise<PushSendResult>
 }
 
-export interface PushLabels {
-  readonly title?: string
-  readonly workspace?: string
-}
-
 export interface PushNotifierOptions {
   readonly targets: () => readonly PushAddress[]
   readonly sender?: PushSender
   readonly available?: () => boolean
   readonly mode?: PushRoute
-  readonly titles?: (sessionId: string) => string | undefined
   readonly now?: () => number
   readonly log?: (message: string) => void
   readonly dedupeMs?: number
@@ -88,15 +73,13 @@ export interface PushNotifierOptions {
   readonly globalPerMinute?: number
 }
 
-export function buildPushNotification(event: PushEvent, sessionId: string, labels: PushLabels = {}): PushNotification {
-  const named = labels.title !== undefined && labels.title !== ''
+export function buildPushNotification(event: PushEvent, sessionId: string): PushNotification {
   return {
     aps: {
-      alert: { title: named ? labels.title as string : PUSH_BODY[event], body: PUSH_BODY[event] },
+      alert: { title: PUSH_ALERT_TITLE },
       sound: 'default',
       ...(event === 'approval' ? { category: PUSH_APPROVAL_CATEGORY } : {}),
     },
-    ...(labels.workspace === undefined || labels.workspace === '' ? {} : { w: labels.workspace }),
     s: sessionId,
     st: event,
     url: `${PUSH_DEEP_LINK_PREFIX}${sessionId}`,
@@ -152,8 +135,6 @@ export class PushNotifier {
 
   #recent: number[] = []
 
-  readonly #workspaces = new Map<string, string>()
-
   constructor(options: PushNotifierOptions) {
     this.#options = options
     this.#now = options.now ?? (() => Date.now())
@@ -198,21 +179,8 @@ export class PushNotifier {
 
 
 
-  noteSessions(rows: readonly { readonly id: string; readonly cwd?: string }[]): void {
-    if (!this.enabled) return
-    for (const row of rows) {
-      if (row.cwd === undefined || row.cwd === '') continue
-      const short = basename(row.cwd)
-      if (short === '') continue
-      this.#workspaces.delete(row.id)
-      this.#workspaces.set(row.id, short)
-    }
-    while (this.#workspaces.size > PUSH_WORKSPACE_LIMIT) {
-      const oldest = this.#workspaces.keys().next()
-      if (oldest.done === true) break
-      this.#workspaces.delete(oldest.value)
-    }
-  }
+  // Kept for connection fan-out compatibility; workspace names never enter push payloads.
+  noteSessions(_rows: readonly { readonly id: string; readonly cwd?: string }[]): void {}
 
   // Deliver on a fresh microtask so notification I/O never blocks the frame path.
 
@@ -250,7 +218,7 @@ export class PushNotifier {
     if (targets.length === 0) return
     const now = this.#now()
     if (!this.#admit(event, sessionId, now)) return
-    const notification = buildPushNotification(event, sessionId, this.#labelsOf(sessionId))
+    const notification = buildPushNotification(event, sessionId)
     const failures: PushDeliveryFailure[] = []
     let delivered = 0
     let pending = targets.length
@@ -320,17 +288,4 @@ export class PushNotifier {
     }
   }
 
-  #labelsOf(sessionId: string): PushLabels {
-    let title: string | undefined
-    try {
-      title = this.#options.titles?.(sessionId)
-    } catch {
-      title = undefined
-    }
-    const workspace = this.#workspaces.get(sessionId)
-    return {
-      ...(title === undefined || title === '' ? {} : { title }),
-      ...(workspace === undefined ? {} : { workspace }),
-    }
-  }
 }

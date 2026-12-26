@@ -16,7 +16,7 @@ import { JobRoster, type JobRegistryFace } from './core/jobs.ts'
 import { ModelEffortPreferences } from './core/model-efforts.ts'
 import { BridgeHub } from './core/hub.ts'
 import { createOwnerPeer } from './core/owner-peer.ts'
-import { PairingService } from './core/pairing.ts'
+import { PairingService, createAeadSecretResolver } from './core/pairing.ts'
 import { LiveActivityNotifier } from './core/liveactivity.ts'
 import { PushNotifier, type PushRoute } from './core/push.ts'
 import { QuestionClaims } from './core/questions.ts'
@@ -49,6 +49,7 @@ import { hostWebOrigin, LoopbackUsage } from './host/usage-stats.ts'
 import { ensureFirewallRule, firewallSummary, removeFirewallRule, type FirewallSummary } from './host/firewall.ts'
 import { bindUrlHostOf, isWildcardLiteral, wildcardBindSupported, type ConfigSchemaFactory } from './host/host-bind-capability.ts'
 import { createIngressGate, type IngressGate } from './host/ingress-gate.ts'
+import { edgeOriginOfHeaders, isUntrustedRelayOrigin } from './host/edge-origin.ts'
 import { IngressSync, ingressInputOf, livePortOf, type IngressSyncInput } from './host/ingress-sync.ts'
 import { lanIPv4Addresses } from './host/lan.ts'
 import {
@@ -123,7 +124,7 @@ function localTimeZone(): string | undefined {
   }
 }
 
-function makeUpgradeHandler(hub: BridgeHub, roster: DeviceRoster, log: (message: string) => void) {
+function makeUpgradeHandler(hub: BridgeHub, roster: DeviceRoster, log: (message: string) => void, pairing: PairingService) {
   return async (req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> => {
     if (!isWebSocketUpgrade(req)) {
       refuseUpgrade(socket, 400, 'Bad Request')
@@ -150,6 +151,10 @@ function makeUpgradeHandler(hub: BridgeHub, roster: DeviceRoster, log: (message:
       head,
       hub,
       ...(auth === undefined ? {} : { auth }),
+      aead: {
+        required: isUntrustedRelayOrigin(edgeOriginOfHeaders(req.headers)),
+        resolveSecret: createAeadSecretResolver(pairing, roster),
+      },
     })
   }
 }
@@ -1070,7 +1075,6 @@ function applyImpl(ctx: Context, config?: unknown): void {
     ...(pushSender === undefined ? {} : { sender: pushSender }),
     mode: pushMode,
     ...(relaySender === undefined ? {} : { available: relayArmed }),
-    titles: id => sessionMeta.title(id),
     now: () => Date.now(),
     log,
   })
@@ -1269,7 +1273,7 @@ function applyImpl(ctx: Context, config?: unknown): void {
 
 
       auth: 'anonymous',
-      handler: makeUpgradeHandler(hub, roster, log),
+      handler: makeUpgradeHandler(hub, roster, log, pairing),
     }
     const disposeUpgrade = ctx.webServer.registerUpgrade(upgradeRoute)
     const disposeRoute = ctx.webServer.register(makePairTokenRoute({

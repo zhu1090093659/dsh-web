@@ -189,15 +189,15 @@ describe('question claim grace window', () => {
     expect(questionPayloads(transport).map(payload => payload.state)).toEqual(['continued'])
   })
 
-  it('operator an approval is still abandoned the instant the last phone leaves', async () => {
+  it('operator an approval fails closed with a denial the instant the last phone leaves', async () => {
     useClaimClock()
     // Given an approval question claimed for the only paired phone
     const harness = makeHub()
     const pending = harness.hub.approve(hostApproval(), async () => 'unavailable' as const)
     // When that phone goes away
     harness.hub.detach(harness.connection)
-    // Then the fail-closed answerer decided at once, without a window to wait
-    expect(await pending).toBe('unavailable')
+    // Then the bridge denied at once without a window to wait
+    expect(await pending).toBe('rejected')
     expect(harness.approvals.openPrompts()).toEqual([])
     expect(harness.logs).toContain('1 approval question(s) withdrew: no paired device is connected')
   })

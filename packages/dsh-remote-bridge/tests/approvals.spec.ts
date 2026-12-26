@@ -122,24 +122,24 @@ describe('approval bridge', () => {
     expect(answerOf(harness, 5).e?.code).toBe('approval-unknown')
   })
 
-  it('operator loses the last phone and the claimed question is delegated', async () => {
+  it('operator loses the last phone and the claimed question fails closed with a denial', async () => {
     // Given a claimed question on a hub whose only device is about to go away
     const harness = makeHub()
     const pending = harness.hub.approve({ agent: { id: 's-1' }, toolName: 'bash' }, async () => 'unavailable')
     // When the connection closes
     harness.hub.detach(harness.connection)
-    // Then the agent is not left waiting for a phone that is gone
-    expect(await pending).toBe('unavailable')
+    // Then the agent receives a denial at once instead of waiting for a phone that is gone
+    expect(await pending).toBe('rejected')
   })
 
-  it('operator runs with no paired device and the question never leaves the host', async () => {
+  it('operator runs with no paired device and denies without publishing or auto-approving', async () => {
     // Given a hub whose only connection is unpaired
     const harness = makeHub({ paired: false })
-    // When the agent asks
-    const pending = harness.hub.approve({ agent: { id: 's-1' }, toolName: 'bash' }, async () => 'unavailable')
-    // Then nothing was published and the next answerer decides
+    // When the agent asks and the downstream chain would otherwise allow once
+    const pending = harness.hub.approve({ agent: { id: 's-1' }, toolName: 'bash' }, async () => 'allowed-once')
+    // Then nothing was published and the answer is a default denial rather than auto-approve
     expect(harness.transport.ofType('ev')).toEqual([])
-    expect(await pending).toBe('unavailable')
+    expect(await pending).toBe('rejected')
     expect(harness.hub.pairedClients).toBe(0)
   })
 
@@ -155,16 +155,16 @@ describe('approval bridge', () => {
     expect(summaries).toEqual(['运行命令', 'run a command', 'bash'])
   })
 
-  it('operator abandons every pending question when the bridge unloads', async () => {
+  it('operator denies every pending question when the bridge unloads with no live browser answerer', async () => {
     // Given two claimed questions
     const harness = makeHub()
     const first = harness.hub.approve({ agent: { id: 's-1' }, toolName: 'bash' }, async () => 'unavailable')
     const second = harness.hub.approve({ agent: { id: 's-2' }, toolName: 'read' }, async () => 'unavailable')
     // When the plugin is torn down
     harness.hub.dispose()
-    // Then both are delegated and no timer is left holding the process
-    expect(await first).toBe('unavailable')
-    expect(await second).toBe('unavailable')
+    // Then both fail closed with a denial and no timer is left holding the process
+    expect(await first).toBe('rejected')
+    expect(await second).toBe('rejected')
     expect(harness.approvals.size).toBe(0)
   })
 })
@@ -238,7 +238,7 @@ describe('approval replay', () => {
     expect(approvalPayloads(harness.transport)).toHaveLength(2)
     // Then the claim still ends when its own deadline says, not twenty seconds later
     await vi.advanceTimersByTimeAsync(20_000)
-    expect(await pending).toBe('unavailable')
+    expect(await pending).toBe('rejected')
     await declareApprovals(harness.connection, 10)
     expect(approvalPayloads(harness.transport)).toHaveLength(2)
   })
@@ -250,7 +250,7 @@ describe('approval replay', () => {
     expect(approvalPayloads(harness.transport)).toHaveLength(1)
     // When it closes and the question is withdrawn instead of waiting out the timeout
     harness.hub.detach(harness.connection)
-    expect(await pending).toBe('unavailable')
+    expect(await pending).toBe('rejected')
     // Then a phone that comes back to that hub is handed no such question
     const returning = new RecordingTransport()
     const fresh = harness.hub.attach(returning, { deviceId: 'dev_returning' })
@@ -273,7 +273,7 @@ describe('approval replay', () => {
     expect(approvalPayloads(unpairedTransport)).toEqual([])
     expect(bare.approvals.size).toBe(1)
     bare.hub.dispose()
-    expect(await pending).toBe('unavailable')
+    expect(await pending).toBe('rejected')
   })
 
   it('operator the claim registry names only the questions that can still be answered', async () => {
@@ -382,5 +382,102 @@ describe('approval: the panel and the phone share one question', () => {
     expect(await pending).toBe('rejected')
     expect(approvalPayloads(harness.transport)).toHaveLength(before)
     expect(harness.approvals.size).toBe(0)
+  })
+})
+
+describe('approval default deny without online answerers', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  it('operator denies at once when no online answerer exists even if next hangs forever', async () => {
+    // Given a hub with only an unpaired socket and no live browser client
+    const harness = makeHub({ paired: false })
+    const hanging = (): Promise<'allowed-once'> => new Promise(() => undefined)
+    // When an approval ask arrives with a chain that would never answer
+    // Then it settles to rejection without waiting on that chain
+    await expect(harness.hub.approve(hostApproval(), hanging)).resolves.toBe('rejected')
+    expect(harness.approvals.size).toBe(0)
+  })
+
+  it('operator denies on claim timeout and ignores a late allow arriving from next afterwards', async () => {
+    // Given a phone holding a claim and a downstream chain that settles late
+    vi.useFakeTimers()
+    const harness = makeHub()
+    let lateAllow: (outcome: 'allowed-once') => void = () => undefined
+    const next = (): Promise<'allowed-once'> => new Promise(resolve => { lateAllow = resolve })
+    const pending = harness.hub.approve(hostApproval(), next)
+    // When the bridge claim timeout elapses and next resolves allowed-once afterwards
+    await liveFor(harness.connection, 120_000)
+    expect(await pending).toBe('rejected')
+    lateAllow('allowed-once')
+    await settle()
+    // Then the agent decision stays rejected, nothing was announced settled and registry is empty
+    expect(await pending).toBe('rejected')
+    expect(approvalPayloads(harness.transport).some(frame => frame.state === 'settled')).toBe(false)
+    expect(harness.approvals.size).toBe(0)
+  })
+
+  it('operator returns cancelled on abort and never honors a panel allow landing after abort', async () => {
+    // Given an open phone claim and a panel chain still holding its answer
+    const controller = new AbortController()
+    const harness = makeHub()
+    const desktop = panelCard()
+    const pending = harness.hub.approve(hostApproval({ signal: controller.signal }), desktop.next)
+    // When the asker aborts and the panel answers allowed-once afterwards
+    controller.abort()
+    expect(await pending).toBe('cancelled')
+    desktop.answer('allowed-once')
+    await settle()
+    // Then the decision remains cancelled with no settled broadcast
+    expect(await pending).toBe('cancelled')
+    expect(approvalPayloads(harness.transport).some(frame => frame.state === 'settled')).toBe(false)
+    expect(harness.approvals.size).toBe(0)
+  })
+
+  it('operator cancels immediately on an already-aborted signal without opening a prompt or calling next', async () => {
+    // Given a signal that is already aborted before approval begins
+    const controller = new AbortController()
+    controller.abort()
+    const harness = makeHub()
+    const desktop = panelCard()
+    // When approve is invoked
+    const outcome = await harness.hub.approve(hostApproval({ signal: controller.signal }), desktop.next)
+    // Then it answers cancelled and neither published a card nor called the next chain
+    expect(outcome).toBe('cancelled')
+    expect(approvalPayloads(harness.transport)).toEqual([])
+    expect(desktop.calls()).toBe(0)
+    expect(harness.approvals.size).toBe(0)
+  })
+})
+
+describe('approval registry settlement reasons', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  it('operator reports aborted without retaining a prompt when signal was already aborted at open', async () => {
+    // Given an already-aborted signal
+    const controller = new AbortController()
+    controller.abort()
+    const registry = new ApprovalRegistry({ random: () => 'q-aborted' })
+    // When a prompt is opened with that signal
+    const prompt = registry.open({ sessionId: 's-1', toolName: 'bash', summary: 'run', signal: controller.signal })
+    // Then registry holds nothing and settlement names abort
+    expect(registry.size).toBe(0)
+    expect(await prompt.settlement).toEqual({ reason: 'aborted' })
+    expect(await prompt.answer).toBeUndefined()
+  })
+
+  it('operator reports timeout and abandon settlement reasons distinctly', async () => {
+    // Given fake timers and a registry opening two prompts
+    vi.useFakeTimers()
+    const ids = ['q-t', 'q-a']
+    const registry = new ApprovalRegistry({ timeoutMs: 50, random: () => ids.shift() as string })
+    const timed = registry.open({ sessionId: 's-1', toolName: 'bash', summary: 'one' })
+    // When timeout fires for the first and a later prompt is opened then abandoned
+    await vi.advanceTimersByTimeAsync(50)
+    const abandoned = registry.open({ sessionId: 's-1', toolName: 'bash', summary: 'two' })
+    registry.abandonAll()
+    // Then each settlement names its cause
+    expect(await timed.settlement).toEqual({ reason: 'timeout' })
+    expect(await abandoned.settlement).toEqual({ reason: 'abandoned' })
+    expect(registry.size).toBe(0)
   })
 })

@@ -373,6 +373,8 @@ export interface HubHarness {
   readonly connection: BridgeConnection
   readonly transport: RecordingTransport
   readonly gateway: FakeGateway
+  readonly pairing: PairingService
+  readonly roster: DeviceRoster
   readonly approvals: ApprovalRegistry
   readonly ownerPeer: GatewayPeer
   readonly questions: QuestionClaims
@@ -391,6 +393,8 @@ export function makeHub(options: HarnessOptions = {}): HubHarness {
 export interface BareHubHarness {
   readonly hub: BridgeHub
   readonly gateway: FakeGateway
+  readonly pairing: PairingService
+  readonly roster: DeviceRoster
   readonly approvals: ApprovalRegistry
   readonly ownerPeer: GatewayPeer
   readonly questions: QuestionClaims
@@ -414,11 +418,13 @@ export function makeBareHub(options: HarnessOptions = {}): BareHubHarness {
   })
   const extensions = options.extensions ?? new RemoteBridgeRegistry()
   const ui = uiOf(options)
+  const pairing = new PairingService()
+  const roster = options.roster ?? new DeviceRoster({ file: options.rosterFile ?? '/tmp/dsh-remote-bridge-test/not-loaded.json' })
   const hub = new BridgeHub({
     extensions,
     gateway,
-    pairing: new PairingService(),
-    roster: options.roster ?? new DeviceRoster({ file: options.rosterFile ?? '/tmp/dsh-remote-bridge-test/not-loaded.json' }),
+    pairing,
+    roster,
     modelEfforts: options.modelEfforts ?? effortTableOf(),
     approvals,
     questions,
@@ -438,7 +444,7 @@ export function makeBareHub(options: HarnessOptions = {}): BareHubHarness {
     clientTimeZone: () => undefined,
     log: (message: string) => { logs.push(message) },
   })
-  return { hub, gateway, approvals, ownerPeer, questions, ui, extensions, logs }
+  return { hub, gateway, pairing, roster, approvals, ownerPeer, questions, ui, extensions, logs }
 }
 
 export function answerOf(harness: { readonly transport: RecordingTransport }, id: number): { ok: boolean; r?: unknown; e?: { code: string; msg: string } } {

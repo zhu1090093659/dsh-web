@@ -1,5 +1,3 @@
-// Claim approvals only while a paired phone can answer; otherwise delegate so the host fails closed.
-
 import { randomBase64Url } from './crypto.ts'
 
 export const APPROVAL_TIMEOUT_MS = 120_000
@@ -7,6 +5,13 @@ export const APPROVAL_ID_BYTES = 16
 
 export type ClaimedDecision = 'allowed-once' | 'rejected'
 export type ApprovalAnswer = ClaimedDecision | undefined
+
+export type ApprovalSettlement =
+  | { readonly reason: 'decision'; readonly decision: ClaimedDecision }
+  | { readonly reason: 'released' }
+  | { readonly reason: 'timeout' }
+  | { readonly reason: 'abandoned' }
+  | { readonly reason: 'aborted' }
 
 export interface ApprovalPromptInput {
   readonly sessionId: string
@@ -21,6 +26,7 @@ export interface ApprovalPrompt {
   readonly toolName: string
   readonly summary: string
   readonly answer: Promise<ApprovalAnswer>
+  readonly settlement: Promise<ApprovalSettlement>
 }
 
 export interface PendingPromptView {
@@ -35,6 +41,7 @@ interface PendingPrompt {
   readonly toolName: string
   readonly summary: string
   readonly settle: (answer: ApprovalAnswer) => void
+  readonly settleSettlement: (settlement: ApprovalSettlement) => void
   readonly timer: NodeJS.Timeout
   readonly detached: () => void
 }
@@ -44,7 +51,6 @@ export interface ApprovalRegistryOptions {
   readonly random?: (byteLength: number) => string
 }
 
-// Every exit path settles through one method so a question cannot be answered twice or leak its timer.
 export class ApprovalRegistry {
   readonly #timeoutMs: number
   readonly #random: (byteLength: number) => string
@@ -65,49 +71,56 @@ export class ApprovalRegistry {
 
   open(input: ApprovalPromptInput): ApprovalPrompt {
     const id = this.#random(APPROVAL_ID_BYTES)
+    if (input.signal?.aborted === true) {
+      return {
+        id,
+        sessionId: input.sessionId,
+        toolName: input.toolName,
+        summary: input.summary,
+        answer: Promise.resolve(undefined),
+        settlement: Promise.resolve({ reason: 'aborted' }),
+      }
+    }
     let settle: (answer: ApprovalAnswer) => void = () => undefined
+    let settleSettlement: (settlement: ApprovalSettlement) => void = () => undefined
     const answer = new Promise<ApprovalAnswer>(resolve => { settle = resolve })
-    const withdraw = (): void => { this.#withdraw(id) }
-    const timer = setTimeout(withdraw, this.#timeoutMs)
+    const settlement = new Promise<ApprovalSettlement>(resolve => { settleSettlement = resolve })
+    const withdraw = (): void => { this.#settle(id, undefined, { reason: 'aborted' }) }
+    const timer = setTimeout(() => { this.#settle(id, undefined, { reason: 'timeout' }) }, this.#timeoutMs)
     timer.unref?.()
     const signal = input.signal
     const detached = signal === undefined ? (): void => undefined : (): void => { signal.removeEventListener('abort', withdraw) }
+    this.#pending.set(id, { sessionId: input.sessionId, toolName: input.toolName, summary: input.summary, settle, settleSettlement, timer, detached })
     signal?.addEventListener('abort', withdraw, { once: true })
-    this.#pending.set(id, { sessionId: input.sessionId, toolName: input.toolName, summary: input.summary, settle, timer, detached })
-    return { id, sessionId: input.sessionId, toolName: input.toolName, summary: input.summary, answer }
+    return { id, sessionId: input.sessionId, toolName: input.toolName, summary: input.summary, answer, settlement }
   }
 
   resolve(id: string, decision: ClaimedDecision): boolean {
-    return this.#settle(id, decision) !== undefined
+    return this.#settle(id, decision, { reason: 'decision', decision }) !== undefined
   }
 
-  // Releasing is not a decision; the host panel's answer returns through its own answerer chain.
   releaseToHost(id: string): boolean {
-    return this.#settle(id, undefined) === true
+    return this.#settle(id, undefined, { reason: 'released' }) === true
   }
 
   abandon(ids: readonly string[]): number {
     let withdrawn = 0
-    for (const id of ids) if (this.#settle(id, undefined) !== undefined) withdrawn += 1
+    for (const id of ids) if (this.#settle(id, undefined, { reason: 'abandoned' }) !== undefined) withdrawn += 1
     return withdrawn
   }
 
-  // Withdraw when no phone can answer so the agent is not held until the claim timeout.
   abandonAll(): number {
     return this.abandon([...this.#pending.keys()])
   }
 
-  #settle(id: string, answer: ApprovalAnswer): boolean | undefined {
+  #settle(id: string, answer: ApprovalAnswer, settlement: ApprovalSettlement): boolean | undefined {
     const entry = this.#pending.get(id)
     if (entry === undefined) return undefined
     this.#pending.delete(id)
     clearTimeout(entry.timer)
     entry.detached()
     entry.settle(answer)
+    entry.settleSettlement(settlement)
     return true
-  }
-
-  #withdraw(id: string): void {
-    this.#settle(id, undefined)
   }
 }

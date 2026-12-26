@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { DeviceRoster, ROSTER_VERSION, type PushRegistration } from '../src/core/devices.ts'
 import { CAP_PUSH, MINOR } from '../src/core/protocol.ts'
 import {
+  PUSH_ALERT_TITLE,
   PUSH_APPROVAL_CATEGORY,
   PUSH_DEDUPE_MS,
   PUSH_GLOBAL_PER_MINUTE,
@@ -48,7 +49,6 @@ function notifierAt(sender: Recorder['sender'] | undefined, clock: { now: number
   return new PushNotifier({
     targets: () => [PHONE],
     ...(sender === undefined ? {} : { sender }),
-    titles: id => (id === 's-1' ? '重构推送通道' : undefined),
     now: () => clock.now,
   })
 }
@@ -333,7 +333,7 @@ describe('push channel: what is sent and when', () => {
     // Then one notification says a turn ended
     expect(sink.sent).toHaveLength(1)
     expect(sink.sent[0]?.notification).toEqual({
-      aps: { alert: { title: '重构推送通道', body: '回合结束' }, sound: 'default' },
+      aps: { alert: { title: PUSH_ALERT_TITLE }, sound: 'default' },
       s: 's-1',
       st: 'turn-end',
       url: 'whale://session/s-1',
@@ -343,7 +343,7 @@ describe('push channel: what is sent and when', () => {
     await settle()
     expect(sink.sent).toHaveLength(2)
     expect(sink.sent[1]?.notification.st).toBe('turn-error')
-    expect(sink.sent[1]?.notification.aps.alert.body).toBe('回合异常结束')
+    expect(sink.sent[1]?.notification).toEqual({ aps: { alert: { title: PUSH_ALERT_TITLE }, sound: 'default' }, s: 's-1', st: 'turn-error', url: 'whale://session/s-1' })
     expect(Object.keys(sink.sent[1]?.notification ?? {}).sort()).toEqual(['aps', 's', 'st', 'url'])
   })
 
@@ -357,8 +357,7 @@ describe('push channel: what is sent and when', () => {
     const push = new PushNotifier({
       targets: () => addresses,
       sender: sink.sender,
-      titles: id => (id === 's-1' ? '重构推送通道' : undefined),
-      now: () => clock.now,
+        now: () => clock.now,
     })
     // When one turn ends
     push.notify('turn-end', 's-1')
@@ -367,7 +366,7 @@ describe('push channel: what is sent and when', () => {
     expect(sink.sent).toHaveLength(1)
     expect(sink.sent[0]?.target).toBe(PHONE)
     expect(sink.sent[0]?.notification).toEqual({
-      aps: { alert: { title: '重构推送通道', body: '回合结束' }, sound: 'default' },
+      aps: { alert: { title: PUSH_ALERT_TITLE }, sound: 'default' },
       s: 's-1',
       st: 'turn-end',
       url: 'whale://session/s-1',
@@ -440,19 +439,21 @@ describe('push channel: what is sent and when', () => {
     expect(push.enabled).toBe(false)
   })
 
-  it('user is not notified about a session it never listed and the payload simply omits the workspace', async () => {
-    // Given a bridge whose roster carried a workspace for one session only
+  it('user receives only session id and event kind even after noteSessions received workspace paths', async () => {
+    // Given a bridge whose roster rows carry workspace paths
     const clock = { now: 1_000 }
     const sink = recorder()
     const push = notifierAt(sink.sender, clock)
-    push.noteSessions([{ id: 's-1', cwd: '/Users/zcl/code/dsh-web' }, { id: 's-2' }])
+    push.noteSessions([{ id: 's-1', cwd: '/Users/zcl/code/dsh-web' }, { id: 's-2', cwd: '/Users/zcl/secret-project' }])
     // When both sessions end a turn
     push.notify('turn-end', 's-1')
     push.notify('turn-end', 's-2')
     await settle()
-    // Then the listed one carries the short workspace name and the other omits the key
-    expect(sink.sent[0]?.notification.w).toBe('dsh-web')
-    expect(sink.sent[1]?.notification).not.toHaveProperty('w')
+    // Then neither workspace basename nor any workspace key entered either payload
+    expect(sink.sent[0]?.notification).toEqual({ aps: { alert: { title: PUSH_ALERT_TITLE }, sound: 'default' }, s: 's-1', st: 'turn-end', url: 'whale://session/s-1' })
+    expect(sink.sent[1]?.notification).toEqual({ aps: { alert: { title: PUSH_ALERT_TITLE }, sound: 'default' }, s: 's-2', st: 'turn-end', url: 'whale://session/s-2' })
+    expect(JSON.stringify(sink.sent.map(entry => entry.notification))).not.toContain('dsh-web')
+    expect(JSON.stringify(sink.sent.map(entry => entry.notification))).not.toContain('secret-project')
   })
 })
 
@@ -475,12 +476,15 @@ describe('push channel: the payload carries no session content', () => {
     expect(sink.sent).toHaveLength(1)
     const notification = sink.sent[0]?.notification as PushNotification
     expect(Object.keys(notification).sort()).toEqual(['aps', 's', 'st', 'url'])
-    expect(Object.keys(notification.aps.alert).sort()).toEqual(['body', 'title'])
+    expect(Object.keys(notification.aps.alert).sort()).toEqual(['title'])
+    expect('body' in notification.aps.alert).toBe(false)
+    expect('w' in notification).toBe(false)
     const wire = JSON.stringify(notification)
     expect(wire).not.toContain('删除构建目录')
     expect(wire).not.toContain('Remove the build directory')
     expect(wire).not.toContain('bash')
-    expect(notification.aps.alert.body).toBe('有待确认的审批')
+    expect(notification.aps.alert.title).toBe(PUSH_ALERT_TITLE)
+    expect(notification.s).toBe('s-1')
     expect(notification.st).toBe('approval')
   })
 
@@ -510,42 +514,41 @@ describe('push channel: the payload carries no session content', () => {
     expect(wire).not.toContain('Which deck should ship?')
     expect(wire).not.toContain('Pick exactly one.')
     expect(sink.sent[0]?.notification.st).toBe('question')
-    expect(sink.sent[0]?.notification.aps.alert.body).toBe('有待回答的问题')
+    expect(sink.sent[0]?.notification.s).toBe('s-1')
+    expect('body' in sink.sent[0]?.notification.aps.alert).toBe(false)
   })
 
   it('operator builds the payload directly and it says only what the protocol allows', () => {
-    // Given a session with a name and a workspace
+    // Given one session identifier and an event kind
     // When the turn-end payload is built directly
-    const notification = buildPushNotification('turn-end', 'session-abc', { title: 'Refactor the push channel', workspace: 'dsh-web' })
-    // Then the payload is the documented five keys and one deep link
+    const notification = buildPushNotification('turn-end', 'session-abc')
+    // Then the payload carries only a static title, sound, session id, kind and deep link with no body text
     expect(notification).toEqual({
-      aps: { alert: { title: 'Refactor the push channel', body: '回合结束' }, sound: 'default' },
-      w: 'dsh-web',
+      aps: { alert: { title: PUSH_ALERT_TITLE }, sound: 'default' },
       s: 'session-abc',
       st: 'turn-end',
       url: 'whale://session/session-abc',
     })
-    expect(buildPushNotification('approval', 'x').aps.alert.title).toBe('有待确认的审批')
+    expect(buildPushNotification('approval', 'x').aps.alert.title).toBe(PUSH_ALERT_TITLE)
   })
 
   it('operator names the approval category so a banner can draw its two buttons', () => {
     // Given the identifier the client registered statically for an approval
     expect(PUSH_APPROVAL_CATEGORY).toBe('dev.dsh.Whale.category.approval')
     // When an approval is built
-    const approval = buildPushNotification('approval', 'session-abc', { title: 'Refactor the push channel', workspace: 'dsh-web' })
-    // Then it is the documented payload with that one category added inside aps
+    const approval = buildPushNotification('approval', 'session-abc')
+    // Then it is the minimal id/kind payload with that one static category added inside aps
     expect(approval).toEqual({
       aps: {
-        alert: { title: 'Refactor the push channel', body: '有待确认的审批' },
+        alert: { title: PUSH_ALERT_TITLE },
         sound: 'default',
         category: 'dev.dsh.Whale.category.approval',
       },
-      w: 'dsh-web',
       s: 'session-abc',
       st: 'approval',
       url: 'whale://session/session-abc',
     })
-    expect(Object.keys(approval).sort()).toEqual(['aps', 's', 'st', 'url', 'w'])
+    expect(Object.keys(approval).sort()).toEqual(['aps', 's', 'st', 'url'])
     for (const event of ['turn-end', 'turn-error', 'question'] as const) {
       expect('category' in buildPushNotification(event, 'session-abc').aps).toBe(false)
     }
@@ -567,6 +570,26 @@ describe('push channel: the payload carries no session content', () => {
     // Then both are the published ones
     expect(MINOR).toBe(22)
     expect(CAP_PUSH).toBe('push.v1')
+  })
+
+  it('operator emits only id and kind across every push event even with an unread title provider supplied', async () => {
+    // Given a notifier configured with no title reader and one target
+    const clock = { now: 1_000 }
+    const sink = recorder()
+    const push = new PushNotifier({ targets: () => [PHONE], sender: sink.sender, now: () => clock.now })
+    // When each sensitive and turn-end event kind is notified on distinct sessions
+    const events = ['approval', 'question', 'turn-end', 'turn-error'] as const
+    for (let index = 0; index < events.length; index += 1) push.notify(events[index]!, 'sess-' + String(index))
+    await settle()
+    // Then every payload has only aps, s, st, url and aps.alert has only a fixed title with no body content
+    expect(sink.sent).toHaveLength(4)
+    for (let index = 0; index < events.length; index += 1) {
+      const notification = sink.sent[index]?.notification
+      expect(Object.keys(notification ?? {}).sort()).toEqual(['aps', 's', 'st', 'url'])
+      expect(notification?.s).toBe('sess-' + String(index))
+      expect(notification?.st).toBe(events[index])
+      expect(notification?.aps.alert).toEqual({ title: PUSH_ALERT_TITLE })
+    }
   })
 })
 

@@ -45,6 +45,8 @@ function approvalPayload(prompt: PendingPromptView, state: ApprovalState = 'open
 
 export const QUESTION_CLAIM_GRACE_MS = 60_000
 
+const OUTCOME_VOCABULARY: ReadonlySet<ApprovalOutcome> = new Set(['allowed-once', 'rejected', 'cancelled', 'unavailable'])
+
 
 type QuestionMode = 'online' | 'offline' | 'nobody'
 
@@ -144,7 +146,14 @@ export class BridgeHub {
   }
 
   async approve(request: ApprovalRequestLike, next: () => Promise<ApprovalOutcome>): Promise<ApprovalOutcome> {
-    if (this.pairedClients === 0) return await next()
+    if (request.signal?.aborted === true) return 'cancelled'
+    if (this.pairedClients === 0) {
+      if (!this.#hasLiveClient()) {
+        this.#options.log('approval denied: no paired device and no live browser answerer is online')
+        return 'rejected'
+      }
+      return await this.#chainOutcome(next(), request.signal)
+    }
     const sessionId = request.agent.id
     const prompt = this.#options.approvals.open({
       sessionId,
@@ -159,9 +168,45 @@ export class BridgeHub {
       if (!this.#hasLiveClient()) this.#options.push?.notify('approval', sessionId)
       this.#options.liveActivity?.noteApproval(sessionId)
     }
+    if (delivered === 0 && !this.#hasLiveClient()) {
+      this.#options.log('approval denied: the question reached no online answerer')
+      return 'rejected'
+    }
     const chain = this.#startApprovalChain(prompt, next)
-    const answer = await prompt.answer
-    return answer === undefined ? await chain : answer
+    const settlement = await prompt.settlement
+    switch (settlement.reason) {
+      case 'decision':
+        return settlement.decision
+      case 'aborted':
+        return 'cancelled'
+      case 'released':
+        return await this.#chainOutcome(chain, request.signal)
+      case 'timeout':
+      case 'abandoned':
+        if (this.#hasLiveClient()) return await this.#chainOutcome(chain, request.signal)
+        this.#options.log(`approval denied after ${settlement.reason}: no online answerer remains`)
+        return 'rejected'
+    }
+  }
+
+  async #chainOutcome(chain: Promise<ApprovalOutcome>, signal: AbortSignal | undefined): Promise<ApprovalOutcome> {
+    const guarded = chain.then(
+      outcome => OUTCOME_VOCABULARY.has(outcome) ? outcome : ('unavailable' as const),
+      () => 'unavailable' as const,
+    )
+    if (signal === undefined) return await guarded
+    if (signal.aborted) return 'cancelled'
+    return await new Promise<ApprovalOutcome>((resolve) => {
+      const onAbort = (): void => {
+        signal.removeEventListener('abort', onAbort)
+        resolve('cancelled')
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      void guarded.then((outcome) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(outcome)
+      })
+    })
   }
 
   async question(request: UserQuestionRequestLike, next: () => Promise<QuestionAnswer>): Promise<QuestionAnswer> {

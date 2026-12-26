@@ -190,6 +190,10 @@ export class DeviceRoster {
     return [...this.#devices.values()].map(({ tokenHash: _ignored, ...record }) => record)
   }
 
+  tokenHashes(): readonly string[] {
+    return [...this.#devices.values()].map(row => row.tokenHash)
+  }
+
   authenticate(token: string): DeviceRecord | undefined {
     if (token === '') return undefined
     // Compare every stored hash in constant time so the scan does not reveal which row matched.

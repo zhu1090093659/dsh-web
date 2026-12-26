@@ -109,12 +109,14 @@ packages/*/lib/
 /packages/dsh-plugin-manager/src/host/loopback.ts
 /packages/dsh-plugin-manager/src/mount-once.ts
 /packages/dsh-remote-bridge/src/client/body-mutations.ts
+/packages/dsh-remote-bridge/src/core/fiber-lifecycle.ts
 /packages/dsh-remote-bridge/src/host/dsh-home.ts
 /packages/dsh-remote-bridge/src/mount-once.ts
 /packages/dsh-session-archive/src/client/main-session.ts
 /packages/dsh-session-archive/src/client/settings-entry-form.ts
 /packages/dsh-session-archive/src/dsh-home.ts
 /packages/dsh-session-archive/src/host/connection-trust.ts
+/packages/dsh-session-archive/src/host/fiber-lifecycle.ts
 /packages/dsh-session-archive/src/host/http.ts
 /packages/dsh-session-archive/src/host/loopback.ts
 /packages/dsh-session-archive/src/mount-once.ts
@@ -139,6 +141,7 @@ packages/*/lib/
 /packages/dsh-task-board-github/src/client/settings-card.module.css
 /packages/dsh-task-board-github/src/client/settings-entry-form.ts
 /packages/dsh-task-board-github/src/client/settings-form.ts
+/packages/dsh-task-board-github/src/host/fiber-lifecycle.ts
 /packages/dsh-task-board-github/src/host/http.ts
 /packages/dsh-task-board-github/src/loopback.ts
 /packages/dsh-task-board-github/src/mount-once.ts
@@ -168,6 +171,7 @@ packages/*/lib/
 /packages/dsh-task-board/src/client/settings-form.ts
 /packages/dsh-task-board/src/client/telemetry.ts
 /packages/dsh-task-board/src/dsh-home.ts
+/packages/dsh-task-board/src/fiber-lifecycle.ts
 /packages/dsh-task-board/src/http.ts
 /packages/dsh-task-board/src/loopback.ts
 /packages/dsh-task-board/src/mount-once.ts

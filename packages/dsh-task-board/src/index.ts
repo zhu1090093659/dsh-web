@@ -27,6 +27,7 @@ import type { ModelInfoResolver, TaskBoardAttachmentStore } from './host/attachm
 import { TASK_BOARD_SERVICE_NAME, type TaskBoardExtension } from './core/extension.ts'
 import type { TaskBoardAction } from './protocol.ts'
 import { mountOnce } from './mount-once.ts'
+import { tryRunAsFiberTask } from './fiber-lifecycle.ts'
 import { normalizeCatalog, type ModelCatalogView } from './core/model-catalog.ts'
 
 const SECTION_ORDER = PLUGIN_TOOL_SECTION_ORDERS['task-board']
@@ -332,6 +333,7 @@ function applyImpl(ctx: Context, config?: Config): void {
     modelInfo: () => resolveModelInfoReader(ctx),
     legacyAgentTeams,
     timers: resolveHostTimers(ctx),
+    runTask: callback => tryRunAsFiberTask(ctx, callback),
     sharedBoardProjectDir: config?.sharedBoardProjectDir,
     commandDispatcher: {
       async execute(sessionId, line, signal) {

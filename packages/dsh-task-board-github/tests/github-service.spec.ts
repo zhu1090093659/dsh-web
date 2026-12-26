@@ -573,4 +573,38 @@ describe('GitHub sync service', () => {
     const card = cards(board).find(candidate => readTaskGitHubMetadata(candidate)?.issueNumber === 85)
     expect([card?.title, card?.workspaceId]).toEqual(['Issue 85', undefined])
   })
+
+  it('operator sees background sync skip when fiberSignal aborts and run through runTask while active', async () => {
+    // Given a service wired with a live fiber signal and task tracker
+    const board = new FakeBoard()
+    const backend = new FakeGitHubBackend()
+    backend.issues = [issueFixture(86, ['dsh'])]
+    const controller = new AbortController()
+    let taskCalls = 0
+    let stoppedByTimer = false
+    const activeService = new GitHubSyncService({
+      host: faceOf(board),
+      client: new GitHubApiClient({ token: 'test-token', fetch: backend.fetch }),
+      repositories: [{ ...REPO, pollingIntervalMs: 60_000 }],
+      fiberSignal: controller.signal,
+      runTask: callback => {
+        taskCalls += 1
+        return callback()
+      },
+      timers: {
+        timeout: () => () => {},
+        interval: () => () => { stoppedByTimer = true },
+      },
+    })
+
+    // When the service starts and its fiber signal later aborts
+    activeService.start()
+    await Promise.resolve()
+    controller.abort()
+    activeService.dispose()
+
+    // Then the initial background sync ran through runTask and abort cancelled the timer
+    expect(taskCalls).toBe(1)
+    expect(stoppedByTimer).toBe(true)
+  })
 })

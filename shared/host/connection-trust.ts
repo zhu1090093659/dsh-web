@@ -17,9 +17,9 @@ function resolveConnection(ctx: Context): HostConnectionService | undefined {
     const candidate: unknown = typeof lookup === 'function'
       ? (lookup.call(ctx, 'connection', false) ?? lookup.call(ctx, 'connection'))
       : (ctx as { connection?: unknown }).connection
-    if (candidate === undefined || candidate === null) return undefined
-    const face = candidate as HostConnectionService
-    return typeof face.admit === 'function' ? face : undefined
+    if (candidate === undefined || candidate === null || typeof candidate !== 'object') return undefined
+    const service = candidate as HostConnectionService
+    return typeof service.admit === 'function' ? service : undefined
   } catch {
     return undefined
   }

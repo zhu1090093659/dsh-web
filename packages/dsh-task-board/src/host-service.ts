@@ -165,6 +165,7 @@ export class TaskBoardHostService {
   private lastPowerJson = ''
   private readonly now: () => number
   private readonly workspaceRegistry: TaskBoardWorkspaceRegistry | undefined
+  private readonly runTask: <T>(callback: () => Promise<T>) => Promise<T | undefined>
   readonly extensions: TaskBoardExtensionRegistry
 
   constructor(gateway: TypertGateway, options: {
@@ -192,6 +193,7 @@ export class TaskBoardHostService {
     reviewHoldMs?: number
     staging?: AttachmentStagingRegistry
     sharedBoardProjectDir?: string
+    runTask?: <T>(callback: () => Promise<T>) => Promise<T | undefined>
   } = {}) {
     this.ledger = options.ledger ?? new HostTaskLedger(undefined, undefined, {
       sessionDefaultPermission: options.sessionDefaultPermission,
@@ -208,6 +210,7 @@ export class TaskBoardHostService {
     })
     this.workspaceRegistry = options.workspaceRegistry
     this.timers = options.timers ?? PROCESS_TIMERS
+    this.runTask = options.runTask ?? (callback => callback())
     this.reviewHoldMs = options.reviewHoldMs ?? BOARD_REVIEW_HOLD_MS
     this.stagingRegistry = options.staging ?? new AttachmentStagingRegistry({ now: options.now })
     this.power = options.power ?? new PowerInhibitor()
@@ -1293,7 +1296,8 @@ export class TaskBoardHostService {
   private schedulePoll(): void {
     if (this.pollInFlight || this.disposed) return
     this.pollInFlight = true
-    void this.pollSessions().then((rosterReadable) => {
+    void this.runTask(() => this.pollSessions()).then((rosterReadable) => {
+      if (rosterReadable === undefined) return
       // A poll that cannot read the roster is a failed pass even if it resolved.
       if (rosterReadable) this.consecutivePollFailures = 0
       else this.notePollFailure()

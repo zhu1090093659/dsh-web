@@ -17,6 +17,7 @@ import { makeGitHubSetupRoutes } from './host/routes.ts'
 import { createGitHubSetup } from './host/setup.ts'
 import type { GitHubSyncService } from './host/service.ts'
 import { mountOnce } from './mount-once.ts'
+import { readFiberSignal, tryRunAsFiberTask } from './host/fiber-lifecycle.ts'
 import { EXTENSION_TOOL_SECTION_ORDER, visibleToolText } from './tool-surface.ts'
 
 export const PACKAGE_NAME = '@linxin666/dsh-client-ui-task-board-github'
@@ -345,6 +346,8 @@ function applyImpl(ctx: Context, config?: Config): void {
           setup,
           analyzer,
           defaultModel: () => resolveHostDefaultModel(ctx),
+          fiberSignal: readFiberSignal(ctx),
+          runTask: callback => tryRunAsFiberTask(ctx, callback),
           stateFile: join(process.env.DSH_HOME !== undefined && process.env.DSH_HOME.trim() !== '' ? process.env.DSH_HOME.trim() : join(homedir(), '.dsh'), 'task-board-github', 'sync-state.json'),
         }))
         return () => { providerLive = false; dispose() }

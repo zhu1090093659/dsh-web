@@ -17,6 +17,7 @@ import { LocalStorageTaskStore } from '../core/store.ts'
 import { hasOpenExecution } from '../core/tasks.ts'
 import { claimTaskboardApply, releaseTaskboardApply } from './apply-guard.ts'
 import { registerTaskBoardPanel } from './native-panel.tsx'
+import { installTaskBoardCommand } from './board-command.ts'
 import { registerTaskBoardSessionActivity } from './session-activity.tsx'
 import { registerUserMessageTaskAction } from './user-message-action.tsx'
 import { TaskBoardSettingsCard, TaskBoardSettingsCardController, type TaskBoardSettings } from './TaskBoardSettingsCard.tsx'
@@ -299,6 +300,10 @@ export function apply(ctx: ClientContext): void {
     disposers.push(ctx.on('connection/reset', () => { void pushModelOptions() }))
     try {
       disposers.push(registerTaskBoardPanel(ctx, controller))
+      disposers.push(installTaskBoardCommand(ctx, () => {
+        const layout = ctx.get('layout') as { selectPanel?: (id: string | null) => void } | undefined
+        layout?.selectPanel?.(TASK_BOARD_PANEL_ID)
+      }))
       disposers.push(registerTaskBoardSessionActivity(ctx, controller))
       disposers.push(registerUserMessageTaskAction(ctx, controller, (sessionId) => {
         const facts = sessionDirectoryFactsFromList(sessions.list.getSnapshot(), sessionId)

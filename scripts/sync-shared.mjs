@@ -216,6 +216,16 @@ const MANIFEST = [
     ],
   },
   {
+    file: 'fiber-lifecycle.ts',
+    source: 'shared/host/fiber-lifecycle.ts',
+    targets: [
+      'packages/dsh-task-board/src/fiber-lifecycle.ts',
+      'packages/dsh-task-board-github/src/host/fiber-lifecycle.ts',
+      'packages/dsh-session-archive/src/host/fiber-lifecycle.ts',
+      'packages/dsh-remote-bridge/src/core/fiber-lifecycle.ts',
+    ],
+  },
+  {
     // The shared setup carries the browser-module loader and the storage
     // repair Node 25 needs (see its header); a consumer of the shared vitest
     file: 'vitest.setup.ts',

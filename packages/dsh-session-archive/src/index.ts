@@ -5,6 +5,7 @@ import type {} from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-workspace'
 import z from '@deepseek-ai/schemastery'
 import { mountOnce } from './mount-once.ts'
+import { tryRunAsFiberTask } from './host/fiber-lifecycle.ts'
 import { ArchiveService } from './host/janitor.ts'
 import { makeArchiveRoutes } from './host/routes.ts'
 import { captureConnection } from './host/connection-trust.ts'
@@ -74,7 +75,17 @@ export const apply = mountOnce('@linxin666/dsh-session-archive', (ctx: Context, 
 
   ctx.effect(() => {
     rearm()
+    const offDeleted = typeof (ctx as { on?: unknown }).on === 'function'
+      ? (ctx as unknown as { on(event: string, listener: (payload: unknown) => void): unknown }).on('workspace/session-deleted', (payload: unknown) => {
+          const current = service
+          if (current === undefined || payload === null || typeof payload !== 'object') return
+          const sessionIds = (payload as { sessionIds?: unknown }).sessionIds
+          if (!Array.isArray(sessionIds)) return
+          void tryRunAsFiberTask(ctx, () => current.handleExternalSessionsDeleted(sessionIds))
+        })
+      : undefined
     return () => {
+      if (typeof offDeleted === 'function') offDeleted()
       disposeRoutes?.()
       service?.stop()
       service = undefined

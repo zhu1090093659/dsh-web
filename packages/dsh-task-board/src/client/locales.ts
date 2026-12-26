@@ -406,6 +406,8 @@ export const zh = {
   'board.hideSubtasks': '隐藏子任务',
   'board.showSubtasks': '显示子任务',
   'board.subtaskFilterHint': '看板默认只显示父任务；搜索或按标签筛选时会自动展开子任务。',
+  'command.board.label': '打开任务看板',
+  'command.board.description': '切换到任务看板视图',
   'settings.enabledTopic': '基础',
 } satisfies Record<string, string>
 
@@ -816,6 +818,8 @@ export const en: Record<keyof typeof zh, string> = {
   'board.hideSubtasks': 'Hide subtasks',
   'board.showSubtasks': 'Show subtasks',
   'board.subtaskFilterHint': 'The board shows parent tasks only; a text or label filter reveals the subtasks automatically.',
+  'command.board.label': 'Open Task Board',
+  'command.board.description': 'Switch to the Task Board view',
   'settings.enabledTopic': 'Basics',
 }
 

@@ -8,6 +8,8 @@ export const ru: Record<string, string> = {
   'board.backToBoard': 'Вернуться к доске',
   'board.projectBrowse': 'Обзор…',
   'chat.turnIntoTask': 'Создать карточку задачи',
+  'command.board.description': 'Переключиться на доску задач',
+  'command.board.label': 'Открыть доску задач',
   'board.close': 'Вернуться к сессии',
   'board.created': 'Создана',
   'board.empty': 'В этой колонке нет задач',

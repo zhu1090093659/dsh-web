@@ -30,7 +30,8 @@ import { installPluginCard } from './plugin-card-seat.ts'
 import { createServedEntryForm } from './settings-entry-form.ts'
 import { sessionDirectoryFactsFromList } from '../core/working-directory.ts'
 import { TaskBoardClientService } from './service.ts'
-import { HomeHeroFrame, type HomeWorkspaceSource } from './HomeTaskSummary.tsx'
+import { HomeHeroFrame, type HomeFlagSource, type HomeWorkspaceSource } from './HomeTaskSummary.tsx'
+import { isHomeSummaryToggleOn } from './home-summary-model.ts'
 import {
   TASK_BOARD_SERVICE_NAME,
   type TaskBoardCardDecorationProps,
@@ -280,6 +281,24 @@ export function apply(ctx: ClientContext): void {
         return () => { currentWorkspaceListeners.delete(listener) }
       },
     }
+    const readHomeSummaryEnabled = (): boolean => isHomeSummaryToggleOn(settingsForm.getSnapshot().value)
+    let cachedHomeSummaryEnabled = readHomeSummaryEnabled()
+    const homeSummaryEnabledListeners = new Set<() => void>()
+    const syncHomeSummaryEnabled = (): void => {
+      const next = readHomeSummaryEnabled()
+      if (next === cachedHomeSummaryEnabled) return
+      cachedHomeSummaryEnabled = next
+      for (const listener of [...homeSummaryEnabledListeners]) listener()
+    }
+    disposers.push(settingsForm.subscribe(syncHomeSummaryEnabled))
+    disposers.push(() => { homeSummaryEnabledListeners.clear() })
+    const homeSummaryEnabledSource: HomeFlagSource = {
+      getSnapshot: () => cachedHomeSummaryEnabled,
+      subscribe: listener => {
+        homeSummaryEnabledListeners.add(listener)
+        return () => { homeSummaryEnabledListeners.delete(listener) }
+      },
+    }
     controller.setWorkspaceCreator(async path => {
       const created = await workspaces.create({ path })
       return { workspaceId: created.workspaceId }
@@ -343,6 +362,7 @@ export function apply(ctx: ClientContext): void {
         inject: () => ({
           controller,
           currentWorkspace,
+          homeSummaryEnabledSource,
           onOpenBoard: () => {
             controller.openBoard()
             selectBoardPanel()

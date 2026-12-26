@@ -2,12 +2,12 @@
 import { describe, expect, it } from 'vitest'
 import { Config, readConfigField } from '../src/index.ts'
 
-const CARD_FIELDS = ['enabled', 'announceToAgent', 'preventIdleSleep', 'maxSubtaskDepth'] as const
+const CARD_FIELDS = ['enabled', 'announceToAgent', 'homeSummaryEnabled', 'preventIdleSleep', 'maxSubtaskDepth'] as const
 
 const DEPLOYMENT_FIELDS = ['trustedProxyHosts', 'proxyTokenEnv', 'sessionDefaultPermission'] as const
 
-function configField(field: string): { meta?: { volatile?: boolean } } | undefined {
-  const dict: Record<string, { meta?: { volatile?: boolean } }> = Config.dict ?? {}
+function configField(field: string): { meta?: { volatile?: boolean; default?: unknown } } | undefined {
+  const dict: Record<string, { meta?: { volatile?: boolean; default?: unknown } }> = Config.dict ?? {}
   return dict[field]
 }
 
@@ -22,6 +22,18 @@ describe('announcement default (issue #839)', () => {
   it('keeps an explicit true override', () => {
     const value = Config({ announceToAgent: true })
     expect(readConfigField(value.announceToAgent, false)).toBe(true)
+  })
+
+  it('user sees homeSummaryEnabled default to false and only turns on with an explicit true', () => {
+    // Given the shipped schema defaults and an explicit homeSummaryEnabled opt-in
+    const defaults = Config({})
+    const optedIn = Config({ homeSummaryEnabled: true })
+    // When reading the volatile field and the served schema metadata
+    // Then schema default is homeSummaryEnabled: false, resolved default is false, and explicit true is preserved
+    expect(configField('homeSummaryEnabled')?.meta).toMatchObject({ default: false, volatile: true })
+    expect(readConfigField(defaults.homeSummaryEnabled, true)).toBe(false)
+    expect(defaults.homeSummaryEnabled?.get()).toBe(false)
+    expect(readConfigField(optedIn.homeSummaryEnabled, false)).toBe(true)
   })
 
   it('admin sees every field the settings card edits served as live-editable', () => {

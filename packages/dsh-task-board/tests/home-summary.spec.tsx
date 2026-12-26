@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { BoardController, ControllerSnapshot } from '../src/core/controller.ts'
 import type { TaskRecord } from '../src/core/tasks.ts'
 import { setRuntimeTranslate, t } from '../src/client/locales.ts'
-import { HomeHeroFrame, HomeTaskSummary, type HomeWorkspaceSource } from '../src/client/HomeTaskSummary.tsx'
-import { countHomeTasks, filterHomeTasksByScope, HOME_SUMMARY_LIMIT, selectHomeActiveTasks, selectHomeBaseTasks, selectHomeSummary } from '../src/client/home-summary-model.ts'
+import { HomeHeroFrame, HomeTaskSummary, type HomeFlagSource, type HomeWorkspaceSource } from '../src/client/HomeTaskSummary.tsx'
+import { countHomeTasks, filterHomeTasksByScope, HOME_SUMMARY_LIMIT, isHomeSummaryToggleOn, selectHomeActiveTasks, selectHomeBaseTasks, selectHomeSummary } from '../src/client/home-summary-model.ts'
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -78,6 +78,23 @@ function makeController(initial: Partial<ControllerSnapshot> = {}) {
 
 function workspaceSource(id: string | undefined): HomeWorkspaceSource {
   return { getSnapshot: () => id, subscribe: () => () => {} }
+}
+
+function flagSource(initial: boolean) {
+  let value = initial
+  const listeners = new Set<() => void>()
+  const source: HomeFlagSource = {
+    getSnapshot: () => value,
+    subscribe: (fn) => { listeners.add(fn); return () => { listeners.delete(fn) } },
+  }
+  return {
+    source,
+    listeners,
+    set: (next: boolean) => {
+      value = next
+      for (const fn of [...listeners]) fn()
+    },
+  }
 }
 
 function renderNode(node: ReactNode) {
@@ -176,6 +193,15 @@ describe('home summary pure selection model', () => {
     expect(filterHomeTasksByScope(tasks, 'current', undefined)).toEqual([])
   })
 
+  it('user has the home summary toggle strictly opt-in on boolean true only', () => {
+    // Given missing, malformed and explicit values of the homeSummaryEnabled config field
+    const offValues: unknown[] = [undefined, null, {}, { homeSummaryEnabled: false }, { homeSummaryEnabled: 'true' }, { homeSummaryEnabled: 1 }, 'true', 0]
+    // When the toggle predicate reads each value
+    // Then only strict boolean true turns the card on
+    for (const value of offValues) expect(isHomeSummaryToggleOn(value)).toBe(false)
+    expect(isHomeSummaryToggleOn({ homeSummaryEnabled: true })).toBe(true)
+  })
+
   it('user with unresolved or unregistered current workspace falls back to all projects', () => {
     // Given tasks in ws-1 and ws-2
     const tasks = [task('a', { workspaceId: 'ws-1' }), task('b', { workspaceId: 'ws-2' })]
@@ -208,8 +234,9 @@ describe('home summary pure selection model', () => {
 
 describe('HomeHeroFrame HOC wrapper behavior', () => {
   it('user on a non-home phase or toggling phase gets zero extra wrapper or card DOM, and home gets card after children', () => {
-    // Given a mounted HomeHeroFrame around a conversation scroll body
+    // Given a mounted HomeHeroFrame around a conversation scroll body with the summary switch on
     const body = <div data-testid="scroll-body">composer</div>
+    const flag = flagSource(true)
     const make = (hero: boolean | undefined) => (
       <HomeHeroFrame
         hero={hero}
@@ -218,11 +245,12 @@ describe('HomeHeroFrame HOC wrapper behavior', () => {
         onOpenTask={() => {}}
         onNewTask={() => {}}
         currentWorkspace={workspaceSource('ws-1')}
+        homeSummaryEnabledSource={flag.source}
       >
         {body}
       </HomeHeroFrame>
     )
-    const { container, rerender } = renderNode(make(false))
+    const { container, rerender, unmount } = renderNode(make(false))
     // When hero is false, undefined, true and false again on the same instance
     expect(container.querySelector('[data-dsh-part="home-summary"]')).toBeNull()
     expect(container.querySelector('[data-dsh-taskboard-hero-frame]')).toBeNull()
@@ -244,6 +272,103 @@ describe('HomeHeroFrame HOC wrapper behavior', () => {
     expect(container.querySelector('[data-dsh-part="home-summary"]')).toBeNull()
     expect(container.querySelector('[data-dsh-taskboard-hero-frame]')).toBeNull()
     expect(container.firstElementChild?.getAttribute('data-testid')).toBe('scroll-body')
+    unmount()
+    expect(flag.listeners.size).toBe(0)
+  })
+
+  it('user with homeSummaryEnabled off on hero gets exact children DOM with no wrapper and no card', () => {
+    // Given hero children carrying the official scroll container and a disabled toggle source
+    const body = <div data-conversation-scroll=""><div data-testid="scroll-body">composer</div></div>
+    const reference = renderNode(body).container.innerHTML
+    const flag = flagSource(false)
+    // When rendered on the hero phase with the switch off
+    const { container } = renderNode(
+      <HomeHeroFrame
+        hero={true}
+        controller={makeController({ host: HOST_MIRROR }).controller}
+        onOpenBoard={() => {}}
+        onOpenTask={() => {}}
+        onNewTask={() => {}}
+        currentWorkspace={workspaceSource('ws-1')}
+        homeSummaryEnabledSource={flag.source}
+      >
+        {body}
+      </HomeHeroFrame>,
+    )
+    // Then DOM matches raw children with zero wrapper and zero card
+    expect(container.innerHTML).toBe(reference)
+    expect(container.querySelector('[data-dsh-taskboard-hero-frame]')).toBeNull()
+    expect(container.querySelector('[data-dsh-part="home-summary"]')).toBeNull()
+    expect(container.firstElementChild?.hasAttribute('data-conversation-scroll')).toBe(true)
+    expect(container.firstElementChild?.parentElement).toBe(container)
+  })
+
+  it('user flipping homeSummaryEnabled false to true to false mounts and unmounts the card while keeping children', () => {
+    // Given a hero frame with a live toggle source starting off
+    const body = <div data-conversation-scroll=""><div data-testid="scroll-body">composer</div></div>
+    const initialHtml = renderNode(body).container.innerHTML
+    const flag = flagSource(false)
+    const fake = makeController({ host: HOST_MIRROR, tasks: [task('t-live', { title: 'Live task' })] })
+    const { container, unmount } = renderNode(
+      <HomeHeroFrame
+        hero={true}
+        controller={fake.controller}
+        onOpenBoard={() => {}}
+        onOpenTask={() => {}}
+        onNewTask={() => {}}
+        currentWorkspace={workspaceSource('ws-1')}
+        homeSummaryEnabledSource={flag.source}
+      >
+        {body}
+      </HomeHeroFrame>,
+    )
+    // When toggling false -> true -> false through the source subscription
+    expect(container.querySelector('[data-dsh-part="home-summary"]')).toBeNull()
+    expect(flag.listeners.size).toBe(1)
+
+    act(() => { flag.set(true) })
+    // Then enabled switch mounts wrapper and card after children
+    const frame = container.querySelector('[data-dsh-taskboard-hero-frame]')
+    expect(frame?.getAttribute('data-dsh-taskboard-hero-frame')).toBe('')
+    expect(frame?.firstElementChild?.hasAttribute('data-conversation-scroll')).toBe(true)
+    expect(frame?.lastElementChild?.getAttribute('data-dsh-part')).toBe('home-summary')
+    expect(container.querySelector('[data-testid="scroll-body"]')?.textContent).toBe('composer')
+
+    act(() => { flag.set(false) })
+    // And turning off removes both card and wrapper so scroll container sits directly under host again
+    expect(container.querySelector('[data-dsh-taskboard-hero-frame]')).toBeNull()
+    expect(container.querySelector('[data-dsh-part="home-summary"]')).toBeNull()
+    expect(container.innerHTML).toBe(initialHtml)
+    expect(container.firstElementChild?.hasAttribute('data-conversation-scroll')).toBe(true)
+    expect(container.firstElementChild?.parentElement).toBe(container)
+
+    unmount()
+    expect(flag.listeners.size).toBe(0)
+    expect(fake.listeners.size).toBe(0)
+  })
+
+  it('user with hero false sees only children even when homeSummaryEnabled is true', () => {
+    // Given a non-hero page whose summary switch is on
+    const flag = flagSource(true)
+    const { container } = renderNode(
+      <HomeHeroFrame
+        hero={false}
+        controller={makeController({ host: HOST_MIRROR }).controller}
+        onOpenBoard={() => {}}
+        onOpenTask={() => {}}
+        onNewTask={() => {}}
+        currentWorkspace={workspaceSource('ws-1')}
+        homeSummaryEnabledSource={flag.source}
+      >
+        <div data-conversation-scroll="">session</div>
+      </HomeHeroFrame>,
+    )
+    // When rendered with hero false and switch true
+    // Then neither the hero wrapper nor the summary card appears
+    expect(container.querySelector('[data-dsh-taskboard-hero-frame]')).toBeNull()
+    expect(container.querySelector('[data-dsh-part="home-summary"]')).toBeNull()
+    expect(container.children).toHaveLength(1)
+    expect(container.firstElementChild?.hasAttribute('data-conversation-scroll')).toBe(true)
   })
 })
 
@@ -399,8 +524,9 @@ describe('HomeTaskSummary card interactions and states', () => {
       getSnapshot: () => currentId,
       subscribe: fn => { wsListeners.add(fn); return () => { wsListeners.delete(fn) } },
     }
+    const homeFlag = flagSource(true)
     const { container, unmount } = renderNode(
-      <HomeHeroFrame controller={fake.controller} onOpenBoard={() => {}} onOpenTask={() => {}} onNewTask={() => {}} currentWorkspace={wsSource} hero={true}>
+      <HomeHeroFrame controller={fake.controller} onOpenBoard={() => {}} onOpenTask={() => {}} onNewTask={() => {}} currentWorkspace={wsSource} homeSummaryEnabledSource={homeFlag.source} hero={true}>
         <div data-testid="scroll-body">body</div>
       </HomeHeroFrame>,
     )
@@ -414,10 +540,12 @@ describe('HomeTaskSummary card interactions and states', () => {
     expect(scopeButtons(container).current.disabled).toBe(false)
     expect(fake.listeners.size).toBe(1)
     expect(wsListeners.size).toBe(1)
+    expect(homeFlag.listeners.size).toBe(1)
 
     unmount()
     // Then both subscriptions are cleaned up without leaks
     expect(fake.listeners.size).toBe(0)
     expect(wsListeners.size).toBe(0)
+    expect(homeFlag.listeners.size).toBe(0)
   })
 })

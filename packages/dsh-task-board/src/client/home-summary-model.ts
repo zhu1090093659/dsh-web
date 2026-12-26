@@ -7,6 +7,11 @@ export const HOME_SUMMARY_LIMIT = 5
 
 export const HOME_COUNT_STATUSES = ['running', 'todo', 'failed', 'done'] as const satisfies readonly TaskRecord['status'][]
 
+export function isHomeSummaryToggleOn(value: unknown): boolean {
+  return value !== null && typeof value === 'object'
+    && (value as { homeSummaryEnabled?: unknown }).homeSummaryEnabled === true
+}
+
 export interface HomeCounts {
   running: number
   todo: number

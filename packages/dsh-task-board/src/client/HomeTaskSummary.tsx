@@ -19,6 +19,11 @@ export interface HomeTaskSummaryProps {
   currentWorkspaceId?: string | undefined
 }
 
+export interface HomeFlagSource {
+  getSnapshot: () => boolean
+  subscribe: (listener: () => void) => () => void
+}
+
 export interface HomeHeroFrameProps {
   hero?: boolean
   children?: ReactNode
@@ -27,6 +32,7 @@ export interface HomeHeroFrameProps {
   onOpenTask: (taskId: string) => void
   onNewTask: (workspaceId?: string) => void
   currentWorkspace: HomeWorkspaceSource
+  homeSummaryEnabledSource: HomeFlagSource
 }
 
 export function HomeHeroFrame(props: HomeHeroFrameProps): ReactElement {
@@ -34,7 +40,11 @@ export function HomeHeroFrame(props: HomeHeroFrameProps): ReactElement {
     props.currentWorkspace.subscribe,
     props.currentWorkspace.getSnapshot,
   )
-  if (props.hero !== true) return <>{props.children}</>
+  const summaryEnabled = useSyncExternalStore(
+    props.homeSummaryEnabledSource.subscribe,
+    props.homeSummaryEnabledSource.getSnapshot,
+  )
+  if (props.hero !== true || !summaryEnabled) return <>{props.children}</>
   return (
     <div className={css.heroFrame} data-dsh-taskboard-hero-frame="">
       {props.children}

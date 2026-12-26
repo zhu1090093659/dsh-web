@@ -34,7 +34,7 @@ function computePosition(anchor: DOMRect, bubble: HTMLElement, preferredSide: He
   else if (side === 'top' && above < VIEWPORT_MARGIN && below + height <= vh - VIEWPORT_MARGIN) side = 'bottom'
   const top = side === 'bottom' ? below : Math.max(VIEWPORT_MARGIN, above)
   const left = Math.min(
-    Math.max(VIEWPORT_MARGIN, anchor.left + anchor.width / 2 - width / 2),
+    Math.max(VIEWPORT_MARGIN, anchor.left),
     Math.max(VIEWPORT_MARGIN, vw - width - VIEWPORT_MARGIN),
   )
   return { left: Math.round(left), top: Math.round(Math.max(VIEWPORT_MARGIN, top)), side }

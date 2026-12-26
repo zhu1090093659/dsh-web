@@ -71,6 +71,20 @@ describe('HelpHint', () => {
     expect(parentEscapes).toBe(0)
   })
 
+  it('aligns the bubble left edge under the trigger and clamps it inside the viewport', () => {
+    const { unmount } = render(<HelpHint content="Aligned explanation bubble" label="Align help" />)
+    const button = screen.getByRole('button', { name: 'Align help' })
+    button.getBoundingClientRect = () => ({ x: 420, y: 300, left: 420, right: 436, top: 300, bottom: 316, width: 16, height: 16, toJSON: () => ({}) })
+
+    fireEvent.click(button)
+    expect(screen.getByRole('tooltip').style.left).toBe('420px')
+
+    button.getBoundingClientRect = () => ({ x: 1255, y: 300, left: 1255, right: 1271, top: 300, bottom: 316, width: 16, height: 16, toJSON: () => ({}) })
+    fireEvent.scroll(window)
+    expect(Number.parseInt(screen.getByRole('tooltip').style.left, 10) <= window.innerWidth - 16).toBe(true)
+    unmount()
+  })
+
   it('does not trigger parent row click handlers when the help button is pressed', () => {
     let rowClicks = 0
     render(

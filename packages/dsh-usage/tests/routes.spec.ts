@@ -283,3 +283,111 @@ describe('usage routes', () => {
     expect(state.status).toBe(403)
   })
 })
+
+describe('overview window query routing', () => {
+  async function callOverview(
+    service: UsageService,
+    url: string,
+    remoteAddress = '127.0.0.1',
+  ): Promise<{ status: number; body: string }> {
+    const state = { status: 0, body: '' }
+    const res = {
+      writeHead: (status: number) => { state.status = status },
+      end: (chunk?: string) => { state.body = chunk ?? '' },
+    } as unknown as ServerResponse
+    const req = { method: 'GET', url, socket: { remoteAddress }, headers: { host: '127.0.0.1:3080' } } as unknown as IncomingMessage
+    await makeUsageOverviewRoute(HOST_CTX, service).handler(req, res)
+    return state
+  }
+
+  it('operator overview without window query params calls overview without arguments', async () => {
+    // Given a recording service behind the overview route
+    const calls: unknown[] = []
+    const service = {
+      overview: (...args: unknown[]) => {
+        calls.push(args)
+        return OVERVIEW
+      },
+    } as unknown as UsageService
+    // When requesting /overview and /overview?from&to absent
+    const bare = await callOverview(service, USAGE_API_PREFIX + '/overview')
+    const otherQuery = await callOverview(service, USAGE_API_PREFIX + '/overview?foo=bar')
+    // Then overview is invoked with zero arguments and answers 200 with the original overview
+    expect(bare.status).toBe(200)
+    expect(otherQuery.status).toBe(200)
+    expect(JSON.parse(bare.body)).toEqual(OVERVIEW)
+    expect(calls).toEqual([[], []])
+  })
+
+  it('user overview with valid from and to query params receives service window aggregation', async () => {
+    // Given a service returning a window overview when range arguments arrive
+    const calls: unknown[] = []
+    const windowView = { from: '2026-08-26', to: '2026-08-28', totals: emptyTotals(), providers: [], daily: [] }
+    const withWindow: UsageOverviewView = { ...OVERVIEW, usage: { ...OVERVIEW.usage, window: windowView } }
+    const service = {
+      overview: (range?: { from: string; to: string }) => {
+        calls.push(range)
+        return range === undefined ? OVERVIEW : withWindow
+      },
+    } as unknown as UsageService
+    // When requesting valid from and to query parameters
+    const res = await callOverview(service, USAGE_API_PREFIX + '/overview?from=2026-08-26&to=2026-08-28')
+    // Then the service receives exactly that range and the route returns its window overview with no-store
+    expect(res.status).toBe(200)
+    expect(JSON.parse(res.body)).toEqual(withWindow)
+    expect(calls).toEqual([{ from: '2026-08-26', to: '2026-08-28' }])
+  })
+
+  it('user overview with partial malformed or reversed from and to receives 400 without calling service', async () => {
+    // Given queries missing one endpoint, carrying invalid calendar days, or reversed
+    const queries = [
+      '?from=2026-08-26',
+      '?to=2026-08-28',
+      '?from=2026-02-30&to=2026-08-28',
+      '?from=2026-08-26&to=2026-02-30',
+      '?from=2026-08-29&to=2026-08-28',
+      '?from=yesterday&to=today',
+      '?from=&to=',
+    ]
+    const calls: unknown[] = []
+    const service = {
+      overview: (...args: unknown[]) => {
+        calls.push(args)
+        return OVERVIEW
+      },
+    } as unknown as UsageService
+    // When each query reaches the overview route
+    const results = await Promise.all(queries.map((query) => callOverview(service, USAGE_API_PREFIX + '/overview' + query)))
+    // Then every response is 400 with the documented error and the service is never invoked
+    expect(results.map((row) => row.status)).toEqual([400, 400, 400, 400, 400, 400, 400])
+    expect(JSON.parse(results[0]!.body)).toEqual({ ok: false, error: 'from and to must be YYYY-MM-DD dates with from <= to' })
+    expect(calls).toEqual([])
+  })
+
+  it('operator overview route keeps the 403 access fence ahead of window query validation', async () => {
+    // Given non-loopback and cross-site requests carrying window queries
+    const calls: unknown[] = []
+    const service = {
+      overview: (...args: unknown[]) => {
+        calls.push(args)
+        return OVERVIEW
+      },
+    } as unknown as UsageService
+    const state = { status: 0 }
+    const res = { writeHead: (code: number) => { state.status = code }, end: () => {} } as unknown as ServerResponse
+    const crossSite = {
+      method: 'GET',
+      url: USAGE_API_PREFIX + '/overview?from=bad&to=bad',
+      socket: { remoteAddress: '127.0.0.1' },
+      headers: { host: '127.0.0.1:3080', 'sec-fetch-site': 'cross-site' },
+    } as unknown as IncomingMessage
+    // When those requests hit the route
+    const lan = await callOverview(service, USAGE_API_PREFIX + '/overview?from=2026-08-26&to=2026-08-28', '192.168.1.9')
+    await makeUsageOverviewRoute(HOST_CTX, service).handler(crossSite, res)
+    // Then access is refused before range parsing or service aggregation
+    expect(lan.status).toBe(403)
+    expect(state.status).toBe(403)
+    expect(calls).toEqual([])
+  })
+})
+

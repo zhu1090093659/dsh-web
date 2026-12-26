@@ -13,9 +13,10 @@ import type { BalanceParse, PlanParse } from '../core/adapters.ts'
 import { foldAliasRoutes } from '../core/provider-routes.ts'
 import { deepseekModelSpend } from '../core/pricing.ts'
 import { createLedgerDocument, deserializeLedger, foldUsage, ledgerDayKeys, localDateKey, pruneLedger, summarizeDays, totalTokens } from '../core/ledger.ts'
-import type { BalanceView, CredentialKind, ObservedSpendView, PlanView, ProviderSnapshotState, ProviderSnapshotView, UsageDayView, UsageLedgerDocument, UsageOverviewView, UsageTokenTotals } from '../core/types.ts'
+import type { BalanceView, CredentialKind, ObservedSpendView, PlanView, ProviderSnapshotState, ProviderSnapshotView, UsageDayView, UsageLedgerDocument, UsageOverviewView, UsageTokenTotals, UsageWindowView } from '../core/types.ts'
 import { addTotals, emptyTotals } from '../core/types.ts'
 import { resolveSpendDisplay, type SpendDisplay } from '../core/spend.ts'
+import { calendarDateKeys, clampDateKeyRange, isValidWindowRange, MAX_WINDOW_DAYS } from '../core/period.ts'
 import { appendSpendSample, deserializeSpendSamples, pruneSpendSamples, sumSpendSince, type DshUsageServiceFace, type SpendSample, type SpendTotals } from '../core/spend-budget.ts'
 
 export type { DshUsageServiceFace } from '../core/spend-budget.ts'
@@ -359,7 +360,7 @@ export class UsageService {
   }
 
 
-  overview(): UsageOverviewView {
+  overview(range?: { from: string; to: string }): UsageOverviewView {
     const todayKey = localDateKey(Date.now())
     const routes = this.listProviderRoutes()
     const deepseekAccount = this.deepseekAccountService()
@@ -392,8 +393,22 @@ export class UsageService {
     providers.sort((a, b) => Number(b.supported) - Number(a.supported) || a.displayName.localeCompare(b.displayName))
     const allKeys = ledgerDayKeys(this.ledger)
     const days = allKeys.slice(-TREND_DAYS)
-    const range = summarizeDays(days.map((key) => this.ledger.days[key] ?? {}))
+    const rangeSummary = summarizeDays(days.map((key) => this.ledger.days[key] ?? {}))
     const all = summarizeDays(allKeys.map((key) => this.ledger.days[key] ?? {}))
+    let windowView: UsageWindowView | undefined
+    if (range !== undefined && isValidWindowRange(range.from, range.to)) {
+      const clamped = clampDateKeyRange(range.from, range.to, todayKey, MAX_WINDOW_DAYS)
+      const dates = calendarDateKeys(clamped.from, clamped.to, MAX_WINDOW_DAYS)
+      const dayMaps = dates.map((date) => this.ledger.days[date] ?? {})
+      const summary = summarizeDays(dayMaps)
+      windowView = {
+        from: clamped.from,
+        to: clamped.to,
+        totals: summary.totals,
+        providers: summary.providers,
+        daily: dates.map((date, index) => ({ date, totals: summarizeDays([dayMaps[index] ?? {}]).totals })),
+      }
+    }
     return {
       updatedAt: Date.now(),
 
@@ -409,8 +424,8 @@ export class UsageService {
         range: {
           from: days[0] ?? todayKey,
           to: days[days.length - 1] ?? todayKey,
-          totals: range.totals,
-          providers: range.providers,
+          totals: rangeSummary.totals,
+          providers: rangeSummary.providers,
         },
 
         availableDays: allKeys,
@@ -423,6 +438,7 @@ export class UsageService {
         ...(this.spendWatch !== undefined && this.spendWatch.accruedCny > 0
           ? { observedSpend: { cny: this.spendWatch.accruedCny, since: this.spendWatch.since } satisfies ObservedSpendView }
           : {}),
+        ...(windowView !== undefined ? { window: windowView } : {}),
       },
     }
   }

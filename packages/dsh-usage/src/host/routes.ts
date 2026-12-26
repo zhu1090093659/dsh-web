@@ -64,7 +64,18 @@ export function makeUsageOverviewRoute(ctx: Context, service: UsageService, conn
         writeJson(res, 403, { ok: false, error: 'forbidden: loopback-only' })
         return
       }
-      writeJson(res, 200, service.overview(), { 'cache-control': 'no-store' })
+      const params = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams
+      const fromParam = params.get('from')
+      const toParam = params.get('to')
+      if (fromParam === null && toParam === null) {
+        writeJson(res, 200, service.overview(), { 'cache-control': 'no-store' })
+        return
+      }
+      if (fromParam !== null && toParam !== null && isLedgerDateKey(fromParam) && isLedgerDateKey(toParam) && fromParam <= toParam) {
+        writeJson(res, 200, service.overview({ from: fromParam, to: toParam }), { 'cache-control': 'no-store' })
+        return
+      }
+      writeJson(res, 400, { ok: false, error: 'from and to must be YYYY-MM-DD dates with from <= to' }, { 'cache-control': 'no-store' })
     },
   }
 }

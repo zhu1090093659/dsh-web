@@ -989,3 +989,95 @@ describe('settings descriptor snapshot (#2100)', () => {
   })
 })
 
+
+describe('calendar window overview aggregation', () => {
+  const WINDOW_NOW_MS = new Date(2026, 7, 29, 12, 0, 0).getTime()
+  const TODAY_FIXED = '2026-08-29'
+  const noonMs = (key: string): number => new Date(`${key}T12:00:00`).getTime()
+  const ledgerOf = (service: UsageService): Parameters<typeof foldUsage>[0] =>
+    (service as unknown as { ledger: Parameters<typeof foldUsage>[0] }).ledger
+
+  function seededService(): UsageService {
+    const { ctx } = makeCtx()
+    const service = new UsageService(ctx, OPTIONS)
+    const ledger = ledgerOf(service)
+    foldUsage(ledger, noonMs('2026-08-27'), 'deepseek', 'm-a', { ...emptyTotals(), inputTokens: 100, cacheReadTokens: 40, outputTokens: 30, reasoningTokens: 10, calls: 2, cost: 0.5 })
+    foldUsage(ledger, noonMs('2026-08-29'), 'deepseek', 'm-b', { ...emptyTotals(), inputTokens: 50, outputTokens: 20, calls: 1, cost: 0.25 })
+    foldUsage(ledger, noonMs('2026-08-29'), 'kimi-coding', 'k2', { ...emptyTotals(), inputTokens: 300, outputTokens: 100, calls: 4 })
+    return service
+  }
+
+  it('user overview without a range or with an invalid range omits usage.window and keeps legacy fields', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(WINDOW_NOW_MS)
+    try {
+      // Given a service whose ledger holds recorded days with gaps
+      const service = seededService()
+      // When reading overview with no range, reversed range, and impossible calendar dates
+      const plain = service.overview()
+      const reversed = service.overview({ from: '2026-08-29', to: '2026-08-27' })
+      const impossible = service.overview({ from: '2026-02-30', to: '2026-03-01' })
+      // Then usage.window is absent and the legacy day/range/all fields remain populated
+      expect(plain.usage.window).toBeUndefined()
+      expect(reversed.usage.window).toBeUndefined()
+      expect(impossible.usage.window).toBeUndefined()
+      expect(plain.usage.today.date).toBe(TODAY_FIXED)
+      expect(plain.usage.availableDays).toEqual(['2026-08-27', '2026-08-29'])
+      expect(plain.usage.range?.from).toBe('2026-08-27')
+      expect(plain.usage.all?.to).toBe('2026-08-29')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('user overview with a valid window fills every calendar day with zeros on empty days and sums totals', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(WINDOW_NOW_MS)
+    try {
+      // Given usage on 2026-08-27 and 2026-08-29 and none on 2026-08-26 or 2026-08-28
+      const service = seededService()
+      // When requesting the four-day window ending today
+      const overview = service.overview({ from: '2026-08-26', to: TODAY_FIXED })
+      const window = overview.usage.window
+      // Then daily holds four consecutive days with zero-filled gaps and totals/providers aggregate only that window
+      expect(window?.from).toBe('2026-08-26')
+      expect(window?.to).toBe(TODAY_FIXED)
+      expect(window?.daily.map((row) => row.date)).toEqual(['2026-08-26', '2026-08-27', '2026-08-28', TODAY_FIXED])
+      expect(window?.daily[0]?.totals).toEqual(emptyTotals())
+      expect(window?.daily[2]?.totals).toEqual(emptyTotals())
+      expect(window?.totals.inputTokens).toBe(450)
+      expect(window?.totals.cacheReadTokens).toBe(40)
+      expect(window?.totals.outputTokens).toBe(150)
+      expect(window?.totals.reasoningTokens).toBe(10)
+      expect(window?.totals.calls).toBe(7)
+      expect(window?.totals.cost ?? 0).toBeCloseTo(0.75)
+      expect(window?.providers.map((row) => row.provider)).toEqual(['kimi-coding', 'deepseek'])
+      expect(window?.providers.find((row) => row.provider === 'deepseek')?.models.map((m) => m.model)).toEqual(['m-a', 'm-b'])
+      expect(overview.usage.availableDays).toEqual(['2026-08-27', '2026-08-29'])
+      await service.stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('user overview clamps an oversized or future window to today and at most MAX_WINDOW_DAYS days', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(WINDOW_NOW_MS)
+    try {
+      // Given a ledger spanning an older day outside the maximum window
+      const service = seededService()
+      foldUsage(ledgerOf(service), noonMs('2020-01-02'), 'deepseek', 'm-old', { ...emptyTotals(), inputTokens: 9999, calls: 1 })
+      // When requesting a multi-year range extending past today
+      const window = service.overview({ from: '2020-01-01', to: '2026-12-31' }).usage.window
+      // Then from/to clamp to the last MAX_WINDOW_DAYS ending at today and exclude the older day from window totals
+      expect(window?.to).toBe(TODAY_FIXED)
+      expect(window?.from).toBe('2025-08-25')
+      expect(window?.daily).toHaveLength(370)
+      expect(window?.totals.inputTokens).toBe(450)
+      expect(service.overview().usage.all?.totals.inputTokens).toBe(10449)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+

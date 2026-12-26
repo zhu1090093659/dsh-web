@@ -113,10 +113,10 @@ func protocolErrorTable(t *testing.T) map[string]int {
 }
 
 func TestSharedErrorFixturesMatchGoHub(t *testing.T) {
-	envelope := readSharedEnvelope(t, "team-hub-errors.cases.json", 28)
+	envelope := readSharedEnvelope(t, "team-hub-errors.cases.json", 29)
 	cases := decodeErrorFixtures(t, envelope)
-	if len(cases) < 28 || len(cases) == 0 {
-		t.Fatalf("error fixtures must be non-empty with at least 28 entries, got %d", len(cases))
+	if len(cases) < 29 || len(cases) == 0 {
+		t.Fatalf("error fixtures must be non-empty with at least 29 entries, got %d", len(cases))
 	}
 
 	table := protocolErrorTable(t)
@@ -170,7 +170,7 @@ func TestSharedErrorFixturesMatchGoHub(t *testing.T) {
 }
 
 func TestSharedErrorFixturesOnLiveRoutes(t *testing.T) {
-	envelope := readSharedEnvelope(t, "team-hub-errors.cases.json", 28)
+	envelope := readSharedEnvelope(t, "team-hub-errors.cases.json", 29)
 	cases := decodeErrorFixtures(t, envelope)
 	var versionCase errorEnvelopeFixture
 	for _, item := range cases {

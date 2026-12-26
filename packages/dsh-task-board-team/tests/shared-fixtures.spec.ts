@@ -32,14 +32,14 @@ type ServerFrameCase = {
   expected?: Record<string, unknown>
 }
 
-const ERROR_FLOOR = 28
+const ERROR_FLOOR = 29
 const FRAME_FLOOR = 16
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-type FieldSpec = { kind: 'number' | 'string' | 'object'; required: boolean; fallback: unknown }
+type FieldSpec = { kind: 'number' | 'string' | 'boolean' | 'object'; required: boolean; fallback: unknown }
 
 const ORACLE_TABLE: Record<string, Record<string, FieldSpec>> = {
   pong: { ts: { kind: 'number', required: false, fallback: 0 } },
@@ -52,6 +52,7 @@ const ORACLE_TABLE: Record<string, Record<string, FieldSpec>> = {
   resync_required: {
     reason: { kind: 'string', required: false, fallback: '' },
     latest_seq: { kind: 'number', required: false, fallback: 0 },
+    sync: { kind: 'boolean', required: false, fallback: false },
   },
 }
 
@@ -68,7 +69,9 @@ function oracleReadServerFrame(raw: unknown): Record<string, unknown> | undefine
       ? typeof value === 'number'
       : spec.kind === 'string'
         ? typeof value === 'string'
-        : isRecord(value)
+        : spec.kind === 'boolean'
+          ? typeof value === 'boolean'
+          : isRecord(value)
     if (valid) out[key] = value
     else if (spec.required) return undefined
     else out[key] = spec.fallback
@@ -99,7 +102,7 @@ function randomFrameCandidate(rng: Prng): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   if (rng.bool(0.85)) out.t = rng.pick(tags)
   const scalarPool: readonly unknown[] = [0, 1, -3, 42.5, 1700000000000, NaN, '5', '', 'issue.created', true, false, null, [1], { nested: 'ok' }]
-  for (const key of ['ts', 'seq', 'event', 'reason', 'latest_seq', 'since_seq']) {
+  for (const key of ['ts', 'seq', 'event', 'reason', 'latest_seq', 'since_seq', 'sync']) {
     if (rng.bool(0.75)) out[key] = scalarPool[rng.int(0, scalarPool.length - 1)]
   }
   if (rng.bool(0.7)) out.payload = rng.bool(0.6) ? { issue_id: 'issue_1', nested: { ok: rng.bool() } } : rng.pick(scalarPool)

@@ -108,7 +108,7 @@ export interface HubQuestionAnswer {
 export type HubServerFrame =
   | { t: 'pong'; ts: number }
   | { t: 'event'; seq: number; event: string; payload: Record<string, unknown>; ts: number }
-  | { t: 'resync_required'; reason: string; latest_seq: number }
+  | { t: 'resync_required'; reason: string; latest_seq: number; sync: boolean }
 
 /** Ignore frames whose shape this protocol revision does not recognize. */
 export function readServerFrame(raw: unknown): HubServerFrame | undefined {
@@ -129,6 +129,7 @@ export function readServerFrame(raw: unknown): HubServerFrame | undefined {
         t: 'resync_required',
         reason: typeof frame.reason === 'string' ? frame.reason : '',
         latest_seq: typeof frame.latest_seq === 'number' ? frame.latest_seq : 0,
+        sync: typeof frame.sync === 'boolean' ? frame.sync : false,
       }
     default:
       return undefined

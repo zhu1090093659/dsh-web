@@ -1,5 +1,5 @@
 {
-  "minCases": 28,
+  "minCases": 29,
   "cases": [
     {
       "id": "unauthorized",
@@ -208,6 +208,21 @@
           "code": "QUESTION_NOT_PENDING",
           "message": "The question is no longer pending.",
           "details": {}
+        }
+      }
+    },
+    {
+      "id": "question-stale",
+      "code": "QUESTION_STALE",
+      "status": 409,
+      "envelope": {
+        "error": {
+          "code": "QUESTION_STALE",
+          "message": "This answer targets a stale version or a different question.",
+          "details": {
+            "ask_id": "ask_01j7b5w8m4f9q2e3r6t1y8u4ie",
+            "ask_version": 2
+          }
         }
       }
     },

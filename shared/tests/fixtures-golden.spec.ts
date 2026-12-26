@@ -39,12 +39,12 @@ describe('loadFixtureCases', () => {
     const options = { minimum: 1 }
 
     // When the named fixture envelopes are loaded
-    const errors = loadFixtureCases('team-hub-errors', { ...options, minimum: 28 })
+    const errors = loadFixtureCases('team-hub-errors', { ...options, minimum: 29 })
     const frames = loadFixtureCases('team-hub-server-frames', { ...options, minimum: 16 })
 
     // Then both are non-empty and satisfy their declared and caller floors
     expect(errors.cases.length).toBeGreaterThan(0)
-    expect(errors.cases.length).toBeGreaterThanOrEqual(28)
+    expect(errors.cases.length).toBeGreaterThanOrEqual(29)
     expect(frames.cases.length).toBeGreaterThan(0)
     expect(frames.cases.length).toBeGreaterThanOrEqual(16)
   })

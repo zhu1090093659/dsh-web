@@ -21,12 +21,14 @@
       "frame": {
         "t": "resync_required",
         "reason": "no_sequence",
-        "latest_seq": 0
+        "latest_seq": 0,
+        "sync": true
       },
       "expected": {
         "t": "resync_required",
         "reason": "no_sequence",
-        "latest_seq": 0
+        "latest_seq": 0,
+        "sync": true
       }
     },
     {
@@ -36,12 +38,14 @@
       "frame": {
         "t": "resync_required",
         "reason": "sequence_ahead",
-        "latest_seq": 42
+        "latest_seq": 42,
+        "sync": true
       },
       "expected": {
         "t": "resync_required",
         "reason": "sequence_ahead",
-        "latest_seq": 42
+        "latest_seq": 42,
+        "sync": true
       }
     },
     {
@@ -51,12 +55,14 @@
       "frame": {
         "t": "resync_required",
         "reason": "sequence_too_old",
-        "latest_seq": 1005
+        "latest_seq": 1005,
+        "sync": true
       },
       "expected": {
         "t": "resync_required",
         "reason": "sequence_too_old",
-        "latest_seq": 1005
+        "latest_seq": 1005,
+        "sync": true
       }
     },
     {
@@ -215,7 +221,8 @@
       "expected": {
         "t": "resync_required",
         "reason": "",
-        "latest_seq": 0
+        "latest_seq": 0,
+        "sync": false
       }
     },
     {

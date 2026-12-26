@@ -52,6 +52,7 @@ import { existsSync, mkdirSync, rmSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { EMOJI_RE, isSkippedPath } from "./emoji-audit.mjs"
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), `..`)
 
@@ -64,8 +65,8 @@ export const DEFAULT_CONCURRENCY = 2
 /** worktree 工作区根目录（定期用 --cleanup 清理）。 */
 export const DEFAULT_WORKTREE_ROOT = join(homedir(), `remote-e2e`)
 
-/** 与 ci.yml 的 emoji 检查完全一致的码点范围（U+1F000-1FAFF / 2600-27BF / 2B00-2BFF / 区域指示符 / FE0F / ZWJ）。 */
-export const EMOJI_RE = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{1F1E6}-\u{1F1FF}]|[\uFE0F\u200D]/u
+/** 与 scripts/emoji-audit.mjs（CI emoji:check 门禁）共用的码点范围。 */
+export { EMOJI_RE }
 export const EMOJI_GLOBAL_RE = new RegExp(EMOJI_RE.source, 'gu')
 
 export const CONVENTIONAL_COMMIT_RE = /^(feat|fix|chore|docs|test|refactor|perf)(\([^)]+\))?!?: .+/
@@ -82,11 +83,12 @@ export const TEXT_ONLY_MODEL_RES = [
   /mistral/i,
 ]
 
-/** 新增二进制文件白名单（对齐 ci.yml emoji 检查的 skip_suffixes + 常见文档）。 */
+/** checkForbiddenFiles 的新增二进制文件白名单（拦截二进制垃圾/可执行文件；emoji 扫描跳过规则由 emoji-audit.mjs isSkippedPath 单独决定）。 */
 export const ALLOWED_BINARY_EXT = new Set([
   `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`, `.ico`,
   `.woff`, `.woff2`, `.ttf`, `.otf`, `.eot`,
   `.pdf`, `.zip`, `.gz`,
+  `.mp4`, `.mov`, `.webm`, `.mp3`, `.wav`,
 ])
 
 export const FORBIDDEN_PATH_RES = [
@@ -128,23 +130,31 @@ export const SECRET_RES = [
 
 const TEST_PATH_RE = /(^|\/)(test|tests|__tests__|fixtures?)(\/|$)|(\.test|\.spec)\.[a-z0-9]+$/i
 
-/** CI 门禁序列（对齐 ci.yml 的步骤集合与先后：一致性检查与规则门禁在 build 前跑，
- * 这样审查工作树上报出的失败与 PR 车道一致，也避免本机路径嵌入 bundle 干扰
- * libs / sync-shared 的产物比对）。 */
-const BUILD_STEPS = [
+/** 本地单 worktree 运行的 Node 门禁集合（元组：[名称, 命令, 参数, 超时 ms]）。
+ * 与 ci.yml 对齐：廉价文本/静态门禁（emoji、test:standards、i18n、lint、coverage
+ * inventory）在 typecheck/build 前运行；typecheck 物化 git-ignored 的 sync-shared
+ * 生成副本；随后 build、4 路有界 test-shard（ci.yml unit-tests 的分片方式）、
+ * test:scripts、runtime-deps / aggregate / docs 门禁。
+ * 有意差异：本地不跑 actionlint docker、Go team-hub vet/test 与 plugin-mount 浏览器
+ * 冒烟；不在 typecheck 后重复跑 sync-shared:check（副本已由 typecheck 物化，sync
+ * 一致性由 test:scripts 中的 sync-shared.test.mjs 校验）；不跑 libs:check。 */
+export const BUILD_STEPS = [
   [`install`, `pnpm`, [`install`, `--frozen-lockfile`, `--ignore-scripts`], 20 * 60 * 1000],
+  [`emoji:check`, `pnpm`, [`emoji:check`], 5 * 60 * 1000],
+  [`test:standards`, `pnpm`, [`test:standards`], 5 * 60 * 1000],
+  [`coverage-inventory`, process.execPath, [`scripts/coverage-gate.mjs`, `--check-inventory`], 5 * 60 * 1000],
+  [`i18n:check`, `pnpm`, [`i18n:check`], 5 * 60 * 1000],
+  [`lint`, `pnpm`, [`lint`], 5 * 60 * 1000],
   [`typecheck`, `pnpm`, [`typecheck`], 10 * 60 * 1000],
-  [`sync-shared:check`, `pnpm`, [`sync-shared:check`], 5 * 60 * 1000],
-  [`libs:check`, `pnpm`, [`libs:check`], 5 * 60 * 1000],
   [`build`, `pnpm`, [`build`], 20 * 60 * 1000],
-  [`test`, `pnpm`, [`test`], 15 * 60 * 1000],
+  [`test-shard-1`, process.execPath, [`scripts/test-shard.mjs`, `1`, `4`, `--concurrency`, `2`, `--timeout`, `300`], 25 * 60 * 1000],
+  [`test-shard-2`, process.execPath, [`scripts/test-shard.mjs`, `2`, `4`, `--concurrency`, `2`, `--timeout`, `300`], 25 * 60 * 1000],
+  [`test-shard-3`, process.execPath, [`scripts/test-shard.mjs`, `3`, `4`, `--concurrency`, `2`, `--timeout`, `300`], 25 * 60 * 1000],
+  [`test-shard-4`, process.execPath, [`scripts/test-shard.mjs`, `4`, `4`, `--concurrency`, `2`, `--timeout`, `300`], 25 * 60 * 1000],
   [`test:scripts`, `pnpm`, [`test:scripts`], 10 * 60 * 1000],
   [`runtime-deps:check`, `pnpm`, [`runtime-deps:check`], 5 * 60 * 1000],
   [`aggregate:check`, `pnpm`, [`aggregate:check`], 10 * 60 * 1000],
-  [`emoji:check`, `pnpm`, [`emoji:check`], 5 * 60 * 1000],
-  [`test:standards`, `pnpm`, [`test:standards`], 5 * 60 * 1000],
   [`docs:check`, `pnpm`, [`docs:check`], 10 * 60 * 1000],
-  [`i18n:check`, `pnpm`, [`i18n:check`], 5 * 60 * 1000],
 ]
 
 
@@ -258,10 +268,11 @@ export function checkSecrets(diffText, addedLines) {
   return findings
 }
 
-/** emoji 扫描：与 ci.yml 相同码点范围，命中新增行即拒绝。 */
+/** emoji 扫描：复用 scripts/emoji-audit.mjs 的码点范围与 isSkippedPath 跳过规则（同 CI emoji:check），命中新增行即拒绝。 */
 export function checkEmoji(diffText, addedLines) {
   const findings = []
   for (const { path, line, text } of addedLines ?? addedLinesFromDiff(diffText)) {
+    if (isSkippedPath(path)) continue
     for (const m of text.matchAll(EMOJI_GLOBAL_RE)) {
       findings.push({
         severity: `reject`, rule: `emoji`,
@@ -304,8 +315,18 @@ function isBlank(value) {
   return normalized === `` || normalized === `no response` || normalized === `_no response_`
 }
 
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, `\\$&`)
+}
+
 function hasCheckedLine(value, label) {
-  return String(value).split(`\n`).some((line) => /^-\s*\[[xX]\]/.test(line) && line.includes(label))
+  const pattern = new RegExp('^-\\s*\\[[xX]\\]\\s*' + escapeRegExp(label) + '\\s*$', 'm')
+  return pattern.test(String(value))
+}
+
+function hasCheckedPrefix(value, label) {
+  const pattern = new RegExp('^-\\s*\\[[xX]\\]\\s*' + escapeRegExp(label) + '(?=$|[\\s：:。])', 'm')
+  return pattern.test(String(value))
 }
 
 function hasAnyCheckedBox(value) {
@@ -320,6 +341,16 @@ function hasEvidence(value) {
 const FIELD_LABELS = new Set([
   `执行的命令`, `结果摘要`, `使用的 AI 模型`, `使用的编码 Agent 工具`,
 ])
+
+const CHECK_LABELS = {
+  latest: '我已基于最新 `dev` 分支开发，或在提交前已 rebase / 合并最新 `dev`。',
+  ownEvidence: '我提供了自己本地测试的证据（执行的命令 / 测试结果 / 运行截图）。',
+  upstreamSync: '我已同步上游最新 `dev` 分支（`git fetch origin && git rebase origin/dev`），并附上同步后重新测试通过的证据（视觉 / 用户可见变更附截图）。',
+  userFacing: '面向用户的功能或行为变更',
+  visualFix: '视觉修复（UI / 视觉类问题的修复）',
+  visualScreenshot: '我提供了修复完成后的截图（完成态或修复前后对比）。',
+  visualMultimodal: '修复使用的 AI 模型支持图像输入（多模态模型）；未使用 AI 编码时此项视为满足。',
+}
 
 function readField(section, label) {
   const cleaned = String(section).replace(/<!--[\s\S]*?-->/g, ``)
@@ -343,8 +374,9 @@ function readField(section, label) {
 }
 
 /**
- * PR 模板合规检查：对齐 pr-contribution-rules.yml 的规则，另补充
- * 摘要非空与 AI 编码披露必填（模板标注必填，CI 未查）。
+ * PR 模板合规检查：pr-contribution-rules.yml 校验的勾选项使用与 CI 完全一致的
+ * 行锚定正则与完整模板标签；另保留本地更严的必填规则（摘要非空、AI 编码披露必填
+ * 及 AI 模型填写，模板标注必填但 CI 未查）。
  * prInfo: gh pr view 的 JSON（含 body / author.login）；repoOwner: 仓库 owner。
  */
 export function checkTemplate(prInfo, repoOwner) {
@@ -369,7 +401,7 @@ export function checkTemplate(prInfo, repoOwner) {
   if (!hasAnyCheckedBox(prCategory)) {
     findings.push({ severity: `reject`, rule: `template`, message: `PR 类别（PR Category）未勾选任何一项` })
   }
-  if (!hasCheckedLine(latest, `我已基于最新`)) {
+  if (!hasCheckedLine(latest, CHECK_LABELS.latest)) {
     findings.push({ severity: `reject`, rule: `template`, message: `最新代码确认（Latest Codebase Confirmation）未勾选（须基于最新 dev 分支）` })
   }
   const validationCommands = readField(validation, `执行的命令`)
@@ -380,9 +412,9 @@ export function checkTemplate(prInfo, repoOwner) {
 
   // AI 编码披露（模板必填；CI 未查，本地补上）
   const ai = readSection(body, `AI 编码披露（AI Coding Disclosure）`)
-  const fullyAI = hasCheckedLine(ai, `完全 AI 编码`)
-  const partialAI = hasCheckedLine(ai, `部分 AI 辅助`)
-  const noAI = hasCheckedLine(ai, `未使用 AI 编码辅助`)
+  const fullyAI = hasCheckedPrefix(ai, `完全 AI 编码`)
+  const partialAI = hasCheckedPrefix(ai, `部分 AI 辅助`)
+  const noAI = hasCheckedPrefix(ai, `未使用 AI 编码辅助`)
   if (!fullyAI && !partialAI && !noAI) {
     findings.push({ severity: `reject`, rule: `template`, message: `AI 编码披露（AI Coding Disclosure）未勾选任何一项（模板必填）` })
   } else if ((fullyAI || partialAI) && !noAI) {
@@ -394,23 +426,23 @@ export function checkTemplate(prInfo, repoOwner) {
 
   const isRepoOwner = prInfo.author && prInfo.author.login === repoOwner
   if (!isRepoOwner) {
-    if (!hasCheckedLine(evidenceRules, `我提供了自己本地测试的证据`)) {
+    if (!hasCheckedLine(evidenceRules, CHECK_LABELS.ownEvidence)) {
       findings.push({ severity: `reject`, rule: `template`, message: `贡献者 PR 必须勾选「测试证据与上游同步」的自测证据项（提供自己本地测试的证据）` })
     }
-    if (!hasCheckedLine(evidenceRules, `我已同步上游最新`)) {
+    if (!hasCheckedLine(evidenceRules, CHECK_LABELS.upstreamSync)) {
       findings.push({ severity: `reject`, rule: `template`, message: `贡献者 PR 必须勾选「测试证据与上游同步」的上游同步项（同步 dev 最新代码并附重测证据）` })
     }
-    const userFacing = hasCheckedLine(prType, `面向用户的功能或行为变更`)
-    const visualFix = hasCheckedLine(prType, `视觉修复`)
+    const userFacing = hasCheckedLine(prType, CHECK_LABELS.userFacing)
+    const visualFix = hasCheckedLine(prType, CHECK_LABELS.visualFix)
     if ((visualFix || userFacing) && !hasEvidence(evidence)) {
       findings.push({ severity: `reject`, rule: `template`, message: `视觉修复 / 用户可见变更的 PR 必须附带截图或视频证据（视觉修复还需完成态或修复前后对比截图）` })
     }
     if (visualFix) {
-      if (!hasCheckedLine(visualRules, `我提供了修复完成后的截图`)) {
+      if (!hasCheckedLine(visualRules, CHECK_LABELS.visualScreenshot)) {
         findings.push({ severity: `reject`, rule: `template`, message: `视觉修复 PR 必须勾选「视觉修复要求」的完成截图项（提供修复完成后的截图）` })
       }
       const aiUsed = fullyAI || partialAI
-      if (aiUsed && !hasCheckedLine(visualRules, `修复使用的 AI 模型支持图像输入`)) {
+      if (aiUsed && !hasCheckedLine(visualRules, CHECK_LABELS.visualMultimodal)) {
         findings.push({ severity: `reject`, rule: `template`, message: `视觉修复必须使用支持图像输入的多模态 AI 模型完成（「视觉修复要求」节勾选并填写模型名）` })
       }
       if (aiUsed) {
@@ -708,7 +740,7 @@ function cleanupStale(repoRoot) {
 // ---------------------------------------------------------------- CLI
 const HELP = `用法: node scripts/pr-review.mjs [选项] [PR编号...]
 
-本地批量审核远程 PR：静态硬性规则 + 工作区 worktree 构建验证（对齐 CI 门禁）。
+本地批量审核远程 PR：静态硬性规则 + 工作区 worktree Node 门禁集验证（不含 actionlint / Go / 浏览器冒烟）。
 
   PR编号...                 审核指定 PR（可多个）
   --open                    审核全部 open PR（一次多个）

@@ -1,4 +1,4 @@
 # Bilingual-pair consistency record: the git blob hash of each side as of the
 # last confirmed-consistent state. Both languages carry equal authority.
-2026-12-26-cross-language-fixtures-and-golden-discipline.md: b97c0d0caf325f7f65cf5ba3bf15a546ea217298
-2026-12-26-cross-language-fixtures-and-golden-discipline.zh.md: 8e622073a27e1d01478c5e5d627de0657f5bd4e4
+2026-12-26-cross-language-fixtures-and-golden-discipline.md: a978b376e86bb5131248d19d8612fd63e926688d
+2026-12-26-cross-language-fixtures-and-golden-discipline.zh.md: e175cc200495f2295570e2135e53c04c4647a16f

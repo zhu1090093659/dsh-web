@@ -3,7 +3,7 @@
 /**
  * Runtime dependency guardrail (issue #70).
  *
- * Every bare (non-relative) import in a package's committed lib/ must
+ * Every bare (non-relative) import in a package's built lib/ must
  * resolve at consumer install time:
  *
  * - node:* builtins are always available;
@@ -16,10 +16,10 @@
  * cannot resolve. This script makes that whole bug class fail fast in CI
  * instead of at user boot.
  *
- * Only git-tracked lib/ files are scanned: some packages deliberately do not
- * commit lib/ (e.g. dsh-ssh ships a release build that bundles its deps), so
- * scanning the working tree would flag stale build leftovers that are not
- * part of the repository's shipped state.
+ * Package directories are located from git-tracked package.json files under
+ * packages/, and each package's lib/ output is walked on disk (lib/ is
+ * git-ignored and materialized by pnpm build, so scanning tracked lib/ files
+ * would scan nothing and fail closed on the zero-package guard).
  *
  * Usage: node scripts/runtime-deps-check.mjs
  * Tests: node --test scripts/runtime-deps-check.test.mjs

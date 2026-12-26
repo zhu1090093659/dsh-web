@@ -52,7 +52,6 @@
 
 ```sh
 pnpm build
-pnpm sync-shared:check
 pnpm typecheck
 pnpm lint
 pnpm test
@@ -66,7 +65,6 @@ pnpm emoji:check
 pnpm market:fetch
 pnpm market:build
 pnpm market:check
-pnpm libs:check
 node scripts/verify-version.mjs 0.4.37
 ```
 

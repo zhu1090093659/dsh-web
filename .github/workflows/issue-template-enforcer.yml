@@ -12,6 +12,7 @@ jobs:
   enforce:
     name: Close issues that skip the template
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - name: Validate issue template

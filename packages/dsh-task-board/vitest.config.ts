@@ -14,6 +14,8 @@ export default defineConfig({
     include: ['tests/**/*.{spec,test}.{ts,tsx}'],
     pool: 'forks',
     setupFiles: ['./vitest.setup.ts'],
+    maxWorkers: process.env.CI ? 2 : 4,
+    testTimeout: 30_000,
     // @deepseek-ai SDK packages ship browser bundles (CSS imports included);
     // keep them vite-transformed instead of node-externalized.
     server: {

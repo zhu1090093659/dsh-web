@@ -115,8 +115,8 @@ active panel (#76 #87)`。提交信息禁止 emoji（全仓规则）。
 
 1. **门禁全绿**：`pnpm typecheck` / `pnpm lint` / `pnpm test` / `pnpm test:standards` /
    `pnpm test:scripts` / `pnpm docs:check` / `pnpm i18n:check` / `pnpm emoji:check`；
-   涉及聚合包、提交的 `lib/` 产物或市场时另跑 `pnpm aggregate:check` / `pnpm libs:check` /
-   `pnpm market:check`。
+   涉及聚合包或市场时另跑 `pnpm aggregate:check` / `pnpm market:check`（`lib/` 均 git-ignored，
+   经 `pnpm build` 物化后由 `pnpm runtime-deps:check` 校验）。
 2. **文档同步**：改包 README 必须同 PR 维护中英双语三件套（`README.md` +
    `README.zh.md` + `README.i18n.yaml`），改完任一侧后重录配对记录：
 

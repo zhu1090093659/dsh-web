@@ -5,7 +5,7 @@
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { auditTree, decodeText, isEmojiCodePoint, isSkippedPath, scanText } from './emoji-audit.mjs'
+import { EMOJI_RE, SKIP_SUFFIXES, auditTree, decodeText, isEmojiCodePoint, isSkippedPath, scanText } from './emoji-audit.mjs'
 
 const WARNING = String.fromCodePoint(0x26a0)
 
@@ -50,6 +50,19 @@ describe('isSkippedPath', () => {
     assert.equal(isSkippedPath('docs/development.md'), false)
     assert.equal(isSkippedPath('market/src/app.ts'), false)
     assert.equal(isSkippedPath('.github/workflows/ci.yml'), false)
+  })
+
+  it('exports SKIP_SUFFIXES and EMOJI_RE for consumers such as pr-review', () => {
+    assert.equal(SKIP_SUFFIXES.has('.mp4'), true)
+    assert.equal(SKIP_SUFFIXES.has('.wasm'), true)
+    assert.equal(SKIP_SUFFIXES.has('.mp3'), true)
+    assert.equal(SKIP_SUFFIXES.has('.svg'), false)
+    assert.equal(isSkippedPath('fixtures/clip.mp4'), true)
+    assert.equal(isSkippedPath('fixtures/module.wasm'), true)
+    assert.equal(isSkippedPath('assets/icon.svg'), false)
+    assert.equal(EMOJI_RE.test('plain ascii'), false)
+    assert.equal(EMOJI_RE.test(WARNING), true)
+    assert.equal(scanText('<svg>' + WARNING + '</svg>').length, 1)
   })
 })
 

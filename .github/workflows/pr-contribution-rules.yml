@@ -13,6 +13,7 @@ jobs:
   enforce:
     name: Validate PR contribution evidence
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     if: ${{ !github.event.pull_request.draft }}
 
     steps:

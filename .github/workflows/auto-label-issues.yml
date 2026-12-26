@@ -12,6 +12,7 @@ jobs:
   label:
     name: Apply labels based on issue fields
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - name: Parse issue template and add labels

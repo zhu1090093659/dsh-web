@@ -1,11 +1,14 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import vm from "node:vm"
 import {
   parseNumstat, parseNameStatus, addedLinesFromDiff,
   checkSize, checkForbiddenFiles, checkSecrets, checkEmoji,
   checkWorkflowChanges, checkLockfile, checkTemplate, checkCommits,
-  finalVerdict, parseArgs, fmtBytes, DEFAULT_MAX_ADDED,
+  finalVerdict, parseArgs, fmtBytes, DEFAULT_MAX_ADDED, BUILD_STEPS,
 } from "./pr-review.mjs"
+import { isSkippedPath, scanText } from "./emoji-audit.mjs"
 
 
 // ---------------------------------------------------------------- parseNumstat
@@ -367,8 +370,162 @@ test(`参数解析`, () => {
   assert.throws(() => parseArgs([`--bogus`]))
 })
 
-test(`fmtBytes`, () => {
-  assert.equal(fmtBytes(0), `0 B`)
-  assert.equal(fmtBytes(1024), `1.0 KB`)
+test('fmtBytes', () => {
+  assert.equal(fmtBytes(0), '0 B')
+  assert.equal(fmtBytes(1024), '1.0 KB')
   assert.match(fmtBytes(1024 * 1024), /MB/)
+})
+
+test('emoji 扫描跳过规则与 emoji-audit.mjs isSkippedPath 一致', () => {
+  const warning = String.fromCodePoint(0x26a0)
+  const pictograph = String.fromCodePoint(0x1f600)
+  const lines = [
+    { path: 'fixtures/demo.mp4', line: 1, text: '+binary ' + pictograph },
+    { path: 'fixtures/plugin.wasm', line: 1, text: '+wasm ' + warning },
+    { path: 'fixtures/sound.mp3', line: 1, text: '+mp3 ' + pictograph },
+  ]
+  assert.equal(checkEmoji('', lines).length, 0)
+  assert.equal(isSkippedPath('fixtures/demo.mp4'), true)
+  assert.equal(isSkippedPath('fixtures/plugin.wasm'), true)
+  assert.equal(isSkippedPath('fixtures/sound.mp3'), true)
+
+  const svgLine = [{ path: 'assets/icon.svg', line: 2, text: '<text>' + pictograph + '</text>' }]
+  assert.equal(isSkippedPath('assets/icon.svg'), false)
+  assert.equal(scanText(svgLine[0].text).length, 1)
+  const svgFindings = checkEmoji('', svgLine)
+  assert.equal(svgFindings.length, 1)
+  assert.equal(svgFindings[0].severity, 'reject')
+
+  const svgDiff = 'diff --git a/assets/icon.svg b/assets/icon.svg\n@@ -1 +1 @@\n+<text>' + warning + '</text>'
+  assert.equal(checkEmoji(svgDiff).length, 1)
+
+  const forbidden = checkForbiddenFiles([{ path: 'bin/tool.exe', binary: true }, { path: 'node_modules/x/index.js', binary: false }])
+  assert.equal(forbidden.length, 2)
+  assert.ok(forbidden.every((f) => f.severity === 'reject'))
+})
+
+test('BUILD_STEPS mirrors the local Node CI gate set without dead or unbounded steps', () => {
+  const labels = BUILD_STEPS.map((step) => step[0])
+  assert.equal(labels.includes('libs:check'), false)
+  assert.equal(BUILD_STEPS.some(([, , args]) => args.includes('libs:check') || args.includes('sync-shared:check')), false)
+  assert.equal(labels.includes('lint'), true)
+
+  const buildIdx = labels.indexOf('build')
+  assert.ok(buildIdx > 0)
+  assert.ok(buildIdx < labels.indexOf('runtime-deps:check'))
+  assert.ok(labels.indexOf('typecheck') < buildIdx)
+  for (const gate of ['emoji:check', 'test:standards', 'i18n:check', 'lint']) {
+    assert.ok(labels.indexOf(gate) > 0 && labels.indexOf(gate) < buildIdx, gate + ' must run before build')
+  }
+
+  assert.equal(BUILD_STEPS.some(([, cmd, args]) => cmd === 'pnpm' && args[0] === 'test'), false)
+  const shards = BUILD_STEPS.filter(([, , args]) => args[0] === 'scripts/test-shard.mjs')
+  assert.deepEqual(shards.map(([, , args]) => args[1]), ['1', '2', '3', '4'])
+  for (const [name, cmd, args, timeoutMs] of BUILD_STEPS) {
+    assert.ok(timeoutMs > 0 && Number.isFinite(timeoutMs), name + ' has a bounded timeout')
+    if (args[0] === 'scripts/test-shard.mjs') {
+      assert.ok(cmd === process.execPath || cmd === 'node')
+      assert.deepEqual(args.slice(2), ['4', '--concurrency', '2', '--timeout', '300'])
+    }
+  }
+
+  const inventoryStep = BUILD_STEPS.find(([, , args]) => args[0] === 'scripts/coverage-gate.mjs')
+  assert.ok(inventoryStep)
+  assert.deepEqual(inventoryStep[2], ['scripts/coverage-gate.mjs', '--check-inventory'])
+})
+
+function loadCiTemplateHelpers() {
+  const lines = readFileSync(new URL('../.github/workflows/pr-contribution-rules.yml', import.meta.url), 'utf8').split('\n')
+  const sliceBlock = (startPrefix) => {
+    const start = lines.findIndex((line) => line.trim().startsWith(startPrefix))
+    const end = lines.findIndex((line, index) => index > start && (line.trim() === '};' || line.trim() === '}'))
+    assert.ok(start >= 0 && end > start, 'CI block found: ' + startPrefix)
+    return lines.slice(start, end + 1).map((line) => line.trim())
+  }
+  const escapeLine = lines.find((line) => line.trim().startsWith('const escapeRegExp ='))
+  assert.ok(escapeLine)
+  const code = [
+    escapeLine.trim(),
+    ...sliceBlock('const readSection ='),
+    ...sliceBlock('const hasCheckedLine ='),
+    'this.readSection = readSection; this.hasCheckedLine = hasCheckedLine;',
+  ].join('\n')
+  const sandbox = { body: '' }
+  vm.runInNewContext('(function() { ' + code + ' }).call(this)', sandbox)
+  return {
+    ciReadSection: (body, label) => {
+      sandbox.body = body
+      return sandbox.readSection(label)
+    },
+    ciHasCheckedLine: sandbox.hasCheckedLine,
+  }
+}
+
+test('CI-checked checkbox lines accept and reject identically in pr-review and pr-contribution-rules.yml', () => {
+  const { ciReadSection, ciHasCheckedLine } = loadCiTemplateHelpers()
+  const cases = [
+    {
+      section: '最新代码确认（Latest Codebase Confirmation）',
+      label: '我已基于最新 \u0060dev\u0060 分支开发，或在提交前已 rebase / 合并最新 \u0060dev\u0060。',
+      visual: false,
+      needle: '最新代码确认',
+    },
+    {
+      section: '测试证据与上游同步（Test Evidence & Upstream Sync）',
+      label: '我提供了自己本地测试的证据（执行的命令 / 测试结果 / 运行截图）。',
+      visual: false,
+      needle: '自测证据',
+    },
+    {
+      section: '测试证据与上游同步（Test Evidence & Upstream Sync）',
+      label: '我已同步上游最新 \u0060dev\u0060 分支（\u0060git fetch origin && git rebase origin/dev\u0060），并附上同步后重新测试通过的证据（视觉 / 用户可见变更附截图）。',
+      visual: false,
+      needle: '上游同步',
+    },
+    {
+      section: '视觉修复要求（Visual Fix Requirements）',
+      label: '我提供了修复完成后的截图（完成态或修复前后对比）。',
+      visual: true,
+      needle: '完成截图',
+    },
+    {
+      section: '视觉修复要求（Visual Fix Requirements）',
+      label: '修复使用的 AI 模型支持图像输入（多模态模型）；未使用 AI 编码时此项视为满足。',
+      visual: true,
+      needle: '「视觉修复要求」节勾选并填写模型名',
+    },
+  ]
+
+  for (const item of cases) {
+    const baseBody = makeBody({ author: { login: 'someone' }, visual: item.visual }).body
+    const canonicalLine = '- [x] ' + item.label
+    assert.ok(baseBody.includes(canonicalLine), 'template fixture contains ' + item.label)
+    const prefixLabel = item.label.slice(0, 6)
+    const variants = [
+      canonicalLine,
+      '- [X] ' + item.label,
+      '- [ ] ' + item.label,
+      canonicalLine + ' 追加未说明文字',
+      '- [x] ' + prefixLabel,
+      '  ' + canonicalLine,
+      canonicalLine + '   ',
+    ]
+    for (const variant of variants) {
+      const body = baseBody.replace(canonicalLine, variant)
+      const ciAccepts = ciHasCheckedLine(ciReadSection(body, item.section), item.label)
+      const localFindings = checkTemplate({ body, author: { login: 'someone' } }, 'owner')
+      const localRejects = localFindings.some((f) => f.severity === 'reject' && f.message.includes(item.needle))
+      assert.equal(ciAccepts, !localRejects, item.label + ' variant mismatch: ' + JSON.stringify(variant))
+    }
+  }
+
+  const baseUserBody = makeBody({ author: { login: 'someone' } }).body.replace(/^!\[screenshot\].*$/m, '')
+  const userLabel = '面向用户的功能或行为变更'
+  for (const variant of ['- [x] ' + userLabel, '- [ ] ' + userLabel, '- [x] ' + userLabel + '（带附加说明）']) {
+    const body = baseUserBody.replace('- [x] ' + userLabel, variant)
+    const ciRequiresEvidence = ciHasCheckedLine(ciReadSection(body, 'PR 类型（PR Type）'), userLabel)
+    const localFindings = checkTemplate({ body, author: { login: 'someone' } }, 'owner')
+    const localRequiresEvidence = localFindings.some((f) => f.severity === 'reject' && f.message.includes('必须附带截图或视频证据'))
+    assert.equal(ciRequiresEvidence, localRequiresEvidence, 'userFacing variant mismatch: ' + variant)
+  }
 })

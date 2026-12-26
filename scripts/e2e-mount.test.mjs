@@ -100,12 +100,25 @@ test('release.yml verify-release runs registry smoke on publish and explicit che
 test('frozen CI check contexts keep their exact names', () => {
   const ci = readFileSync(join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8')
   const guard = readFileSync(join(ROOT, '.github', 'workflows', 'agent-notes-guard.yml'), 'utf8')
-  for (const required of [
-    'name: CI checks',
-    '\n  plugin-mount:\n',
-    'name: Validate PR contribution evidence',
-  ]) {
+  const pushEvidence = readFileSync(join(ROOT, '.github', 'workflows', 'push-contribution-evidence.yml'), 'utf8')
+  const prRules = readFileSync(join(ROOT, '.github', 'workflows', 'pr-contribution-rules.yml'), 'utf8')
+  for (const required of ['name: CI checks', '\n  plugin-mount:\n']) {
     assert.ok(has(ci, required))
   }
+  assert.equal(has(ci, 'name: Validate PR contribution evidence'), false)
   assert.ok(has(guard, 'name: guard-agent-notes'))
+  assert.ok(has(pushEvidence, 'name: Validate PR contribution evidence'))
+  assert.ok(has(pushEvidence, '  push:\n    branches:\n      - main\n      - dev'))
+  assert.equal(has(pushEvidence, 'pull_request'), false)
+  assert.ok(has(pushEvidence, 'timeout-minutes:'))
+  assert.ok(has(prRules, 'name: Validate PR contribution evidence'))
+})
+
+test('pack commands skip lifecycle rebuilds and checkout intent installs the base cohort in one step', () => {
+  const ci = readFileSync(join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8')
+  const script = readFileSync(join(ROOT, 'scripts', 'e2e-mount.sh'), 'utf8')
+  assert.ok(has(ci, 'pnpm pack --pack-destination "$RUNNER_TEMP/family-tgzs" --ignore-scripts'))
+  assert.ok(has(script, 'pnpm pack --pack-destination "$pack_dir" --silent --ignore-scripts >/dev/null'))
+  assert.ok(has(script, 'dsh_step "安装 dsh-base / dsh-web-app@$cohort" "$home" checkout-base.log plugin --profile web add "@deepseek-ai/dsh-base@$cohort" "@deepseek-ai/dsh-web-app@$cohort"'))
+  assert.equal(has(script, 'checkout-web-app.log'), false)
 })

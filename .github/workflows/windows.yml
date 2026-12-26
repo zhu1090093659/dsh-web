@@ -25,7 +25,20 @@ jobs:
 
     steps:
       - name: Checkout
+        id: checkout
         uses: actions/checkout@v5
+        continue-on-error: true
+        timeout-minutes: 3
+
+      - name: Drop a partial clone
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: rm -rf "$GITHUB_WORKSPACE/.git"
+
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@v5
+        timeout-minutes: 5
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v5
@@ -43,7 +56,9 @@ jobs:
         run: pnpm sync-shared
 
       - name: Remote bridge tests
+        timeout-minutes: 10
         run: pnpm --filter @linxin666/dsh-remote-bridge test
 
       - name: Browser view tests
+        timeout-minutes: 10
         run: pnpm --filter @linxin666/dsh-client-ui-browser-view test

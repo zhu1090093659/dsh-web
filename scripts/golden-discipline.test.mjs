@@ -74,3 +74,33 @@ test('test source audit requires PBT and an independent oracle for committed gol
   const helperUnitTest = auditTestSource('shared/tests/fixtures-golden.spec.ts', 'const dir = tmpdir(); assertGolden({ goldenPath: dir + "/a.golden.json" })')
   assert.deepEqual(helperUnitTest, [])
 })
+
+test('fixture co-read ignores fixture names mentioned only in comments', () => {
+  const tsCommentOnly = [{ path: 'packages/x/tests/a.spec.ts', content: ["// loadFixtureCases('alpha-beta')", '/* alpha-beta.cases.json */', 'const ok = true'].join('\n') }]
+  const onlyTsComment = auditFixtureSet(fixtureFile(), tsCommentOnly, GOOD_GO, { requireNonEmpty: true })
+  assert.deepEqual(rulesOf(onlyTsComment), ['fixture-not-read-by-ts'])
+
+  const goCommentOnly = [{ path: 'team-hub/go/internal/hub/a_test.go', content: 'package hub\n// os.ReadFile("alpha-beta.cases.json")\n/* alpha-beta */\nvar x = 1' }]
+  const onlyGoComment = auditFixtureSet(fixtureFile(), GOOD_TS, goCommentOnly, { requireNonEmpty: true })
+  assert.deepEqual(rulesOf(onlyGoComment), ['fixture-not-read-by-go'])
+})
+
+test('an unrelated tmpdir call in the same file does not exempt a committed golden', () => {
+  const source = [
+    'const scratch = join(tmpdir(), "scratch.golden.json")',
+    'assertGolden({ goldenPath: join(scratch, "local.golden.json") })',
+    'assertGolden({ name: "committed", actual, goldenPath: "tests/golden/committed.golden.json" })',
+  ].join('\n')
+  const rules = rulesOf(auditTestSource('packages/x/tests/mixed.spec.ts', source))
+  assert.deepEqual(rules, ['golden-without-oracle', 'golden-without-pbt'])
+
+  const distantTmp = [
+    'const dir = tmpdir()',
+    ...Array.from({ length: 12 }, (_, i) => 'const value' + i + ' = ' + i),
+    'assertGolden({ name: "a", actual, goldenPath: "tests/golden/a.golden.json" })',
+  ].join('\n')
+  assert.deepEqual(rulesOf(auditTestSource('packages/x/tests/distant.spec.ts', distantTmp)), ['golden-without-oracle', 'golden-without-pbt'])
+
+  const onlyTempLiteral = auditTestSource('packages/x/tests/temp.spec.ts', 'assertGolden({ goldenPath: join(tmpdir(), "direct.golden.json") })')
+  assert.deepEqual(onlyTempLiteral, [])
+})

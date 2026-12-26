@@ -22,6 +22,10 @@ The rule is uniform: every manifest target inside `packages/<pkg>/` is excluded 
 
 The shared source keeps its behavioural evidence in `shared/tests`, which runs through the shared package's own vitest and is included in `pnpm test`.
 
+`shared` is itself a workspace package in `pnpm-workspace.yaml` whose `scripts.test` invokes vitest, so `discoverPackages()` includes it as the 26th discovered target with baseline key `shared` (the key is `relDir.slice('packages/'.length)` for `packages/*` and `relDir` otherwise). Because `sharedCopyExcludes(packageName)` matches only `/packages/<packageName>/` path segments, `sharedCopyExcludes('shared')` returns `[]`: `shared` instruments its own `shared/` source tree in its own bucket, while each `packages/<pkg>/` consumer excludes every mirrored copy under `packages/<pkg>/`.
+
+Baseline inventory is enforced on pull requests as well as nightly. The normal gate exits 1 on missing baseline packages, stale baseline keys (recorded packages discovery no longer finds) or regressions beyond EPSILON, and reports ratchet-up improvements informationally. `--check-inventory` checks that baseline keys equal discovered package names without spawning vitest and runs in pull-request `static-checks` (step timeout 2m), in `scripts/pr-review.mjs` and as a unit test in `scripts/coverage-gate.test.mjs` inside `pnpm test:scripts`. `--write-baseline` refuses positional package filters and, without `--allow-regression`, throws on any metric drop beyond EPSILON or any baseline package missing from the measured set; `--allow-regression` is rejected without `--write-baseline`. Per-package runs are bounded by a 300s wall timeout (`DSH_COVERAGE_PACKAGE_TIMEOUT_MS`) and a 120s stall timeout (`DSH_COVERAGE_STALL_TIMEOUT_MS`) with process-group SIGTERM-then-SIGKILL and a stdio-destroying settle fallback.
+
 ## Mechanism
 
 Repeated `--coverage.exclude` flags accumulate in vitest 4.1: instrumented files dropped 25 to 23 for the two excluded paths, and the single brace-glob form produced the identical result.
@@ -30,7 +34,9 @@ Paths are package relative because the gate runs vitest with the package as its 
 
 ## Numbers
 
-Repository totals are lines 83.05% with the exclusion, against 79.25% without it. The baseline records what the CI runner measures, not this workstation: the first Nightly after the change (run 40449496263, 2026-10-27) measured nine metrics below a locally recorded baseline and six above it, with dsh-web-all alone 3.6 points lower on CI because that package's percentage depends on the bundle the lane rebuilds before instrumenting. `docs/development.md` already requires recording the CI side, so the recorded numbers come from that run.
+At the 2026-10-27 scoping change, repository totals were lines 83.05% with the exclusion, against 79.25% without it. The baseline records what the CI runner measures, not this workstation: the first Nightly after the change (run 40449496263, 2026-10-27) measured nine metrics below a locally recorded baseline and six above it, with dsh-web-all alone 3.6 points lower on CI because that package's percentage depends on the bundle the lane rebuilds before instrumenting. `docs/development.md` already requires recording the CI side, so the recorded numbers came from that run.
+
+After the 26-package baseline regeneration (adding `dsh-diagrams`, `dsh-task-board-ssh`, `dsh-task-board-team` and `shared` to the former 22-key baseline and clamping local-higher-than-CI values down to CI-observed values from job `153037429002`), the verifying scrubbed-`PATH` run measured weighted repository totals of lines 86.91%, statements 82.56%, functions 83.06% and branches 75.52%. `shared` itself carries baseline `lines` 74.69, `statements` 70.04, `functions` 74.79 and `branches` 61.23 — a real floor on `shared/`'s own sources rather than a named gap.
 
 Seven metrics in three packages remain below their 2026-10-22 values and are recorded as the new floor: dsh-remote-bridge lines 91.43 -> 90.6, statements 86.39 -> 85.22, functions 88.59 -> 87.21 and branches 82.31 -> 80.87; dsh-session-id lines 83.87 -> 82.75 and branches 78 -> 75; dsh-web-all lines 87.78 -> 86.37. The first two carried well-covered copies, so removing those files from the denominator lowers their percentage with no test change; dsh-web-all's floor follows the bundle its own lane rebuilds.
 
@@ -40,9 +46,9 @@ One metric is recorded at the lower of its observed values, deliberately: dsh-se
 
 ## Testing
 
-`shared/tests` already carried `settings-form.spec.ts` and `mount-once.spec.ts` and now also carries `plugin-settings-card.spec.tsx` and `range-bubble.spec.tsx`, 21 tests in all.
+`shared` runs 18 test files and 153 passing tests (0 failed, 0 skipped) under `CI=1 ./node_modules/.bin/vitest run` (including `settings-form.spec.ts`, `mount-once.spec.ts`, `plugin-settings-card.spec.tsx` and `range-bubble.spec.tsx` covering the shared sources whose floor is measured in `shared`) and inside shard 4 (`node scripts/test-shard.mjs 4 4 --concurrency 2 --timeout 300`, `shared` green in 4.9s).
 
-The verification this change requires: `pnpm test:scripts`, `pnpm test:standards`, `pnpm typecheck`, `node scripts/coverage-gate.mjs` printing `[coverage] OK: no package regressed`, and the Nightly lane after the change is pushed.
+Current verification on Linux in the worktree: `--check-inventory` exits 0 (`inventory OK (26 packages)`) after failing with exit 1 on the exact 4 missing keys before baseline regeneration; `node --test scripts/coverage-gate.test.mjs` passes 50/50 with 0 skipped (including its live baseline inventory assertion); full `node --test scripts/*.test.mjs` passes 618 with 0 failures and 23 unrelated conditional skips; `node scripts/coverage-gate.mjs` in a scrubbed `PATH` lacking `dsh` with `CI=1` exits 0 printing `[coverage] OK: no package regressed`. The full-coverage Nightly lane on GitHub runners remains to be re-observed after pushing and enabling `nightly.yml` (`gh workflow enable nightly.yml`).
 
 ## Alternatives considered
 
@@ -53,6 +59,6 @@ The verification this change requires: `pnpm test:scripts`, `pnpm test:standards
 
 ## Consequences
 
-- A copy's own regression can no longer be caught by its consumer's percentage; it is caught by `shared/tests` behaviour and by `pnpm test:scripts` running `sync-shared --check` for identity.
-- `shared/tests` is not itself a ratchet bucket, so the shared sources have behavioural tests but no coverage floor, a named gap rather than an oversight.
-- The six metrics above are a real, deliberate lowering of those two packages' floors, recorded here rather than silently absorbed.
+- A copy's own regression can no longer be caught by its consumer's percentage; it is caught by `shared/tests` behaviour, the `shared` coverage floor and `pnpm test:scripts` running `sync-shared.test.mjs` (`checkSync` drift checks after `applySync` materialization).
+- `shared` is itself a ratchet bucket (baseline key `shared`, measured on its own `shared/` sources with empty `sharedCopyExcludes`), closing the earlier gap where shared sources had behavioural tests but no coverage floor of their own.
+- The 2026-10-27 lowering described above was a deliberate lowering of those historical packages' floors, recorded rather than silently absorbed.

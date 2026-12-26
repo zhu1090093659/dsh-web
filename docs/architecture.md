@@ -142,7 +142,7 @@ flowchart LR
 
 ## 共享层与同步管线
 
-[shared/](../shared/tsdown.client.ts) 是跨包事实源：构建预设与平台模块表之外，`host/` 提供 `dsh-home` 解析、`mount-once`、`http`、`loopback`、`pair-access`、`connection-trust`、`tool-surface` 等宿主侧模块，`client/` 提供设置卡三件套、`telemetry`、`main-session`、`body-mutations` 等浏览器侧模块，`testing/pbt.ts` 提供零依赖确定性属性测试引擎；只被一个包使用的模块归该包所有，不进 `shared/`。权威清单是 [scripts/sync-shared.mjs](../scripts/sync-shared.mjs) 的 manifest：137 份消费副本与各包 `lib/` 构建产物均为 **git-ignored**，在 `pnpm build` / `typecheck` / `test` 前按需增量物化（带 generated 头，禁手改），`sync-shared:check` 与 `test:scripts` 防止副本漂移，`runtime-deps:check` 扫描磁盘全部 25 个已构建包的 `lib/` 产物。
+[shared/](../shared/tsdown.client.ts) 是跨包事实源：构建预设与平台模块表之外，`host/` 提供 `dsh-home` 解析、`mount-once`、`http`、`loopback`、`pair-access`、`connection-trust`、`tool-surface` 等宿主侧模块，`client/` 提供设置卡三件套、`telemetry`、`main-session`、`body-mutations` 等浏览器侧模块，`testing/pbt.ts` 提供零依赖确定性属性测试引擎；只被一个包使用的模块归该包所有，不进 `shared/`。权威清单是 [scripts/sync-shared.mjs](../scripts/sync-shared.mjs) 的 manifest：146 份消费副本与各包 `lib/` 构建产物均为 **git-ignored**，在 `pnpm build` / `typecheck` / `test` 前按需增量物化（带 generated 头，禁手改）；`sync-shared:check` 用于本地预检已物化副本是否被手改（须在生成器运行前执行，缺失副本同样报 drift），`test:scripts`（含 `sync-shared.test.mjs`）在同步后校验副本一致性，`runtime-deps:check` 扫描磁盘上全部已构建包的 `lib/` 产物。
 
 ```mermaid
 flowchart LR
@@ -207,7 +207,7 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-    DEV["dev 分支改动"] --> G["门禁：typecheck、test、docs:check、i18n:check、aggregate:check、market:check、libs:check、test:scripts"]
+    DEV["dev 分支改动"] --> G["门禁：typecheck、test、docs:check、i18n:check、aggregate:check、market:check、test:scripts"]
     G --> M["维护者集成：dev 测试通过后合入 main"]
     M --> T["从 main 打 vX.Y.Z tag"]
     T -- "release.yml + verify-version" --> NPM["npm 发布 @linxin666/dsh-*"]

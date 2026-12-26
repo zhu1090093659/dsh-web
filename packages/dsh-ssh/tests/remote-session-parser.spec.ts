@@ -345,7 +345,7 @@ describe('remote session parser and wire framing', () => {
         maxTextChars: 64_000,
         maxRawBytes: 1024 * 1024,
       })
-      const output = execFileSync(process.execPath, ['-'], { input: stdin, encoding: 'utf8' })
+      const output = execFileSync(process.execPath, ['-'], { input: stdin, encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL' })
       const decoded = decodeFramedEnvelope<{
         ok: boolean
         items: Array<{ kind: string; context?: { kind?: string; changes?: Array<{ path: string }> } }>
@@ -416,7 +416,7 @@ describe('remote session parser and wire framing', () => {
         maxTextChars: 64_000,
         maxRawBytes: 1024 * 1024,
       })
-      const output = execFileSync(process.execPath, ['-'], { input: stdin, encoding: 'utf8' })
+      const output = execFileSync(process.execPath, ['-'], { input: stdin, encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL' })
       const decoded = decodeFramedEnvelope<{
         ok: boolean
         items: Array<{ kind: string; sourceKind?: string; context?: Record<string, unknown> }>
@@ -470,7 +470,7 @@ describe('remote session parser and wire framing', () => {
         maxRawBytes: 1024 * 1024,
         raw: true,
       })
-      const output = execFileSync(process.execPath, ['-'], { input: stdin, encoding: 'utf8' })
+      const output = execFileSync(process.execPath, ['-'], { input: stdin, encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL' })
       const decoded = decodeFramedEnvelope<{ ok: boolean; mode?: string; rawBase64?: string }>(Buffer.from(output, 'utf8'))
 
       // Then the payload carries the physical header and only later raw event lines
@@ -993,6 +993,8 @@ describe('remote session parser and wire framing', () => {
       const output = execFileSync(process.execPath, ['-'], {
         input: stdin,
         encoding: 'utf8',
+        timeout: 15_000,
+        killSignal: 'SIGKILL',
         env: { ...process.env, HOME: fakeHome, DSH_AGENTS_HOME: join(fakeHome, '.agents') },
       })
       const decoded = decodeFramedEnvelope<{

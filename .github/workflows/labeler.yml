@@ -12,9 +12,10 @@ jobs:
   labeler:
     name: Label PR by path
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Apply labels based on changed files
-        uses: actions/labeler@v5
+        uses: actions/labeler@v6
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
           sync-labels: false

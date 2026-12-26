@@ -31,13 +31,27 @@ jobs:
 
     steps:
       - name: Checkout
+        id: checkout
         uses: actions/checkout@v5
+        continue-on-error: true
+        timeout-minutes: 3
         with:
           # Full history lets scripts/release-notes.mjs find the previous v* tag.
           fetch-depth: 0
 
+      - name: Drop a partial clone
+        if: steps.checkout.outcome == 'failure'
+        run: rm -rf "$GITHUB_WORKSPACE/.git"
+
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@v5
+        timeout-minutes: 5
+        with:
+          fetch-depth: 0
+
       - name: Lint GitHub Actions workflows
-        uses: docker://rhysd/actionlint:latest
+        uses: docker://rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v5
@@ -48,20 +62,11 @@ jobs:
           node-version: 24.22.3
           cache: pnpm
 
-      # Disable scripts: consistency compares committed bundles, and rebuilding would make their bytes machine-dependent.
-
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Typecheck
         run: pnpm typecheck
-
-      # Run committed-artifact consistency checks before Build replaces them.
-      - name: Shared host copy consistency
-        run: pnpm sync-shared:check
-
-      - name: Committed lib artifact fingerprints
-        run: pnpm libs:check
 
       - name: Build
         run: pnpm build
@@ -108,7 +113,7 @@ jobs:
           fi
 
       - name: Upload release notes artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: release-notes
           path: ${{ runner.temp }}/release-notes.md
@@ -202,7 +207,7 @@ jobs:
         run: pnpm build
 
       - name: Cache Playwright browsers
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-${{ hashFiles('pnpm-lock.yaml') }}
@@ -217,7 +222,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/family-tgzs"
           for dir in packages/dsh-*; do
-            (cd "$dir" && pnpm pack --pack-destination "$RUNNER_TEMP/family-tgzs" >/dev/null)
+            (cd "$dir" && pnpm pack --pack-destination "$RUNNER_TEMP/family-tgzs" --ignore-scripts >/dev/null)
           done
 
       # Registry intent installs published packages from npm: fresh current aggregate plus legacy package/migration checks.
@@ -235,7 +240,7 @@ jobs:
         run: bash scripts/e2e-mount.sh
 
       - name: Download release notes artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: release-notes
           path: ${{ runner.temp }}

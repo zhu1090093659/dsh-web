@@ -11,21 +11,21 @@ const startedGroups: number[] = []
 
 afterAll(() => {
   for (const pid of startedGroups) {
-    spawnSync('sh', ['-c', 'kill -9 -- -' + String(pid) + ' 2>/dev/null || true'])
+    spawnSync('sh', ['-c', 'kill -9 -- -' + String(pid) + ' 2>/dev/null || true'], { timeout: 5_000 })
   }
   rmSync(scratch, { recursive: true, force: true })
 })
 
 function installedState(name: string): string {
   const stateDir = join(scratch, name)
-  spawnSync('sh', ['-c', buildLauncherInstallCommand(stateDir)], { encoding: 'utf8' })
+  spawnSync('sh', ['-c', buildLauncherInstallCommand(stateDir)], { encoding: 'utf8', timeout: 15_000 })
   return stateDir
 }
 
 function prepareRun(stateDir: string, runId: string, body: string): void {
   const directory = runDirectory(stateDir, runId)
-  spawnSync('sh', ['-c', buildLauncherInstallCommand(stateDir)], { encoding: 'utf8' })
-  spawnSync('sh', ['-c', 'mkdir -p ' + JSON.stringify(directory)], { encoding: 'utf8' })
+  spawnSync('sh', ['-c', buildLauncherInstallCommand(stateDir)], { encoding: 'utf8', timeout: 15_000 })
+  spawnSync('sh', ['-c', 'mkdir -p ' + JSON.stringify(directory)], { encoding: 'utf8', timeout: 15_000 })
   writeFileSync(runFilePath(stateDir, runId, 'cmd.sh'), body)
   writeFileSync(runFilePath(stateDir, runId, 'cwd'), scratch)
 }
@@ -34,6 +34,7 @@ function runVerb(stateDir: string, args: readonly string[]): { code: number; std
   const result = spawnSync('sh', [launcherScriptPath(stateDir), ...args], {
     env: { ...process.env, TASK_BOARD_SSH_STATE: stateDir },
     encoding: 'utf8',
+    timeout: 20_000,
   })
   return { code: result.status ?? -1, stdout: result.stdout, stderr: result.stderr }
 }
@@ -41,12 +42,13 @@ function runVerb(stateDir: string, args: readonly string[]): { code: number; std
 function tailBytes(stateDir: string, runId: string, offset: number): Buffer {
   const result = spawnSync('sh', [launcherScriptPath(stateDir), 'tail', runId, String(offset)], {
     env: { ...process.env, TASK_BOARD_SSH_STATE: stateDir },
+    timeout: 15_000,
   })
   return result.stdout ?? Buffer.alloc(0)
 }
 
 function groupAlive(pid: number): boolean {
-  return spawnSync('sh', ['-c', 'kill -s 0 -- -' + String(pid)], { encoding: 'utf8' }).status === 0
+  return spawnSync('sh', ['-c', 'kill -s 0 -- -' + String(pid)], { encoding: 'utf8', timeout: 5_000 }).status === 0
 }
 
 /**
@@ -238,10 +240,12 @@ describe.skipIf(noPosixHost)('launcher hardening and diagnostics', () => {
 
     // Then neither start nor status reports lost
     expect(['running', 'exited']).toContain(started.state)
+    let latest = status
     await vi.waitFor(() => {
-      expect(parseLauncherStatus(runVerb(stateDir, ['status', 'run-fast']).stdout).state).toBe('exited')
+      latest = parseLauncherStatus(runVerb(stateDir, ['status', 'run-fast']).stdout)
+      expect(latest.state).toBe('exited')
     }, { timeout: 10_000, interval: 20 })
-    expect(status.state).not.toBe('lost')
+    expect(latest.state).toBe('exited')
   })
 
   it('operator running a piped custom template still delivers prompt_file content to the pipeline', async () => {

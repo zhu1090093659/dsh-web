@@ -15,9 +15,9 @@
  * function so it can be tested without running a suite.
  *
  * Usage:
- *   node scripts/test-shard.mjs <shard> <total> [--dry-run] [--concurrency <n>]
+ *   node scripts/test-shard.mjs <shard> <total> [--dry-run] [--concurrency <n>] [--timeout <seconds>]
  */
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -26,28 +26,42 @@ const SCRIPT_PATH = fileURLToPath(import.meta.url)
 const ROOT = resolve(dirname(SCRIPT_PATH), '..')
 
 /**
- * Measured suite durations in seconds, keyed by workspace-relative directory
- * (local run, ten cores). They only steer the partition: being wrong about one
- * package costs balance, never coverage, because the shard set is derived from
- * the workspace rather than from this table.
+ * Calibrated suite durations in seconds for 4-vCPU CI shard runners (shard
+ * concurrency 2, vitest maxWorkers 2 per suite on CI), keyed by
+ * workspace-relative directory. They only steer the partition: being wrong
+ * about one package costs balance, never coverage, because the shard set is
+ * derived from the workspace rather than from this table.
  */
 export const PACKAGE_WEIGHTS = Object.freeze({
-  'packages/dsh-task-board': 20,
-  'shared': 11,
-  'packages/dsh-ssh': 8,
-  'packages/dsh-web-all': 7,
-  'packages/dsh-plugin-manager': 7,
-  'packages/dsh-task-board-github': 6,
-  'packages/dsh-usage': 5,
-  'packages/dsh-skill-explorer': 5,
-  'packages/dsh-liangshen': 5,
-  'packages/dsh-session-archive': 4,
-  'packages/dsh-market': 4,
-  'packages/dsh-session-id': 2,
-  'packages/dsh-i18n': 2,
+  'packages/dsh-ssh': 22,
+  'packages/dsh-task-board': 18,
+  'packages/dsh-agents': 15,
+  'packages/dsh-remote-bridge': 11,
+  'shared': 10,
+  'packages/dsh-usage': 9,
+  'packages/dsh-task-board-ssh': 9,
+  'packages/dsh-liangshen': 7,
+  'packages/dsh-plugin-manager': 6,
+  'packages/dsh-browser-view': 4,
+  'packages/dsh-market': 2,
+  'packages/dsh-skill-explorer': 4,
+  'packages/dsh-task-board-github': 4,
+  'packages/dsh-web-all': 4,
+  'packages/dsh-session-archive': 2,
+  'packages/dsh-task-board-team': 2,
+  'packages/dsh-web-settings': 2,
+  'packages/dsh-win-bash': 2,
+  'packages/dsh-agents-antigravity': 1,
+  'packages/dsh-agents-claude-code': 1,
+  'packages/dsh-agents-codex': 1,
+  'packages/dsh-agents-kimi-code': 1,
+  'packages/dsh-diagrams': 1,
+  'packages/dsh-i18n': 1,
+  'packages/dsh-session-id': 1,
+  'packages/dsh-task-board-remote': 1,
 })
 
-export const DEFAULT_WEIGHT_SECONDS = 5
+export const DEFAULT_WEIGHT_SECONDS = 2
 
 /**
  * How many package suites one shard runs at once. Each suite runner already
@@ -60,9 +74,17 @@ const DEFAULT_CONCURRENCY = 2
 
 const DEFAULT_SHARD_TOTAL = 4
 
+export const DEFAULT_SUITE_TIMEOUT_SECONDS = 300
+
+const DEFAULT_KILL_GRACE_MS = 5000
+
+const MAX_BUFFERED_OUTPUT_CHARS = 2 * 1024 * 1024
+
+const OUTPUT_TRUNCATED_MARKER = '[... earlier output truncated ...]'
+
 const FAILED_OUTPUT_TAIL_LINES = 200
 
-const USAGE = 'usage: node scripts/test-shard.mjs <shard> <total> [--dry-run] [--concurrency <n>]'
+const USAGE = 'usage: node scripts/test-shard.mjs <shard> <total> [--dry-run] [--concurrency <n>] [--timeout <seconds>]'
 
 /** The `packages:` list of pnpm-workspace.yaml, in file order. */
 export function parseWorkspaceGlobs(yamlText) {
@@ -208,29 +230,108 @@ export function formatPlan(shards) {
   })
 }
 
-function pnpmCommand() {
-  return process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm'
-}
-
-function runSuite(pkg) {
+export function runSuite(
+  pkg,
+  {
+    timeoutSeconds = DEFAULT_SUITE_TIMEOUT_SECONDS,
+    timeoutMs,
+    killGraceMs = DEFAULT_KILL_GRACE_MS,
+    command = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm',
+    args = ['run', 'test'],
+    cwd = join(ROOT, pkg.dir),
+  } = {},
+) {
+  const limitMs = timeoutMs ?? timeoutSeconds * 1000
+  if (!Number.isFinite(limitMs) || limitMs <= 0) {
+    throw new Error(`suite timeout must be positive milliseconds, got ${limitMs}`)
+  }
+  if (!Number.isFinite(killGraceMs) || killGraceMs <= 0) {
+    throw new Error(`kill grace must be positive milliseconds, got ${killGraceMs}`)
+  }
   return new Promise((resolveRun) => {
     const started = Date.now()
-    const child = spawn(pnpmCommand(), ['run', 'test'], {
-      cwd: join(ROOT, pkg.dir),
+    let settled = false
+    let timedOut = false
+    let tail = ''
+    let truncated = false
+    let timeoutTimer
+    let graceTimer
+
+    const child = spawn(command, args, {
+      cwd,
+      detached: process.platform !== 'win32',
+      windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
-    let output = ''
-    const collect = (chunk) => {
-      output += chunk
+
+    const clearTimers = () => {
+      if (timeoutTimer !== undefined) clearTimeout(timeoutTimer)
+      if (graceTimer !== undefined) clearTimeout(graceTimer)
     }
-    child.stdout.on('data', collect)
-    child.stderr.on('data', collect)
+
+    const finish = (code, extraLine) => {
+      if (settled) return
+      settled = true
+      clearTimers()
+      const body = (truncated ? `${OUTPUT_TRUNCATED_MARKER}\n` : '') + tail
+      const output = extraLine ? `${body}\n${extraLine}` : body
+      resolveRun({
+        pkg,
+        code: timedOut && code === 0 ? 1 : code,
+        timedOut,
+        seconds: (Date.now() - started) / 1000,
+        output,
+      })
+    }
+
+    const killTree = () => {
+      if (process.platform === 'win32') {
+        if (child.pid !== undefined) {
+          try {
+            spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], {
+              timeout: 5000,
+              windowsHide: true,
+              stdio: 'ignore',
+            })
+          } catch {}
+        }
+      } else if (child.pid !== undefined) {
+        try { process.kill(-child.pid, 'SIGKILL') } catch {}
+      }
+      try { child.kill('SIGKILL') } catch {}
+    }
+
+    const collect = (chunk) => {
+      tail += chunk.toString('utf8')
+      if (tail.length > MAX_BUFFERED_OUTPUT_CHARS) {
+        tail = tail.slice(tail.length - MAX_BUFFERED_OUTPUT_CHARS)
+        truncated = true
+      }
+    }
+    child.stdout?.on('data', collect)
+    child.stderr?.on('data', collect)
+    child.stdout?.on('error', () => {})
+    child.stderr?.on('error', () => {})
+
     child.on('error', (error) => {
-      resolveRun({ pkg, code: 1, seconds: (Date.now() - started) / 1000, output: `${output}\n${error.message}` })
+      finish(1, error.message)
     })
     child.on('close', (code) => {
-      resolveRun({ pkg, code: code ?? 1, seconds: (Date.now() - started) / 1000, output })
+      finish(code ?? 1)
     })
+
+    timeoutTimer = setTimeout(() => {
+      if (settled) return
+      timedOut = true
+      killTree()
+      graceTimer = setTimeout(() => {
+        if (settled) return
+        try { child.stdout?.destroy() } catch {}
+        try { child.stderr?.destroy() } catch {}
+        try { child.unref() } catch {}
+        finish(1)
+      }, killGraceMs)
+    }, limitMs)
   })
 }
 
@@ -255,26 +356,32 @@ function tailLines(text, limit) {
   return [`... ${lines.length - limit} earlier lines omitted ...`, ...lines.slice(-limit)].join('\n')
 }
 
-async function runShard(shardIndex, shards, concurrency) {
+async function runShard(shardIndex, shards, concurrency, timeoutSeconds) {
   const shard = shards[shardIndex - 1]
   const label = `shard ${shardIndex}/${shards.length}`
   const wallStarted = Date.now()
-  console.log(`test-shard: ${label} weight ${shardWeight(shard)}s, ${shard.length} packages, concurrency ${concurrency}`)
+  console.log(`test-shard: ${label} weight ${shardWeight(shard)}s, ${shard.length} packages, concurrency ${concurrency}, timeout ${timeoutSeconds}s`)
 
   const results = await runBounded(shard, concurrency, async (pkg) => {
-    const result = await runSuite(pkg)
-    const status = result.code === 0 ? 'ok  ' : 'FAIL'
+    console.log(`[${label}] start ${pkg.dir}`)
+    const result = await runSuite(pkg, { timeoutSeconds })
+    const ok = result.code === 0 && !result.timedOut
+    const status = ok ? 'ok  ' : 'FAIL'
     console.log(`[${label}] ${status} ${pkg.dir} ${result.seconds.toFixed(1)}s`)
-    if (result.code !== 0) {
+    if (!ok) {
       console.log(`[${label}] ----- output: ${pkg.dir} (exit ${result.code}) -----`)
       console.log(tailLines(result.output, FAILED_OUTPUT_TAIL_LINES).replace(/\s+$/, ''))
       console.log(`[${label}] ----- end output: ${pkg.dir} -----`)
-      console.log(`::error::${pkg.dir} failed in ${label} (exit ${result.code})`)
+      if (result.timedOut) {
+        console.log(`::error::${pkg.dir} timed out after ${timeoutSeconds}s in ${label}`)
+      } else {
+        console.log(`::error::${pkg.dir} failed in ${label} (exit ${result.code})`)
+      }
     }
     return result
   })
 
-  const failed = results.filter((result) => result.code !== 0)
+  const failed = results.filter((result) => result.code !== 0 || result.timedOut)
   const wall = (Date.now() - wallStarted) / 1000
   console.log(
     `test-shard: ${label} done: ${results.length - failed.length} passed, ${failed.length} failed, wall ${wall.toFixed(1)}s`,
@@ -286,19 +393,38 @@ async function runShard(shardIndex, shards, concurrency) {
   return 0
 }
 
-function parseArgs(argv) {
+function positiveIntOption(name, raw) {
+  if (!/^\d+$/.test(raw)) {
+    throw new Error(`${name} must be a positive integer, got '${raw}'`)
+  }
+  const value = Number(raw)
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new Error(`${name} must be a positive integer, got '${raw}'`)
+  }
+  return value
+}
+
+export function parseArgs(argv) {
   const positional = []
   let dryRun = false
-  let concurrency = DEFAULT_CONCURRENCY
+  let concurrencyRaw = String(DEFAULT_CONCURRENCY)
+  let timeoutRaw = String(DEFAULT_SUITE_TIMEOUT_SECONDS)
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
     if (arg === '--dry-run') {
       dryRun = true
     } else if (arg === '--concurrency') {
       index += 1
-      concurrency = Number(argv[index])
+      if (argv[index] === undefined) throw new Error('--concurrency requires a positive integer value')
+      concurrencyRaw = argv[index]
     } else if (arg.startsWith('--concurrency=')) {
-      concurrency = Number(arg.slice('--concurrency='.length))
+      concurrencyRaw = arg.slice('--concurrency='.length)
+    } else if (arg === '--timeout') {
+      index += 1
+      if (argv[index] === undefined) throw new Error('--timeout requires a positive integer value')
+      timeoutRaw = argv[index]
+    } else if (arg.startsWith('--timeout=')) {
+      timeoutRaw = arg.slice('--timeout='.length)
     } else if (arg === '--help' || arg === '-h') {
       return { help: true }
     } else if (arg.startsWith('-')) {
@@ -318,10 +444,9 @@ function parseArgs(argv) {
   if (shardIndex > total) {
     throw new Error(`shard index ${shardIndex} is outside 1..${total}`)
   }
-  if (!Number.isInteger(concurrency) || concurrency < 1) {
-    throw new Error(`--concurrency must be a positive integer, got '${concurrency}'`)
-  }
-  return { shardIndex, total, dryRun, concurrency }
+  const concurrency = positiveIntOption('--concurrency', concurrencyRaw)
+  const timeoutSeconds = positiveIntOption('--timeout', timeoutRaw)
+  return { shardIndex, total, dryRun, concurrency, timeoutSeconds }
 }
 
 async function main(argv) {
@@ -338,7 +463,7 @@ async function main(argv) {
     console.log(`test-shard: dry run, ${packages.length} packages, weight ${totalWeight}s, nothing executed`)
     return 0
   }
-  return runShard(options.shardIndex, shards, options.concurrency)
+  return runShard(options.shardIndex, shards, options.concurrency, options.timeoutSeconds)
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === SCRIPT_PATH) {

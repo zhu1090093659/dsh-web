@@ -12,18 +12,21 @@
  */
 import { spawnSync } from 'node:child_process'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
+  DEFAULT_SUITE_TIMEOUT_SECONDS,
   DEFAULT_WEIGHT_SECONDS,
   PACKAGE_WEIGHTS,
   expandWorkspaceGlobs,
   listTestPackages,
+  parseArgs,
   parseWorkspaceGlobs,
   partitionShards,
+  runSuite,
   shardWeight,
 } from './test-shard.mjs'
 
@@ -154,6 +157,17 @@ describe('listTestPackages', () => {
     const invalid = packages.filter((pkg) => !Number.isInteger(pkg.weight) || pkg.weight < 1)
     assert.deepEqual(invalid.map((pkg) => pkg.dir), [])
   })
+
+  it('lists every test-bearing package as an explicit own key with a positive integer weight', () => {
+    const missing = listTestPackages(ROOT)
+      .map((pkg) => pkg.dir)
+      .filter((dir) => !Object.prototype.hasOwnProperty.call(PACKAGE_WEIGHTS, dir))
+    assert.deepEqual(missing, [])
+    const invalid = Object.entries(PACKAGE_WEIGHTS)
+      .filter(([, weight]) => !Number.isInteger(weight) || weight < 1)
+      .map(([dir]) => dir)
+    assert.deepEqual(invalid, [])
+  })
 })
 
 describe('partitionShards', () => {
@@ -221,13 +235,117 @@ describe('test-shard CLI', () => {
       line.slice(line.indexOf(' packages: ') + ' packages: '.length).split(', '),
     )
     assert.deepEqual(planned.slice().sort(), listTestPackages(ROOT).map((pkg) => pkg.dir))
-    assert.equal(run.stdout.includes('[shard 3/4] ok'), false, 'a dry run must not run a suite')
+    assert.equal(run.stdout.includes(`[shard 3/${SHARD_TOTAL}] ok`), false, 'a dry run must not run a suite')
     assert.equal(run.stdout.includes('nothing executed'), true)
   })
 
   it('rejects a shard index outside the requested total', () => {
     const run = runCli(['5', String(SHARD_TOTAL), '--dry-run'])
     assert.equal(run.status, 1)
-    assert.equal(run.stderr.includes('outside 1..4'), true, run.stderr)
+    assert.equal(run.stderr.includes(`outside 1..${SHARD_TOTAL}`), true, run.stderr)
+  })
+})
+
+describe('parseArgs', () => {
+  it('defaults timeoutSeconds to 300 and parses --timeout and --timeout=', () => {
+    assert.equal(DEFAULT_SUITE_TIMEOUT_SECONDS, 300)
+    assert.equal(parseArgs(['1', '4']).timeoutSeconds, 300)
+    assert.equal(parseArgs(['1', '4', '--timeout', '300']).timeoutSeconds, 300)
+    assert.equal(parseArgs(['1', '4', '--timeout=45']).timeoutSeconds, 45)
+  })
+
+  it('rejects non-positive, fractional, non-numeric and missing --timeout values', () => {
+    for (const bad of ['0', '-5', '1.5', 'abc', '']) {
+      assert.throws(() => parseArgs(['1', '4', '--timeout', bad]), /--timeout/)
+      assert.throws(() => parseArgs(['1', '4', `--timeout=${bad}`]), /--timeout/)
+    }
+    assert.throws(() => parseArgs(['1', '4', '--timeout']), /--timeout/)
+  })
+
+  it('validates --concurrency and --timeout even with --dry-run', () => {
+    assert.throws(() => parseArgs(['1', '4', '--dry-run', '--concurrency', '0']), /--concurrency/)
+    assert.throws(() => parseArgs(['1', '4', '--dry-run', '--concurrency=1.5']), /--concurrency/)
+    assert.throws(() => parseArgs(['1', '4', '--dry-run', '--timeout', '0']), /--timeout/)
+    assert.throws(() => parseArgs(['1', '4', '--dry-run', '--timeout=-2']), /--timeout/)
+    const ok = parseArgs(['2', '4', '--dry-run', '--concurrency', '2', '--timeout', '300'])
+    assert.deepEqual(ok, { shardIndex: 2, total: 4, dryRun: true, concurrency: 2, timeoutSeconds: 300 })
+  })
+})
+
+function isProcessAlive(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return error?.code !== 'ESRCH'
+  }
+}
+
+const pollBuffer = new Int32Array(new SharedArrayBuffer(4))
+
+function waitBriefly(ms) {
+  Atomics.wait(pollBuffer, 0, 0, ms)
+}
+
+describe('runSuite', () => {
+  it('bounds retained output to the tail with a single truncation marker', async () => {
+    const result = await runSuite(
+      { dir: '.', name: 'fixture-bounded' },
+      {
+        command: process.execPath,
+        args: ['-e', "process.stdout.write('A'.repeat(3 * 1024 * 1024)); process.stdout.write('END')"],
+        timeoutMs: 15_000,
+      },
+    )
+    assert.equal(result.code, 0)
+    assert.equal(result.timedOut, false)
+    assert.equal(result.output.length <= 2 * 1024 * 1024 + 64, true, 'retained output must stay within the 2 MiB tail budget')
+    assert.equal(result.output.startsWith('[... earlier output truncated ...]\n'), true)
+    assert.equal(result.output.endsWith('END'), true)
+  })
+
+  it('kills a hung child process group including its grandchild on timeout', { timeout: 15_000 }, async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-test-shard-timeout-'))
+    const pidFile = join(dir, 'grandchild.pid')
+    const fixturePath = join(dir, 'fixture.mjs')
+    writeFileSync(
+      fixturePath,
+      [
+        "import { spawn } from 'node:child_process'",
+        "import { writeFileSync } from 'node:fs'",
+        "const grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })",
+        'writeFileSync(process.argv[2], String(grandchild.pid))',
+        'process.stdout.write(`child=${process.pid} grandchild=${grandchild.pid}\\n`)',
+        'setInterval(() => {}, 1000)',
+        '',
+      ].join('\n'),
+    )
+    try {
+      const started = Date.now()
+      const result = await runSuite(
+        { dir: '.', name: 'fixture-timeout' },
+        { command: process.execPath, args: [fixturePath, pidFile], cwd: dir, timeoutMs: 800, killGraceMs: 3000 },
+      )
+      const elapsedMs = Date.now() - started
+      assert.equal(result.timedOut, true, `expected timedOut result, got code=${result.code} seconds=${result.seconds}`)
+      assert.notEqual(result.code, 0)
+      assert.equal(elapsedMs < 8000, true, `suite timeout must resolve within 8s, took ${elapsedMs}ms`)
+      assert.equal(existsSync(pidFile), true, 'fixture must record its grandchild pid before timeout')
+      const grandchildPid = Number(readFileSync(pidFile, 'utf8').trim())
+      assert.equal(Number.isInteger(grandchildPid) && grandchildPid > 0, true)
+      const deadline = Date.now() + 4000
+      while (isProcessAlive(grandchildPid) && Date.now() < deadline) {
+        waitBriefly(25)
+      }
+      assert.equal(isProcessAlive(grandchildPid), false, `grandchild ${grandchildPid} must be dead after timeout group kill`)
+    } finally {
+      if (existsSync(pidFile)) {
+        const leftoverPid = Number(readFileSync(pidFile, 'utf8').trim())
+        if (Number.isInteger(leftoverPid) && leftoverPid > 0 && isProcessAlive(leftoverPid)) {
+          try { process.kill(leftoverPid, 'SIGKILL') } catch {}
+        }
+      }
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

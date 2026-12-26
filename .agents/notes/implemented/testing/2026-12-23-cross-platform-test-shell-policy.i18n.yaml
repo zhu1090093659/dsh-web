@@ -1,4 +1,4 @@
 # Bilingual-pair consistency record: the git blob hash of each side as of the
 # last confirmed-consistent state. Both languages carry equal authority.
-2026-12-23-cross-platform-test-shell-policy.md: 84746afb0ca38694626f52d86cedcb1877242b37
-2026-12-23-cross-platform-test-shell-policy.zh.md: f234015f8c54be0f150af692739dadea5027efc3
+2026-12-23-cross-platform-test-shell-policy.md: 88e4b6a6b41685a62fcfbb8a35c3e327295387cf
+2026-12-23-cross-platform-test-shell-policy.zh.md: 36cb33132d892207cbb127d7a72a5aa1055c5196

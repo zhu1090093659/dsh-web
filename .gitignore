@@ -77,6 +77,7 @@ packages/*/lib/
 /packages/dsh-browser-view/src/client/settings-entry-form.ts
 /packages/dsh-browser-view/src/client/settings-form.ts
 /packages/dsh-browser-view/src/host/loopback.ts
+/packages/dsh-diagrams/src/host/connection-trust.ts
 /packages/dsh-diagrams/src/host/loopback.ts
 /packages/dsh-diagrams/src/host/pair-access.ts
 /packages/dsh-diagrams/src/mount-once.ts

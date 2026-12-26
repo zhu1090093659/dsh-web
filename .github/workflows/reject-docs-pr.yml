@@ -17,6 +17,7 @@ jobs:
   reject:
     name: Close documentation-only PRs
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     if: ${{ !github.event.pull_request.draft }}
 
     steps:

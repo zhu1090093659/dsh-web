@@ -13,6 +13,8 @@ export default defineConfig({
     include: ['tests/**/*.{spec,test}.{ts,tsx}'],
     pool: 'forks',
     setupFiles: ['../../shared/vitest.setup.ts'],
+    maxWorkers: process.env.CI ? 2 : 4,
+    testTimeout: 30_000,
     // SDK packages ship browser bundles with CSS imports, so keep them Vite-transformed.
     server: {
       deps: {

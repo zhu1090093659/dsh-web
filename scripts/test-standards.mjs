@@ -52,8 +52,9 @@
  * Usage:
  *   node scripts/test-standards.mjs                  # gate: fail on new debt
  *   node scripts/test-standards.mjs --report         # per-rule counts, exit 0
- *   node scripts/test-standards.mjs --write-baseline # re-record the baseline
- *   node scripts/test-standards.mjs [paths...]       # scope the scan
+ *   node scripts/test-standards.mjs --write-baseline # re-record the baseline (no path
+ *                                                    # filters; increases need --allow-increase)
+ *   node scripts/test-standards.mjs [paths...]       # scope gate/report (not --write-baseline)
  */
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
@@ -94,9 +95,10 @@ export const RULES = [
 
 /**
  * Business-behavior lanes carry the full contract, including the BDD title and
- * Given/When/Then structure rules. scripts/ holds repository tooling, whose
- * tests are ordinary unit tests of pure functions: naming them after a user
- * role would be fiction, so only the mechanical rules apply there.
+ * Given/When/Then structure rules. scripts/ and shared/tests/ sit in the
+ * mechanical lane: they hold repository tooling and cross-language fixture
+ * harness tests, whose cases are unit tests of pure functions or byte vectors
+ * rather than user-role behavior, so only the mechanical rules apply there.
  */
 const BUSINESS_LANE_RE = /^(?:packages|tests)\//
 const SCRIPT_LANE_RULES = ['no-arbitrary-sleep', 'no-ad-hoc-mock', 'call-count-only-assertion', 'tautological-assertion', 'no-hardcoded-sh-spawn']
@@ -576,9 +578,30 @@ export function diffAgainstBaseline(current, baseline) {
   return { regressions, improvements }
 }
 
-function readBaseline() {
-  if (!existsSync(BASELINE_PATH)) return { version: 1, rules: RULES, files: {} }
-  return JSON.parse(readFileSync(BASELINE_PATH, 'utf8'))
+export function assertBaselineWriteAllowed(previousFiles, nextFiles, { allowIncrease = false } = {}) {
+  if (allowIncrease) return
+  const increases = []
+  const previous = previousFiles ?? {}
+  for (const file of Object.keys(nextFiles ?? {}).sort()) {
+    const nextRules = nextFiles[file] ?? {}
+    const prevRules = previous[file] ?? {}
+    for (const rule of Object.keys(nextRules).sort()) {
+      const after = Number(nextRules[rule]) || 0
+      const before = Number(prevRules[rule]) || 0
+      if (after > before) increases.push({ file, rule, before, after })
+    }
+  }
+  if (increases.length === 0) return
+  const lines = [
+    'refusing to write baseline with increased violation counts (pass --allow-increase to override):',
+    ...increases.map((item) => '  ' + item.file + ' ' + item.rule + ' ' + item.before + ' -> ' + item.after),
+  ]
+  throw new Error(lines.join('\n'))
+}
+
+function readBaseline(baselinePath = BASELINE_PATH) {
+  if (!existsSync(baselinePath)) return { version: 1, rules: RULES, files: {} }
+  return JSON.parse(readFileSync(baselinePath, 'utf8'))
 }
 
 export function normalizeCounts(counts) {
@@ -605,20 +628,24 @@ export function serializeBaseline(files) {
   return lines.join('\n') + '\n'
 }
 
-/** Rewrite the baseline from a fresh audit; stale entries are pruned. */
-export function writeBaseline(counts) {
+/** Rewrite the baseline from a fresh audit; zero-count entries are pruned. */
+export function writeBaseline(counts, baselinePath = BASELINE_PATH) {
   const files = normalizeCounts(counts)
-  writeFileSync(BASELINE_PATH, serializeBaseline(files))
+  writeFileSync(baselinePath, serializeBaseline(files))
   return { version: 1, rules: RULES, files }
 }
 
 const USAGE = [
-  'Usage: node scripts/test-standards.mjs [--check] [--report] [--write-baseline] [paths...]',
+  'Usage: node scripts/test-standards.mjs [--check] [--report] [--write-baseline [--allow-increase]] [paths...]',
   '',
   '  --check           gate mode (default): fail when a file gains violations',
   '  --report          per-rule totals and largest offenders, exit 0',
-  '  --write-baseline  re-record scripts/test-standards-baseline.json',
+  '  --write-baseline  re-record scripts/test-standards-baseline.json (rejects path',
+  '                    filters, prunes zero-count files, blocks count increases)',
+  '  --allow-increase  with --write-baseline only: allow recording higher violation',
+  '                    counts (decreases and removals never need it)',
   '  paths...          only audit test files whose path contains one of these',
+  '                    (gate/report scope only; refused with --write-baseline)',
   '  --help            this text',
   '',
   'Waive a rule with a "' + ALLOW_MARKER + ' <reason>" marker: trailing on the',
@@ -631,7 +658,17 @@ function main() {
     console.log(USAGE)
     return 0
   }
+  const writeFlag = args.includes('--write-baseline')
+  const allowIncrease = args.includes('--allow-increase')
   const filters = args.filter((arg) => !arg.startsWith('-'))
+  if (allowIncrease && !writeFlag) {
+    console.log('[test-standards] --allow-increase is only valid together with --write-baseline')
+    return 1
+  }
+  if (writeFlag && filters.length > 0) {
+    console.log('[test-standards] refuse --write-baseline with path filters: it would drop unfiltered baseline entries; run without filters')
+    return 1
+  }
   const files = collectTestFiles(filters)
   const { counts, samples, testCount } = auditFiles(files, (file) => {
     try {
@@ -641,7 +678,13 @@ function main() {
     }
   })
 
-  if (args.includes('--write-baseline')) {
+  if (writeFlag) {
+    try {
+      assertBaselineWriteAllowed(readBaseline().files ?? {}, counts, { allowIncrease })
+    } catch (error) {
+      console.log('[test-standards] ' + error.message)
+      return 1
+    }
     const payload = writeBaseline(counts)
     const total = Object.values(payload.files).reduce((sum, rules) => sum + Object.values(rules).reduce((a, b) => a + b, 0), 0)
     console.log('[test-standards] baseline written: ' + Object.keys(payload.files).length + ' file(s), ' + total + ' violation(s)')

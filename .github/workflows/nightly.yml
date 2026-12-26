@@ -54,11 +54,12 @@ jobs:
 
       - name: Coverage ratchet
         run: pnpm coverage:check
+        timeout-minutes: 25
 
   flake:
     name: Flake detection (three full runs)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
 
     steps:
       - name: Checkout
@@ -89,16 +90,51 @@ jobs:
       - name: Build
         run: pnpm build
 
-      - name: Repeat the full suite
+      - name: Run three bounded passes
+        id: passes
         run: |
-          set -e
+          set +e
+          pass_ok=0
+          fail_count=0
           for run in 1 2 3; do
-            echo "::group::full suite, run ${run} of 3"
-            pnpm test
+            echo "::group::bounded suite pass ${run} of 3"
+            pass_rc=0
+            for shard in 1 2 3 4; do
+              if node scripts/test-shard.mjs "$shard" 4 --concurrency 2 --timeout 300; then
+                :
+              else
+                echo "::error::pass ${run} shard ${shard} failed"
+                pass_rc=1
+              fi
+            done
             echo "::endgroup::"
+            if [ "$pass_rc" -eq 0 ]; then
+              pass_ok=$((pass_ok + 1))
+            else
+              fail_count=$((fail_count + 1))
+            fi
           done
+          echo "passed=$pass_ok" >> "$GITHUB_OUTPUT"
+          echo "failed=$fail_count" >> "$GITHUB_OUTPUT"
 
-      - name: Notice a flaky run
-        if: failure()
+      - name: Classify consistency across passes
+        if: always()
+        env:
+          PASSES_OUTCOME: ${{ steps.passes.outcome }}
+          PASSES_PASSED: ${{ steps.passes.outputs.passed }}
+          PASSES_FAILED: ${{ steps.passes.outputs.failed }}
         run: |
-          echo "::error::the full suite did not pass three times; a test that fails only on rerun is flaky and must be fixed or reported"
+          if [ -z "$PASSES_PASSED" ] || [ -z "$PASSES_FAILED" ] || [ "$PASSES_OUTCOME" = "cancelled" ]; then
+            echo "::error::bounded passes did not complete (outcome=${PASSES_OUTCOME}, passed=${PASSES_PASSED}, failed=${PASSES_FAILED})"
+            exit 1
+          fi
+          if [ "$PASSES_FAILED" -eq 0 ] && [ "$PASSES_PASSED" -eq 3 ]; then
+            echo "all 3 bounded passes passed"
+            exit 0
+          fi
+          if [ "$PASSES_PASSED" -gt 0 ] && [ "$PASSES_FAILED" -gt 0 ]; then
+            echo "::error::flaky suite: ${PASSES_PASSED}/3 passes passed and ${PASSES_FAILED}/3 failed on the same commit (intermittent failure)"
+            exit 1
+          fi
+          echo "::error::deterministic failure: all 3 passes failed on the same commit (not a rerun-only flake)"
+          exit 1

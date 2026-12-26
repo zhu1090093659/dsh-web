@@ -17,6 +17,9 @@ export default defineConfig({
     include: ['src/**/*.test.ts', 'tests/**/*.spec.ts', 'tests/**/*.spec.tsx'],
     environment: 'node',
     pool: 'forks',
+    setupFiles: ['../../shared/vitest.setup.ts'],
+    maxWorkers: process.env.CI ? 2 : 4,
+    testTimeout: 30_000,
     server: {
       deps: {
         inline: [/@deepseek-ai\//],

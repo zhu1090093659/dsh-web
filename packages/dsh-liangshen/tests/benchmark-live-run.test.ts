@@ -226,10 +226,10 @@ describe('benchmark task corpus and acceptance checks', () => {
         mkdirSync(dirname(target), { recursive: true })
         writeFileSync(target, content, 'utf8')
       }
-      const result = await evaluateCheck(dir, task.check)
+      const result = await evaluateCheck(dir, task.check, 10_000)
       expect(result.passed, `${task.id} passed on its seeded workspace`).toBe(false)
     }
-  })
+  }, 200_000)
 
   it('refuses a budget gate it cannot price instead of never triggering it', async () => {
     const corpus = { id: 'stub', version: 1, tasks: [{ id: 't', turns: ['do it'], files: {}, check: 'true' }] }
@@ -281,12 +281,12 @@ describe('benchmark task corpus and acceptance checks', () => {
   it('grades a task by running its Node check in the workspace', async () => {
     const dir = scratchDir()
     writeFileSync(join(dir, 'value.mjs'), 'export const value = 7\n', 'utf8')
-    const passed = await evaluateCheck(dir, "const m = await import('./value.mjs'); if (m.value !== 7) throw new Error('wrong')")
+    const passed = await evaluateCheck(dir, "const m = await import('./value.mjs'); if (m.value !== 7) throw new Error('wrong')", 10_000)
     expect(passed.passed).toBe(true)
-    const failed = await evaluateCheck(dir, "const m = await import('./value.mjs'); if (m.value !== 8) throw new Error('wrong')")
+    const failed = await evaluateCheck(dir, "const m = await import('./value.mjs'); if (m.value !== 8) throw new Error('wrong')", 10_000)
     expect(failed.passed).toBe(false)
     expect(failed.exitCode).not.toBe(0)
-  })
+  }, 30_000)
 })
 
 describe('benchmark usage accounting', () => {

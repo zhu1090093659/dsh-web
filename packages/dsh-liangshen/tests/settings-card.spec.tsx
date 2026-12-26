@@ -199,7 +199,8 @@ describe('LiangShenSettingsCard', () => {
     const controller = new LiangShenSettingsCardController(scope)
     try {
       const face = controller.inject()
-      expect(face.hooks.liangShenSettingsCard).toBeDefined()
+      expect(typeof face.hooks.liangShenSettingsCard.getSnapshot).toBe('function')
+      expect(typeof face.hooks.liangShenSettingsCard.subscribe).toBe('function')
       expect(typeof face.edit).toBe('function')
       expect(typeof face.save).toBe('function')
       expect(typeof face.discard).toBe('function')

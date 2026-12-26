@@ -55,7 +55,7 @@ const SKIP_PREFIXES = ['market/shell/']
 const SKIP_NAMES = new Set(['pnpm-lock.yaml'])
 
 /** Binary asset suffixes that cannot be read as UTF-8 text anyway. */
-const SKIP_SUFFIXES = new Set([
+export const SKIP_SUFFIXES = new Set([
   '.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.bmp', '.ico',
   '.woff', '.woff2', '.ttf', '.otf', '.eot', '.pdf', '.zip', '.gz',
   '.tgz', '.tar', '.7z', '.rar', '.mp3', '.mp4', '.mov', '.webm', '.wav',
@@ -68,7 +68,8 @@ const SKIP_SUFFIXES = new Set([
  * that no author wrote, so invalid bytes take the file out of scope.
  */
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true })
-const FAST_EMOJI_RE = /\u200d|\ufe0f|[\u2600-\u27bf\u2b00-\u2bff\u{1f000}-\u{1faff}]/u
+export const EMOJI_RE = /\u200d|\ufe0f|[\u2600-\u27bf\u2b00-\u2bff\u{1f000}-\u{1faff}]/u
+const FAST_EMOJI_RE = EMOJI_RE
 
 export function decodeText(buffer) {
   try {

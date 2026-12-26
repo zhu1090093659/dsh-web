@@ -16,7 +16,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { scanSource } from './test-standards.mjs'
+import { matchPair, scanSource } from './test-standards.mjs'
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url)
 export const ROOT = join(dirname(SCRIPT_PATH), '..')
@@ -86,15 +86,74 @@ export function auditFixtureSet(fixtureFiles, tsTestSources, goTestSources, opti
     }
 
     const baseName = entry.name.slice(0, -'.cases.json'.length)
-    if (!tsTestSources.some(source => source.content.includes(baseName))) {
+    if (!tsTestSources.some(source => scanSource(source.content).code.includes(baseName))) {
       add('fixture-not-read-by-ts', file, 'no TS test references fixture ' + baseName)
     }
-    if (!goTestSources.some(source => source.content.includes(baseName))) {
+    if (!goTestSources.some(source => scanSource(source.content).code.includes(baseName))) {
       add('fixture-not-read-by-go', file, 'no Go test references fixture ' + baseName)
     }
   }
 
   return sortViolations(violations)
+}
+
+function statementWindow(code, masked, index) {
+  let start = code.lastIndexOf('\n', index) + 1
+  let end = code.indexOf('\n', index)
+  if (end === -1) end = code.length
+  for (let step = 0; step < 5; step++) {
+    const segment = masked.slice(start, end)
+    const openers = (segment.match(/[([{]/g) ?? []).length
+    const closers = (segment.match(/[)\]}]/g) ?? []).length
+    if (openers <= closers) break
+    const next = code.indexOf('\n', end + 1)
+    end = next === -1 ? code.length : next
+  }
+  for (let step = 0; step < 4 && start > 0; step++) {
+    const prevEnd = start - 1
+    const prevStart = code.lastIndexOf('\n', prevEnd - 1) + 1
+    const prevText = masked.slice(prevStart, prevEnd).trim()
+    if (!/(?:[([{,+=:]|=>)\s*$/.test(prevText)) break
+    start = prevStart
+  }
+  return code.slice(start, end)
+}
+
+function isTempGoldenWindow(windowText, tempNames) {
+  if (/\b(?:tmpdir|mkdtempSync)\s*\(/.test(windowText)) return true
+  if (/\/tmp\/|\.tmp\b/.test(windowText)) return true
+  return tempNames.some((name) => new RegExp('\\b' + name + '\\b').test(windowText))
+}
+
+function hasCommittedGolden(code, masked) {
+  const tempNames = new Set()
+  const declRe = /\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*[^\n;]*(?:\btmpdir|\bmkdtempSync)\s*\(/g
+  let dm
+  while ((dm = declRe.exec(masked))) tempNames.add(dm[1])
+  const cbRe = /\b(?:inTempDir|withTempDir|usingTempDir)\s*\(\s*\(?\s*([A-Za-z_$][A-Za-z0-9_$]*)/g
+  let cb
+  while ((cb = cbRe.exec(masked))) tempNames.add(cb[1])
+  const names = [...tempNames]
+
+  const calls = []
+  const callRe = /\bassertGolden\s*\(/g
+  let cm
+  while ((cm = callRe.exec(masked))) {
+    const open = cm.index + cm[0].length - 1
+    const close = matchPair(masked, open)
+    if (close >= open) calls.push({ start: masked.lastIndexOf('\n', cm.index) + 1, end: close + 1 })
+  }
+
+  const goldenRe = /\.golden\.[a-z0-9]+/g
+  let gm
+  while ((gm = goldenRe.exec(code))) {
+    const call = calls.find(c => c.start <= gm.index && gm.index < c.end)
+    const windowText = call
+      ? code.slice(call.start, call.end)
+      : statementWindow(code, masked, gm.index)
+    if (!isTempGoldenWindow(windowText, names)) return true
+  }
+  return false
 }
 
 export function auditTestSource(relPath, source) {
@@ -117,7 +176,7 @@ export function auditTestSource(relPath, source) {
     }
   }
 
-  const committedGolden = /\.golden\.[a-z0-9]+/.test(code) && !/\btmpdir\s*\(/.test(masked)
+  const committedGolden = hasCommittedGolden(code, masked)
   if (committedGolden && /\bassertGolden\s*\(/.test(masked)) {
     if (!/\b(?:forAll|createPrng)\s*\(/.test(masked)) {
       add('golden-without-pbt', undefined, 'a golden test file must also run PBT (forAll or createPrng from pbt.ts)')

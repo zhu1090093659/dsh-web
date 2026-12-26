@@ -48,7 +48,7 @@ jobs:
         timeout-minutes: 5
 
       - name: Lint GitHub Actions workflows
-        uses: docker://rhysd/actionlint:latest
+        uses: docker://rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v5
@@ -59,7 +59,7 @@ jobs:
           node-version: 24.22.3
           cache: pnpm
 
-      # Disable scripts: consistency compares committed bundles, and rebuilding would make their bytes machine-dependent.
+      # Disable install lifecycle scripts so text and type gates run before any package build.
       # Install explicitly so pnpm does not perform an implicit install before the first script.
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
@@ -71,6 +71,10 @@ jobs:
       - name: Test standards
         run: pnpm test:standards
 
+      - name: Coverage baseline inventory
+        run: node scripts/coverage-gate.mjs --check-inventory
+        timeout-minutes: 2
+
       - name: Bilingual dictionary consistency
         run: pnpm i18n:check
 
@@ -81,10 +85,6 @@ jobs:
 
       - name: Typecheck
         run: pnpm typecheck
-
-      # Build here because dsh-web-all tests load aggregate artifacts; other lanes read committed artifacts.
-      - name: Build
-        run: pnpm build
 
   # scripts/test-shard.mjs owns the complete, disjoint and deterministic package partition.
   unit-tests:
@@ -136,9 +136,9 @@ jobs:
         run: pnpm --filter @linxin666/dsh-client-ui-market build
 
       - name: Unit tests (shard ${{ matrix.shard }} of 4)
-        run: node scripts/test-shard.mjs ${{ matrix.shard }} 4
+        run: node scripts/test-shard.mjs ${{ matrix.shard }} 4 --concurrency 2 --timeout 300
 
-  # Build is run before runtime-deps/script gates because lib/ outputs are git-ignored.
+  # Build provides git-ignored lib/ outputs for runtime-deps and materialized shared copies for script tests.
   consistency:
     name: Consistency gates
     runs-on: ubuntu-latest
@@ -175,12 +175,6 @@ jobs:
       - name: Build packages for runtime and bundle contract checks
         run: pnpm build
 
-      - name: Shared host copy consistency
-        run: pnpm sync-shared:check
-
-      - name: Committed lib artifact fingerprints
-        run: pnpm libs:check
-
       - name: Aggregate package consistency
         run: pnpm aggregate:check
 
@@ -216,7 +210,7 @@ jobs:
         timeout-minutes: 5
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
           go-version-file: team-hub/go/go.mod
           cache-dependency-path: team-hub/go/go.sum
@@ -287,16 +281,54 @@ jobs:
           node-version: 24.22.3
           cache: pnpm
 
+      # Install the pinned CLI concurrently with install/build/Chromium so it overlaps work that does not need dsh.
+      - name: Start dsh CLI install (pinned)
+        run: |
+          rm -f "$RUNNER_TEMP/npm-dsh.rc" "$RUNNER_TEMP/npm-dsh.log"
+          (npm install -g "@deepseek-ai/dsh@$DSH_CLI_VERSION" > "$RUNNER_TEMP/npm-dsh.log" 2>&1; echo $? > "$RUNNER_TEMP/npm-dsh.rc") >/dev/null 2>&1 </dev/null &
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
-      # Install the pinned CLI globally because the workspace cannot run it as a devDependency.
-      - name: Install dsh CLI (pinned)
-        run: npm install -g "@deepseek-ai/dsh@$DSH_CLI_VERSION"
+      - name: Resolve Playwright version
+        id: playwright
+        run: echo "version=$(node -p 'require("./node_modules/playwright/package.json").version')" >> "$GITHUB_OUTPUT"
 
-      # Assert the resolved CLI reports the pinned version; PATH resolution is runner-dependent.
+      # The aggregate tarball must come from a fresh build.
+      - name: Build
+        run: pnpm build
+
+      # Cache Chromium by Playwright version; skip --with-deps because apt installs have hung, and bound the step timeout.
+      - name: Cache Playwright browsers
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ steps.playwright.outputs.version }}
+          restore-keys: ${{ runner.os }}-playwright-
+
+      - name: Install Playwright Chromium
+        timeout-minutes: 10
+        run: pnpm exec playwright install chromium
+
+      # Assert the resolved CLI reports the pinned version after the background install finishes.
       - name: Verify the pinned dsh CLI resolves
         run: |
+          for _ in $(seq 1 75); do
+            if [ -f "$RUNNER_TEMP/npm-dsh.rc" ]; then break; fi
+            sleep 2
+          done
+          if [ ! -f "$RUNNER_TEMP/npm-dsh.rc" ]; then
+            tail -n 60 "$RUNNER_TEMP/npm-dsh.log" || true
+            echo "::error::timed out waiting for background dsh CLI install"
+            exit 1
+          fi
+          rc=$(cat "$RUNNER_TEMP/npm-dsh.rc")
+          if [ "$rc" != "0" ]; then
+            tail -n 60 "$RUNNER_TEMP/npm-dsh.log" || true
+            echo "::error::background dsh CLI install failed with exit code $rc"
+            exit 1
+          fi
+          tail -n 20 "$RUNNER_TEMP/npm-dsh.log" || true
           resolved="$(command -v dsh || true)"
           if [ -z "$resolved" ]; then
             echo "::error::no dsh on PATH: the mount smoke would fall back to npx with an unpinned CLI"
@@ -312,49 +344,25 @@ jobs:
             exit 1
           fi
 
-      # The aggregate tarball must come from a fresh build.
-      - name: Build
-        run: pnpm build
-
-      # Cache Chromium by lockfile; skip --with-deps because apt installs have hung, and bound the step timeout.
-      - name: Cache Playwright browsers
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('pnpm-lock.yaml') }}
-
-      - name: Install Playwright Chromium
-        timeout-minutes: 10
-        run: pnpm exec playwright install chromium
-
       # Pack family packages from this checkout so the lane tests the current cohort, not lagging registry builds.
       - name: Pack family tarballs from this checkout
         run: |
           mkdir -p "$RUNNER_TEMP/family-tgzs"
-          for dir in packages/dsh-*; do
-            (cd "$dir" && pnpm pack --pack-destination "$RUNNER_TEMP/family-tgzs" >/dev/null)
-          done
+          # shellcheck disable=SC2016
+          printf '%s\0' packages/dsh-* | xargs -0 -P 4 -I {} bash -c 'cd "$1" && pnpm pack --pack-destination "$RUNNER_TEMP/family-tgzs" --ignore-scripts >/dev/null' _ {}
 
       - name: Mount + headless-render smoke
+        timeout-minutes: 10
         run: bash scripts/e2e-mount.sh
         env:
           FAMILY_TGZS_DIR: ${{ runner.temp }}/family-tgzs
 
       - name: Upload Playwright report on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: playwright-report
           path: |
             playwright-report/
             test-results/
           if-no-files-found: ignore
-
-  # Provide the required evidence context for direct pushes; pull requests use pr-contribution-rules.yml.
-  contribution-evidence:
-    name: Validate PR contribution evidence
-    runs-on: ubuntu-latest
-    if: github.event_name == 'push'
-    steps:
-      - name: Accept accepted integration push
-        run: echo "integration branch push accepted; PR evidence stays enforced by pr-contribution-rules.yml on pull requests."

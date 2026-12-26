@@ -5,24 +5,36 @@
  * exclusions that keep sync-shared copies out of a consumer's denominator, and
  * the bounded concurrency plan that replaced the serial fleet loop.
  */
-import { describe, it } from 'node:test'
+import { EventEmitter } from 'node:events'
+import { describe, it, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   MAX_CONCURRENCY,
   METRICS,
+  PACKAGE_TIMEOUT_MS,
+  STALL_TIMEOUT_MS,
   aggregate,
+  assertCoverageWriteAllowed,
+  checkInventory,
   compare,
   coverageArgs,
   discoverPackages,
-  listPackageDirs,
   metricsFromSummary,
   planConcurrency,
+  runCoverageChild,
   runPackages,
   serializeBaseline,
   sharedCopyExcludes,
+  writeBaseline,
 } from './coverage-gate.mjs'
+
+const SCRIPT_PATH = fileURLToPath(new URL('./coverage-gate.mjs', import.meta.url))
+const REAL_BASELINE_PATH = join(dirname(SCRIPT_PATH), 'coverage-baseline.json')
 import { copyEntries } from './sync-shared.mjs'
 
 /** Paths in the manifest compare equal on every platform. */
@@ -376,6 +388,34 @@ describe('runPackages', () => {
     assert.deepEqual(concurrentEvents, ['alpha:70', 'bravo:71', 'charlie:72', 'delta:73', 'echo:74'])
   })
 
+  it('emits onStart immediately, forwards coverOptions and keeps onProgress ordered', async () => {
+    // Given a controlled runner that settles out of order, When onStart and
+    // coverOptions are supplied, Then starts fire before any completion in
+    // concurrency order while progress stays in package order.
+    const runner = controlledRunner(OUTCOMES)
+    const starts = []
+    const progress = []
+    const seenOptions = []
+    const cover = (entry, opts) => {
+      seenOptions.push(opts)
+      return runner.cover(entry)
+    }
+    const run = runPackages(FLEET, cover, {
+      limit: 2,
+      onStart: (entry) => starts.push(entry.name),
+      onProgress: (entry, result) => progress.push(entry.name + ':' + (result.ok ? result.metrics.lines : 'FAIL')),
+      coverOptions: { wallTimeoutMs: 12345 },
+    })
+    assert.deepEqual(starts, ['alpha', 'bravo'])
+    assert.deepEqual(progress, [])
+    assert.deepEqual(seenOptions, [{ wallTimeoutMs: 12345 }, { wallTimeoutMs: 12345 }])
+
+    for (const entry of FLEET) await runner.release(entry.name)
+    await run
+    assert.deepEqual(starts, FLEET.map((entry) => entry.name))
+    assert.deepEqual(progress, ['alpha:70', 'bravo:71', 'charlie:72', 'delta:73', 'echo:74'])
+  })
+
   it('never keeps more runs in flight than the plan allows', async () => {
     // Given a fleet of five packages and a limit of three, When the run
     // completes, Then the runner saw at most three outstanding at any moment
@@ -431,37 +471,396 @@ describe('runPackages', () => {
 })
 
 describe('discoverPackages', () => {
+  const withWorkspace = (spec, run) => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-cov-ws-'))
+    try {
+      for (const [relDir, body] of Object.entries(spec.dirs ?? {})) {
+        const dir = join(root, relDir)
+        mkdirSync(dir, { recursive: true })
+        writeFileSync(join(dir, 'package.json'), typeof body === 'string' ? body : JSON.stringify(body))
+      }
+      if (spec.globs !== undefined) {
+        writeFileSync(join(root, 'pnpm-workspace.yaml'), 'packages:\n' + spec.globs.map((g) => "  - '" + g + "'").join('\n') + '\n')
+      }
+      return run(root)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+
+  it('discovers workspace globs including shared while keeping package keys as directory names', () => {
+    // Given a workspace with packages/* and shared globs, When packages are
+    // discovered, Then keys stay bare directory names (dsh-usage, shared) and
+    // rel paths record their workspace-relative location.
+    withWorkspace({
+      globs: ['shared', 'packages/*'],
+      dirs: {
+        'packages/dsh-usage': { name: '@linxin666/dsh-usage', scripts: { test: 'vitest run' } },
+        'shared': { name: 'dsh-web-shared', scripts: { test: 'vitest run' } },
+      },
+    }, (root) => {
+      const found = discoverPackages(undefined, undefined, root)
+      assert.deepEqual(found.map((pkg) => pkg.name), ['dsh-usage', 'shared'])
+      assert.deepEqual(found.map((pkg) => pkg.rel), ['packages/dsh-usage', 'shared'])
+    })
+  })
+
   it('keeps only package directories whose test script runs vitest', () => {
-    const vitest = () => ({ scripts: { test: 'vitest run' } })
-    // Only paths that exist on disk survive the manifest existence check.
-    const found = discoverPackages(vitest, () => ['dsh-usage'])
-    assert.deepEqual(found.map((pkg) => pkg.name), ['dsh-usage'])
-    assert.ok(found[0].rel.startsWith('packages/dsh-usage'))
+    withWorkspace({
+      dirs: {
+        'packages/dsh-usage': { scripts: { test: 'vitest run' } },
+      },
+    }, (root) => {
+      const found = discoverPackages(undefined, undefined, root)
+      assert.deepEqual(found.map((pkg) => pkg.name), ['dsh-usage'])
+      assert.equal(found[0].rel, 'packages/dsh-usage')
+    })
   })
 
   it('drops a package whose test script does not run vitest', () => {
-    const other = () => ({ scripts: { test: 'node --test' } })
-    assert.deepEqual(discoverPackages(other, () => ['dsh-usage']), [])
+    withWorkspace({
+      dirs: {
+        'packages/dsh-usage': { scripts: { test: 'node --test' } },
+      },
+    }, (root) => {
+      assert.deepEqual(discoverPackages(undefined, undefined, root), [])
+    })
   })
 
   it('survives an unreadable manifest', () => {
-    const broken = () => {
-      throw new Error('bad json')
-    }
-    assert.deepEqual(discoverPackages(broken, () => ['dsh-usage']), [])
+    withWorkspace({
+      dirs: {
+        'packages/dsh-usage': 'not json',
+      },
+    }, (root) => {
+      const broken = () => {
+        throw new Error('bad json')
+      }
+      assert.deepEqual(discoverPackages(broken, undefined, root), [])
+    })
   })
 
   it('returns nothing for an empty workspace list', () => {
-    assert.deepEqual(discoverPackages(manifest, () => []), [])
+    withWorkspace({
+      globs: ['packages/*'],
+      dirs: {
+        'packages/dsh-usage': { scripts: { test: 'vitest run' } },
+      },
+    }, (root) => {
+      assert.deepEqual(discoverPackages(manifest, () => [], root), [])
+    })
   })
 
-  it('finds the real plugin fleet', () => {
-    const names = discoverPackages(
-      (path) => JSON.parse(readFileSync(path, 'utf8')),
-      listPackageDirs,
-    ).map((pkg) => pkg.name)
-    assert.ok(names.length >= 15)
+  it('finds the real plugin fleet plus the shared workspace package', () => {
+    const found = discoverPackages()
+    const names = found.map((pkg) => pkg.name)
+    assert.equal(names.length, 26)
     assert.ok(names.includes('dsh-usage'))
     assert.ok(names.includes('dsh-market'))
+    assert.ok(names.includes('dsh-diagrams'))
+    assert.ok(names.includes('dsh-task-board-ssh'))
+    assert.ok(names.includes('dsh-task-board-team'))
+    assert.ok(names.includes('shared'))
+    const sharedPkg = found.find((pkg) => pkg.name === 'shared')
+    assert.equal(sharedPkg.rel, 'shared')
+    assert.equal(sharedPkg.dir, join(WORKSPACE, 'shared'))
+    assert.deepEqual(sharedCopyExcludes('shared'), [])
+  })
+})
+
+test('coverage baseline inventory matches discovered packages', () => {
+  const discovered = discoverPackages().map((entry) => entry.name)
+  const baseline = JSON.parse(readFileSync(REAL_BASELINE_PATH, 'utf8'))
+  const result = checkInventory(discovered, baseline.packages)
+  assert.deepEqual(result.missing, [])
+  assert.deepEqual(result.stale, [])
+  assert.equal(result.ok, true)
+})
+
+describe('checkInventory', () => {
+  it('returns ok with empty lists when sets match', () => {
+    assert.deepEqual(checkInventory(['b', 'a'], { packages: { a: {}, b: {} } }), { ok: true, missing: [], stale: [] })
+    assert.deepEqual(checkInventory([{ name: 'a' }], ['a']), { ok: true, missing: [], stale: [] })
+  })
+
+  it('reports sorted missing packages when baseline lacks discovered ones', () => {
+    assert.deepEqual(checkInventory(['zeta', 'alpha', 'mid'], ['mid']), {
+      ok: false,
+      missing: ['alpha', 'zeta'],
+      stale: [],
+    })
+  })
+
+  it('reports sorted stale baseline packages absent from discovery', () => {
+    assert.deepEqual(checkInventory(['mid'], { mid: {}, 'old-b': {}, 'old-a': {} }), {
+      ok: false,
+      missing: [],
+      stale: ['old-a', 'old-b'],
+    })
+  })
+
+  it('reports missing and stale together', () => {
+    assert.deepEqual(checkInventory(['keep', 'new-pkg'], ['keep', 'removed-pkg']), {
+      ok: false,
+      missing: ['new-pkg'],
+      stale: ['removed-pkg'],
+    })
+  })
+})
+
+describe('assertCoverageWriteAllowed', () => {
+  const base = (lines) => ({ lines, statements: lines, functions: lines, branches: lines })
+  const previous = { pkg: base(80), gone: base(70) }
+
+  it('allows regressions within epsilon', () => {
+    assert.doesNotThrow(() => assertCoverageWriteAllowed(previous, { pkg: base(79.6), gone: base(70) }))
+    assert.equal(PACKAGE_TIMEOUT_MS, 300_000)
+    assert.equal(STALL_TIMEOUT_MS, 120_000)
+  })
+
+  it('blocks regressions beyond epsilon unless allowRegression is set', () => {
+    assert.throws(
+      () => assertCoverageWriteAllowed(previous, { pkg: base(79.4), gone: base(70) }),
+      /pkg lines 80% -> 79\.4%/,
+    )
+    assert.throws(
+      () => assertCoverageWriteAllowed({ pkg: base(80) }, { pkg: base(79.9) }, { epsilon: 0 }),
+      /lines 80% -> 79\.9%/,
+    )
+    assert.doesNotThrow(() => assertCoverageWriteAllowed(previous, { pkg: base(50) }, { allowRegression: true }))
+  })
+
+  it('blocks dropped baseline packages unless allowRegression is set', () => {
+    assert.throws(
+      () => assertCoverageWriteAllowed(previous, { pkg: base(80) }),
+      /gone dropped from measured packages/,
+    )
+    assert.doesNotThrow(() => assertCoverageWriteAllowed(previous, {}, { allowRegression: true }))
+  })
+
+  it('always allows improvements and new packages', () => {
+    assert.doesNotThrow(() => assertCoverageWriteAllowed(previous, { pkg: base(95), gone: base(70), fresh: base(10) }))
+  })
+
+  it('never touches the baseline file when a guarded write is rejected', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-cov-base-'))
+    try {
+      const baselinePath = join(dir, 'coverage-baseline.json')
+      writeBaseline({ pkg: base(80) }, baselinePath)
+      const before = readFileSync(baselinePath, 'utf8')
+      assert.throws(() => {
+        assertCoverageWriteAllowed({ pkg: base(80) }, { pkg: base(60) })
+        writeBaseline({ pkg: base(60) }, baselinePath)
+      })
+      assert.equal(readFileSync(baselinePath, 'utf8'), before)
+
+      assert.doesNotThrow(() => assertCoverageWriteAllowed({ pkg: base(80) }, { pkg: base(85) }))
+      writeBaseline({ pkg: base(85) }, baselinePath)
+      assert.deepEqual(JSON.parse(readFileSync(baselinePath, 'utf8')).packages, { pkg: base(85) })
+      assert.equal(serializeBaseline({ pkg: base(85) }), readFileSync(baselinePath, 'utf8'))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('coverage-gate CLI guards and --check-inventory', () => {
+  it('runs --check-inventory in under 2 seconds without vitest and reports consistent keys', () => {
+    const baseline = JSON.parse(readFileSync(REAL_BASELINE_PATH, 'utf8'))
+    const expected = checkInventory(discoverPackages().map((entry) => entry.name), baseline.packages)
+    const started = Date.now()
+    const res = spawnSync(process.execPath, [SCRIPT_PATH, '--check-inventory'], { encoding: 'utf8' })
+    const elapsed = Date.now() - started
+    assert.ok(elapsed < 2000, '--check-inventory took ' + elapsed + ' ms')
+    const out = res.stdout + res.stderr
+    assert.equal(res.status, expected.ok ? 0 : 1, out)
+    if (expected.ok) {
+      assert.ok(out.includes('[coverage] inventory OK (' + discoverPackages().length + ' packages)'), out)
+    } else {
+      for (const name of expected.missing) assert.ok(out.includes(name), 'missing name printed: ' + name)
+      for (const name of expected.stale) assert.ok(out.includes(name), 'stale name printed: ' + name)
+    }
+  })
+
+  it('rejects --write-baseline with filters and --allow-regression without write without touching baseline', () => {
+    const before = readFileSync(REAL_BASELINE_PATH, 'utf8')
+    const filtered = spawnSync(process.execPath, [SCRIPT_PATH, '--write-baseline', 'dsh-usage'], { encoding: 'utf8' })
+    assert.equal(filtered.status, 1)
+    assert.ok((filtered.stdout + filtered.stderr).includes('refuse --write-baseline with package filters'))
+
+    const misuse = spawnSync(process.execPath, [SCRIPT_PATH, '--allow-regression'], { encoding: 'utf8' })
+    assert.equal(misuse.status, 1)
+    assert.ok((misuse.stdout + misuse.stderr).includes('--allow-regression is only valid together with --write-baseline'))
+
+    const help = spawnSync(process.execPath, [SCRIPT_PATH, '--help'], { encoding: 'utf8' })
+    assert.equal(help.status, 0)
+    assert.ok(help.stdout.includes('--check-inventory'))
+    assert.ok(help.stdout.includes('--allow-regression'))
+    assert.equal(readFileSync(REAL_BASELINE_PATH, 'utf8'), before)
+  })
+})
+
+function isProcessRunning(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    if (process.platform === 'linux') {
+      const stat = readFileSync('/proc/' + pid + '/stat', 'utf8')
+      const state = stat.slice(stat.lastIndexOf(') ') + 2)
+      if (state.startsWith('Z') || state.startsWith('X')) return false
+    }
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function waitForExit(pid, budgetMs = 3000) {
+  const deadline = Date.now() + budgetMs
+  while (isProcessRunning(pid) && Date.now() < deadline) {
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+  return !isProcessRunning(pid)
+}
+
+function forceKill(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return
+  try { process.kill(pid, 'SIGKILL') } catch {}
+  if (process.platform !== 'win32') {
+    try { process.kill(-pid, 'SIGKILL') } catch {}
+  }
+}
+
+describe('runCoverageChild process hygiene and timeouts', () => {
+  it('kills a hung child process group on wall timeout without leaving running orphans', async () => {
+    // Given a Node script that spawns a child in the same process group and
+    // never exits, When the wall timeout fires, Then the whole group is killed
+    // and the runner resolves failure well under 8s with neither still running.
+    const script = [
+      "const { spawn } = require('node:child_process');",
+      "const grand = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });",
+      "process.stdout.write('GRAND_PID=' + grand.pid + '\\n');",
+      "setInterval(() => {}, 1000);",
+    ].join('')
+    const started = Date.now()
+    const res = await runCoverageChild(process.execPath, ['-e', script], {
+      wallTimeoutMs: 500,
+      stallTimeoutMs: 0,
+      killGraceMs: 300,
+      settleFallbackMs: 1000,
+    })
+    const elapsed = Date.now() - started
+    const match = res.output.match(/GRAND_PID=(\d+)/)
+    const grandPid = match ? Number(match[1]) : NaN
+    try {
+      assert.ok(elapsed < 8000, 'wall timeout run took ' + elapsed + ' ms')
+      assert.equal(res.ok, false)
+      assert.equal(res.timedOut, true)
+      assert.equal(res.reason, 'wall-timeout')
+      assert.match(res.error, /wall timeout/)
+      assert.ok(Number.isInteger(grandPid), 'captured grandchild pid from output')
+      assert.equal(await waitForExit(grandPid), true, 'grandchild process group member is not running')
+    } finally {
+      forceKill(grandPid)
+    }
+  })
+
+  it('kills a silent child on stall timeout while keeping wall timeout separate', async () => {
+    const script = [
+      "process.stdout.write('alive-marker\\n');",
+      "setInterval(() => {}, 1000);",
+    ].join('')
+    const started = Date.now()
+    const res = await runCoverageChild(process.execPath, ['-e', script], {
+      wallTimeoutMs: 15000,
+      stallTimeoutMs: 500,
+      killGraceMs: 200,
+      settleFallbackMs: 500,
+    })
+    const elapsed = Date.now() - started
+    assert.ok(elapsed < 8000, 'stall timeout run took ' + elapsed + ' ms')
+    assert.equal(res.ok, false)
+    assert.equal(res.timedOut, true)
+    assert.equal(res.reason, 'stall-timeout')
+    assert.ok(res.output.includes('alive-marker'))
+  })
+
+  it('settles via hard fallback when a surviving grandchild holds stdio pipes open', { skip: process.platform === 'win32' }, async () => {
+    const script = [
+      "const { spawn } = require('node:child_process');",
+      "const fs = require('node:fs');",
+      "const grand = spawn(process.execPath, ['-e', 'process.on(\"SIGTERM\", () => {}); setInterval(() => {}, 1000);'], { detached: true, stdio: ['ignore', 1, 2] });",
+      "fs.writeSync(1, 'GC_PID=' + grand.pid + '\\n');",
+      "grand.unref();",
+      "setInterval(() => {}, 1000);",
+    ].join('')
+    let grandPid = NaN
+    const started = Date.now()
+    try {
+      const res = await runCoverageChild(process.execPath, ['-e', script], {
+        wallTimeoutMs: 500,
+        stallTimeoutMs: 0,
+        killGraceMs: 200,
+        settleFallbackMs: 400,
+      })
+      const elapsed = Date.now() - started
+      const match = res.output.match(/GC_PID=(\d+)/)
+      grandPid = match ? Number(match[1]) : NaN
+      assert.ok(elapsed < 8000, 'hard settle fallback took ' + elapsed + ' ms')
+      assert.equal(res.ok, false)
+      assert.equal(res.timedOut, true)
+      assert.equal(res.reason, 'wall-timeout')
+      assert.ok(Number.isInteger(grandPid))
+    } finally {
+      forceKill(grandPid)
+      if (Number.isInteger(grandPid)) await waitForExit(grandPid)
+    }
+  })
+
+  it('fails fast on output cap without unbounded buffering', async () => {
+    const script = "for (let i = 0; i < 8; i++) process.stdout.write('x'.repeat(65536)); setInterval(() => {}, 1000);"
+    const started = Date.now()
+    const res = await runCoverageChild(process.execPath, ['-e', script], {
+      wallTimeoutMs: 15000,
+      stallTimeoutMs: 0,
+      maxOutputBytes: 64 * 1024,
+      killGraceMs: 200,
+      settleFallbackMs: 500,
+    })
+    assert.ok(Date.now() - started < 8000)
+    assert.equal(res.ok, false)
+    assert.equal(res.timedOut, false)
+    assert.equal(res.reason, 'output-cap')
+    assert.match(res.error, /capture cap/)
+    assert.ok(Buffer.byteLength(res.output) <= 64 * 1024)
+  })
+
+  it('keeps stdout and stderr chunks in one arrival-ordered sequence', async () => {
+    // Given interleaved stdout and stderr data events, When they arrive before
+    // exit, Then output preserves arrival order rather than concatenating all
+    // stdout before all stderr.
+    const fakeChild = new EventEmitter()
+    fakeChild.pid = 424242
+    fakeChild.stdout = Object.assign(new EventEmitter(), { destroy() {} })
+    fakeChild.stderr = Object.assign(new EventEmitter(), { destroy() {} })
+    const spawnImpl = () => {
+      queueMicrotask(() => {
+        fakeChild.stdout.emit('data', Buffer.from('out0\n'))
+        fakeChild.stderr.emit('data', Buffer.from('err0\n'))
+        fakeChild.stdout.emit('data', Buffer.from('out1\n'))
+        fakeChild.stderr.emit('data', Buffer.from('err1\n'))
+        fakeChild.emit('close', 1, null)
+      })
+      return fakeChild
+    }
+    const res = await runCoverageChild('fake-vitest', [], {
+      spawnImpl,
+      wallTimeoutMs: 5000,
+      stallTimeoutMs: 5000,
+    })
+    assert.equal(res.ok, false)
+    assert.equal(res.status, 1)
+    assert.equal(res.error, 'process exited 1')
+    assert.equal(res.output, 'out0\nerr0\nout1\nerr1\n')
   })
 })

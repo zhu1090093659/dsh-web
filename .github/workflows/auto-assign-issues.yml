@@ -12,6 +12,7 @@ jobs:
   assign:
     name: Assign issue to collaborator
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - name: Assign every Issue to collaborator

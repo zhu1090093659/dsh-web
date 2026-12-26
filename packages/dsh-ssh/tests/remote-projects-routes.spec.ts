@@ -308,11 +308,11 @@ describe('remote projects HTTP routes and WebSocket stream', () => {
     const projDir = join(rootDir, 'git-proj')
     mkdirSync(join(projDir, 'src'), { recursive: true })
     writeFileSync(join(projDir, 'src', 'a.ts'), 'export const value = 1\n', 'utf8')
-    execFileSync('git', ['init', '-q'], { cwd: projDir })
-    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: projDir })
-    execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: projDir })
-    execFileSync('git', ['add', '.'], { cwd: projDir })
-    execFileSync('git', ['commit', '-q', '-m', 'init'], { cwd: projDir })
+    execFileSync('git', ['init', '-q'], { cwd: projDir, timeout: 10_000, killSignal: 'SIGKILL' })
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: projDir, timeout: 10_000, killSignal: 'SIGKILL' })
+    execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: projDir, timeout: 10_000, killSignal: 'SIGKILL' })
+    execFileSync('git', ['add', '.'], { cwd: projDir, timeout: 10_000, killSignal: 'SIGKILL' })
+    execFileSync('git', ['commit', '-q', '-m', 'init'], { cwd: projDir, timeout: 10_000, killSignal: 'SIGKILL' })
     writeFileSync(join(projDir, 'src', 'a.ts'), 'export const value = 2\n', 'utf8')
 
     // When the operator reads, writes, escapes, and inspects git through the routes

@@ -19,7 +19,7 @@
 #          再装线上目标包并做同样的迁移后验证。
 #
 #   checkout intent（FAMILY_TGZS_DIR 非空，CI plugin-mount 与未开 npm 发布的 release 使用）：
-#     调用方预先用 pnpm build + pnpm pack 把家族 tarball 放入 FAMILY_TGZS_DIR；本脚本
+#     调用方先用 pnpm build 构建并用 pnpm pack 把家族 tarball 放入 FAMILY_TGZS_DIR；本脚本
 #     只 pack checkout 聚合包并经 e2e-mount-rewrite 把 workspace 家族依赖改写为本地
 #     file: tarball（卫星等外部 @linxin666 依赖仍走 registry），挂载并渲染。
 #
@@ -174,12 +174,13 @@ boot_and_render() {
 run_checkout_intent() {
   say "intent=checkout：使用 FAMILY_TGZS_DIR=$FAMILY_TGZS_DIR 与当前 checkout 打包产物"
   [ -f "$WEB_UI_ALL_DIR/package.json" ] || die "聚合包目录不存在：$WEB_UI_ALL_DIR"
+  [ -f "$WEB_UI_ALL_DIR/lib/index.js" ] || die "聚合包尚未构建（缺 lib/index.js）；请先运行 pnpm build 再执行 checkout intent 冒烟"
   [ -d "$FAMILY_TGZS_DIR" ] || die "FAMILY_TGZS_DIR 不存在：$FAMILY_TGZS_DIR"
 
   local pack_dir="$RUN_DIR/pack"
   mkdir -p "$pack_dir"
   say "打包 checkout 聚合包（$WEB_UI_ALL_DIR）..."
-  (cd "$WEB_UI_ALL_DIR" && pnpm pack --pack-destination "$pack_dir" --silent >/dev/null)
+  (cd "$WEB_UI_ALL_DIR" && pnpm pack --pack-destination "$pack_dir" --silent --ignore-scripts >/dev/null)
   local tarball=""
   for candidate in "$pack_dir"/*.tgz; do
     [ -f "$candidate" ] || continue
@@ -206,8 +207,7 @@ run_checkout_intent() {
   local cohort
   cohort="$(cd "$ROOT" && node --input-type=module -e 'import semver from "semver"; import { readFileSync } from "node:fs"; const manifest = JSON.parse(readFileSync(process.argv[1], "utf8")); const version = semver.minVersion(manifest.dsh?.engines?.dsh ?? ""); if (!version) throw new Error("dsh.engines.dsh has no minimum version"); process.stdout.write(version.version)' "$package_json")"
   say "安装官方基础包 @deepseek-ai/dsh-base / dsh-web-app@$cohort..."
-  dsh_step "安装 dsh-base@$cohort" "$home" checkout-base.log plugin --profile web add "@deepseek-ai/dsh-base@$cohort"
-  dsh_step "安装 dsh-web-app@$cohort" "$home" checkout-web-app.log plugin --profile web add "@deepseek-ai/dsh-web-app@$cohort"
+  dsh_step "安装 dsh-base / dsh-web-app@$cohort" "$home" checkout-base.log plugin --profile web add "@deepseek-ai/dsh-base@$cohort" "@deepseek-ai/dsh-web-app@$cohort"
   local tarball_url
   tarball_url="$(node -e 'const { pathToFileURL } = require("node:url"); console.log(pathToFileURL(process.argv[1]).href)' "$rewritten")"
   dsh_step "挂载 checkout 聚合包 tarball" "$home" checkout-add.log plugin --profile web add "$tarball_url"

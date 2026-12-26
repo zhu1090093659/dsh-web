@@ -17,21 +17,36 @@ function request(options: {
 }
 
 describe('isSkillExplorerAllowed', () => {
-  it('allows loopback without a pairing service', () => {
-    expect(isSkillExplorerAllowed({} as never, request())).toBe(true)
+  it('operator: allows loopback without a pairing service', () => {
+    // Given a loopback request and an empty context without a pairing service
+    const req = request()
+    // When checking skill-explorer route admission
+    const allowed = isSkillExplorerAllowed({} as never, req)
+    // Then the loopback request is allowed
+    expect(allowed).toBe(true)
   })
 
-  it('refuses a LAN client when no pairing service is present', () => {
+  it('operator: refuses a LAN client when no pairing service is present', () => {
+    // Given a LAN client request and a context without a pairing service
     const ctx = { get: () => undefined }
-    expect(isSkillExplorerAllowed(ctx as never, request({
+    const req = request({
       remoteAddress: '192.168.1.20',
       host: 'dsh.example:443',
-    }))).toBe(false)
+    })
+    // When checking skill-explorer route admission
+    const allowed = isSkillExplorerAllowed(ctx as never, req)
+    // Then the LAN request is refused
+    expect(allowed).toBe(false)
   })
 
-  it('never authorizes a paired-device-shaped service that is not official connection admission', () => {
+  it('operator: never authorizes a paired-device-shaped service that is not official connection admission', () => {
+    // Given a LAN request whose context exposes a non-official pairing-shaped service
     const ctx = { get: () => ({ isPairedDevice: () => true }) }
-    expect(isSkillExplorerAllowed(ctx as never, request({ remoteAddress: '192.168.1.20', host: 'dsh.example:443', cookie: 'dsh_pair=dev-1' }))).toBe(false)
+    const req = request({ remoteAddress: '192.168.1.20', host: 'dsh.example:443', cookie: 'dsh_pair=dev-1' })
+    // When checking skill-explorer route admission
+    const allowed = isSkillExplorerAllowed(ctx as never, req)
+    // Then the request is refused
+    expect(allowed).toBe(false)
   })
 
   it('operator: allows a remote client when the host connection service accepts the request', () => {
@@ -125,7 +140,7 @@ describe('isSkillExplorerAllowed', () => {
     const remoteAllowed = isSkillExplorerAllowed(ctx as never, remoteReq)
     const loopbackAllowed = isSkillExplorerAllowed(ctx as never, request())
 
-    // Then the bridge failure is neither an admission nor a handler error: the
+    // Then the bridge failure is neither an admission nor a handler error: loopback still passes and LAN is refused
     expect(remoteAllowed).toBe(false)
     expect(loopbackAllowed).toBe(true)
   })

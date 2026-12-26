@@ -5,8 +5,14 @@
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   RULES,
+  assertBaselineWriteAllowed,
   diffAgainstBaseline,
   extractTests,
   fileWaived,
@@ -15,9 +21,15 @@ import {
   lineStarts,
   matchPair,
   matchersIn,
+  normalizeCounts,
   scanFile,
   scanSource,
+  serializeBaseline,
+  writeBaseline,
 } from './test-standards.mjs'
+
+const SCRIPT_PATH = fileURLToPath(import.meta.url).replace(/\.test\.mjs$/, '.mjs')
+const REAL_BASELINE_PATH = join(dirname(SCRIPT_PATH), 'test-standards-baseline.json')
 
 const SCRIPT_RULES = RULES.filter((rule) => rule !== 'bdd-title' && rule !== 'given-when-then')
 
@@ -184,6 +196,7 @@ describe('lane scoping', () => {
     assert.equal(isBusinessLane('packages/dsh-market/tests/routes.spec.ts'), true)
     assert.equal(isBusinessLane('tests/e2e/mount.e2e.ts'), true)
     assert.equal(isBusinessLane('scripts/market-worker.test.mjs'), false)
+    assert.equal(isBusinessLane('shared/tests/fixtures-golden.spec.ts'), false)
   })
 })
 
@@ -229,5 +242,86 @@ describe('helpers', () => {
   it('collects only assertion matchers from a body', () => {
     const found = matchersIn('expect(x).toHaveBeenCalledTimes(2); rows.map((y) => y)')
     assert.deepEqual([...found], ['toHaveBeenCalledTimes'])
+  })
+})
+
+describe('baseline write guards', () => {
+  const previous = {
+    'packages/a/tests/a.spec.ts': { 'no-arbitrary-sleep': 3, 'no-ad-hoc-mock': 1 },
+  }
+
+  it('allows decreases, removals and unchanged counts by default', () => {
+    const next = { 'packages/a/tests/a.spec.ts': { 'no-arbitrary-sleep': 2, 'no-ad-hoc-mock': 1 } }
+    assert.doesNotThrow(() => assertBaselineWriteAllowed(previous, next))
+    assert.doesNotThrow(() => assertBaselineWriteAllowed(previous, {}))
+    assert.doesNotThrow(() => assertBaselineWriteAllowed(previous, next, { allowIncrease: false }))
+  })
+
+  it('rejects increases on existing files and on unrecorded files without allowIncrease', () => {
+    assert.throws(
+      () => assertBaselineWriteAllowed(previous, { 'packages/a/tests/a.spec.ts': { 'no-arbitrary-sleep': 4 } }),
+      /no-arbitrary-sleep 3 -> 4/,
+    )
+    assert.throws(
+      () => assertBaselineWriteAllowed(previous, { 'packages/b/tests/b.spec.ts': { 'bdd-title': 1 } }),
+      /packages\/b\/tests\/b\.spec\.ts bdd-title 0 -> 1/,
+    )
+  })
+
+  it('allows increases only when allowIncrease is set', () => {
+    const next = {
+      'packages/a/tests/a.spec.ts': { 'no-arbitrary-sleep': 5 },
+      'packages/b/tests/b.spec.ts': { 'bdd-title': 2 },
+    }
+    assert.doesNotThrow(() => assertBaselineWriteAllowed(previous, next, { allowIncrease: true }))
+  })
+
+  it('prunes zero-count entries, round-trips byte-identically and never writes on rejected increase', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-test-standards-base-'))
+    try {
+      const baselinePath = join(dir, 'baseline.json')
+      const initialCounts = {
+        'b.spec.ts': { 'no-arbitrary-sleep': 2, 'tautological-assertion': 0 },
+        'a.spec.ts': { 'bdd-title': 1 },
+        'zero.spec.ts': { 'bdd-title': 0 },
+      }
+      writeBaseline(initialCounts, baselinePath)
+      const initialText = readFileSync(baselinePath, 'utf8')
+      const parsed = JSON.parse(initialText)
+      assert.deepEqual(Object.keys(parsed.files), ['a.spec.ts', 'b.spec.ts'])
+      assert.equal(serializeBaseline(normalizeCounts(parsed.files)), initialText)
+
+      const increased = { ...initialCounts, 'a.spec.ts': { 'bdd-title': 2 } }
+      assert.throws(() => {
+        assertBaselineWriteAllowed(parsed.files, increased)
+        writeBaseline(increased, baselinePath)
+      })
+      assert.equal(readFileSync(baselinePath, 'utf8'), initialText)
+
+      const decreased = { 'b.spec.ts': { 'no-arbitrary-sleep': 1, 'tautological-assertion': 0 } }
+      assert.doesNotThrow(() => assertBaselineWriteAllowed(parsed.files, decreased))
+      writeBaseline(decreased, baselinePath)
+      assert.deepEqual(JSON.parse(readFileSync(baselinePath, 'utf8')).files, {
+        'b.spec.ts': { 'no-arbitrary-sleep': 1 },
+      })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects --write-baseline with path filters and --allow-increase without write before touching baseline', () => {
+    const before = readFileSync(REAL_BASELINE_PATH, 'utf8')
+    const filtered = spawnSync(process.execPath, [SCRIPT_PATH, '--write-baseline', 'dsh-usage'], { encoding: 'utf8' })
+    assert.equal(filtered.status, 1)
+    assert.ok((filtered.stdout + filtered.stderr).includes('refuse --write-baseline with path filters: it would drop unfiltered baseline entries; run without filters'))
+
+    const misuse = spawnSync(process.execPath, [SCRIPT_PATH, '--allow-increase'], { encoding: 'utf8' })
+    assert.equal(misuse.status, 1)
+    assert.ok((misuse.stdout + misuse.stderr).includes('--allow-increase is only valid together with --write-baseline'))
+
+    const help = spawnSync(process.execPath, [SCRIPT_PATH, '--help'], { encoding: 'utf8' })
+    assert.equal(help.status, 0)
+    assert.ok(help.stdout.includes('--allow-increase'))
+    assert.equal(readFileSync(REAL_BASELINE_PATH, 'utf8'), before)
   })
 })

@@ -12,6 +12,7 @@ jobs:
   dedup:
     name: Close duplicate issues
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - name: Detect duplicate issue

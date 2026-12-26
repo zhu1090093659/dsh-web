@@ -162,7 +162,6 @@ describe.skipIf(noPosixHost)('running a card through one call', () => {
     const taskId = String(created.taskId)
 
     // When it is read while running, then again after it settles
-    // When it is read while running, then again after it settles
     const running = await runTool(mounted, 'task_board_ssh', { action: 'status', taskId, activity: false })
     writeFileSync(flag, '')
     const settled = await runTool(mounted, 'task_board_ssh', { action: 'status', taskId, wait: true, timeoutMs: 20_000, activity: false })
@@ -174,7 +173,7 @@ describe.skipIf(noPosixHost)('running a card through one call', () => {
     }
     expect(['queued', 'running']).toContain(running.phase)
     expect(running.result).toBeNull()
-    expect(settled).toMatchObject({ phase: 'succeeded', result: 'succeeded', timedOut: false })
+    expect(settled, JSON.stringify({ phase: settled.phase, result: settled.result, timedOut: settled.timedOut, error: settled.error })).toMatchObject({ phase: 'succeeded', result: 'succeeded', timedOut: false })
   })
 
   it('operator asking for a second run while one is in flight is refused with run-active', async () => {

@@ -264,14 +264,23 @@ describe('connection pool', () => {
     addHost('pool-midflight')
     await engine.exec('pool-midflight', 'true')
     const before = server.connectCount
-    const pending = engine.exec('pool-midflight', 'hang', 3_000)
-    await new Promise(resolve => setTimeout(resolve, 150))
-    server.killAllClients()
-    const result = await pending
+    let markStarted: (command: string) => void = () => {}
+    const commandStarted = new Promise<string>((resolve) => { markStarted = resolve })
+    onCommandStarted((command) => {
+      if (command === 'hang') markStarted(command)
+    })
+    try {
+      const pending = engine.exec('pool-midflight', 'hang', 3_000)
+      await commandStarted
+      server.killAllClients()
+      const result = await pending
 
 
-    expect(result.timedOut).toBe(true)
-    expect(server.connectCount).toBe(before + 1)
+      expect(result.timedOut).toBe(true)
+      expect(server.connectCount).toBe(before + 1)
+    } finally {
+      onCommandStarted(undefined)
+    }
   }, 10_000)
 
   it('operator applies a settings edit to the connection ceiling of later connections', () => {
@@ -358,22 +367,22 @@ describe('cluster', () => {
 
 describe('shell', () => {
   it('opens a PTY, echoes input, resizes, and exits', async () => {
+    // Given an open shell session with data and exit handlers attached
     addHost('shell-host')
     const session = await engine.openShell('shell-host', { cols: 80, rows: 24 })
     const outputs: string[] = []
     let exited = false
     session.onData = (data) => outputs.push(data.toString('utf8'))
     session.onExit = () => { exited = true }
-    await new Promise(resolve => setTimeout(resolve, 200))
 
+    // When input is sent, echoed back, and the session is closed
     session.send('ping\r')
-    await new Promise(resolve => setTimeout(resolve, 200))
-    expect(outputs.join('')).toContain('ping')
+    await vi.waitFor(() => expect(outputs.join('')).toContain('ping'), { timeout: 5_000, interval: 20 })
     session.resize(100, 30)
-    await new Promise(resolve => setTimeout(resolve, 100))
     session.close()
-    await new Promise(resolve => setTimeout(resolve, 400))
-    expect(exited).toBe(true)
+
+    // Then the remote shell exits
+    await vi.waitFor(() => expect(exited).toBe(true), { timeout: 5_000, interval: 20 })
   })
 })
 
@@ -385,7 +394,7 @@ describe('tunnel', () => {
     expect(engine.listTunnels()).toHaveLength(1)
     const reply = await new Promise<string>((resolve, reject) => {
       const socket = connect(tunnel.localPort, '127.0.0.1')
-      const timer = setTimeout(() => { socket.destroy(); reject(new Error('tunnel echo timed out')) }, 3_000)
+      const timer = setTimeout(() => { socket.destroy(); reject(new Error('tunnel echo timed out')) }, 3_000) // test-standards-allow: no-arbitrary-sleep - bounded socket timeout guard cleared on settle
       socket.on('connect', () => socket.write('ping-through-tunnel'))
       socket.on('data', (chunk: Buffer) => {
         clearTimeout(timer)
@@ -408,7 +417,7 @@ describe('tunnel', () => {
     expect(engine.stopTunnel(first.id)).toBe(true)
     const reply = await new Promise<string>((resolve, reject) => {
       const socket = connect(second.localPort, '127.0.0.1')
-      const timer = setTimeout(() => { socket.destroy(); reject(new Error('sibling tunnel echo timed out')) }, 3_000)
+      const timer = setTimeout(() => { socket.destroy(); reject(new Error('sibling tunnel echo timed out')) }, 3_000) // test-standards-allow: no-arbitrary-sleep - bounded socket timeout guard cleared on settle
       socket.on('connect', () => socket.write('still-alive'))
       socket.on('data', (chunk: Buffer) => {
         clearTimeout(timer)

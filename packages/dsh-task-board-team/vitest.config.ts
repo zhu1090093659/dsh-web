@@ -10,6 +10,8 @@ export default defineConfig({
     pool: 'forks',
     environment: 'node',
     testTimeout: 20_000,
+    setupFiles: ['../../shared/vitest.setup.ts'],
+    maxWorkers: process.env.CI ? 2 : 4,
     server: {
       deps: {
         // Keep SDK browser bundles and board sources Vite-transformed instead of Node-externalized.

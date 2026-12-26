@@ -10,11 +10,13 @@
  * two, with two, three and four indistinguishable from each other (38.8 / 37.1
  * / 38.5 s best-case samples) - the whole win is in the first overlap.
  *
- * The ceiling is two because each package run parallelizes internally. A run
- * under the forks pool takes `availableParallelism - 1` workers, so on ten cores
- * one package already holds about ten processes and the measured peaks for the
- * whole fleet were 11 / 20 / 36 worker processes at one / two / four runs in
- * flight. Two runs is already about twice the core count; four is nearly four
+ * The ceiling is two because each package run parallelizes internally. Package
+ * vitest configs cap maxWorkers at 2 on CI and 4 locally (an uncapped forks pool
+ * defaults to availableParallelism - 1 workers; at the time of the ten-core
+ * measurement below one package already held about ten processes, and the
+ * measured peaks for the whole fleet were 11 / 20 / 36 worker processes at one /
+ * two / four runs in flight). Two runs is already about twice the core count;
+ * four is nearly four
  * times it, and that cost is not hypothetical: across every run observed here
  * and by the reviewer, four in flight failed 4 of 12 times while one to three in
  * flight failed 0 of 17 (Fisher two-tailed p = 0.021). Both failure modes are
@@ -26,12 +28,14 @@
  * time - exactly the serial behavior this replaced - so no small runner can be
  * made slower.
  *
- * Every package resolves vitest 4.x. The six packages that pin their own
- * vitest also declare their own @vitest/coverage-v8 at the same major; the root
- * devDependency serves the rest through Node resolution. Bumping a package's
- * vitest major therefore means bumping its provider too; a missing or
- * mismatched provider fails this gate loudly instead of silently reporting
- * nothing.
+ * The fleet covers the 25 vitest packages under packages/ plus the shared
+ * workspace package (directory key shared, measured from shared/ itself so
+ * shared sources carry a floor instead of only being excluded from consumers).
+ * Every target resolves vitest 4.x. Five packages and the root declare
+ * @vitest/coverage-v8 at 4.x; the root devDependency also serves the remaining
+ * packages through Node resolution. Bumping a package's vitest major therefore
+ * means bumping its provider too; a missing or mismatched provider fails this
+ * gate loudly instead of silently reporting nothing.
  *
  * This is a Tier-2 gate: it runs in the nightly workflow and on demand, not on
  * every pull request, because instrumenting ~4,400 tests costs minutes and the
@@ -44,7 +48,8 @@
  * A package's percentage covers only the code the package owns. The family
  * settings card trio and the shared host modules live once under shared/ and
  * are mirrored into consumers by scripts/sync-shared.mjs; every copy is byte
- * identical, committed, and tested where the source lives (shared/tests carries
+ * identical, materialized and git-ignored rather than committed, and tested
+ * where the source lives under shared/ (shared/tests carries
  * settings-form.spec.ts, mount-once.spec.ts and the rest), so counting a copy in
  * its consumer measures one source once per consumer instead of once for the
  * fleet - the newest copy landing moved 28 metrics across 8 packages at once,
@@ -60,15 +65,25 @@
  * Usage:
  *   node scripts/coverage-gate.mjs                     # compare against the baseline
  *   node scripts/coverage-gate.mjs --report            # print the current table, exit 0
- *   node scripts/coverage-gate.mjs --write-baseline    # re-record the baseline
- *   node scripts/coverage-gate.mjs [names...]          # scope to packages by name
+ *   node scripts/coverage-gate.mjs --check-inventory   # baseline keys vs discovered packages (spawns no vitest)
+ *   node scripts/coverage-gate.mjs --write-baseline    # re-record the baseline (no filters; regressions or
+ *                                                      # dropped packages require --allow-regression)
+ *   node scripts/coverage-gate.mjs [names...]          # scope gate/report to packages by name
+ *
+ * Per-package runs are bounded by a wall timeout (default 300s, env
+ * DSH_COVERAGE_PACKAGE_TIMEOUT_MS) and a no-output stall timeout (default 120s,
+ * env DSH_COVERAGE_STALL_TIMEOUT_MS). On timeout or output cap the child process
+ * group is terminated with SIGTERM, then SIGKILL after a grace period, with a
+ * hard settle fallback that destroys stdio streams so a grandchild holding a
+ * pipe descriptor open cannot hang the gate forever.
  */
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, rmSync, mkdirSync, writeFileSync } from 'node:fs'
 import { cpus, tmpdir } from 'node:os'
-import { dirname, join, relative } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { copyEntries } from './sync-shared.mjs'
+import { parseWorkspaceGlobs } from './test-shard.mjs'
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url)
 const ROOT = join(dirname(SCRIPT_PATH), '..')
@@ -86,25 +101,6 @@ export const METRICS = ['lines', 'statements', 'functions', 'branches']
  */
 const EPSILON = 0.5
 
-export function discoverPackages(readManifest, listDirs) {
-  const packages = []
-  const base = join(ROOT, 'packages')
-  for (const name of listDirs(base)) {
-    const dir = join(base, name)
-    const manifestPath = join(dir, 'package.json')
-    if (!existsSync(manifestPath)) continue
-    let manifest
-    try {
-      manifest = readManifest(manifestPath)
-    } catch {
-      continue
-    }
-    if (!/vitest/.test(manifest.scripts?.test ?? '')) continue
-    packages.push({ name, dir, rel: relative(ROOT, dir).split('\\').join('/') })
-  }
-  return packages.sort((a, b) => a.name.localeCompare(b.name))
-}
-
 export function listPackageDirs(base) {
   try {
     return readdirSync(base, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name)
@@ -114,6 +110,44 @@ export function listPackageDirs(base) {
 }
 
 const readManifest = (path) => JSON.parse(readFileSync(path, 'utf8'))
+
+export function workspacePackageRels(root = ROOT, listDirs = listPackageDirs) {
+  const workspaceFile = join(root, 'pnpm-workspace.yaml')
+  const globs = existsSync(workspaceFile)
+    ? parseWorkspaceGlobs(readFileSync(workspaceFile, 'utf8'))
+    : ['packages/*']
+  const rels = new Set()
+  for (const raw of globs) {
+    const pattern = raw.trim().replace(/^['"]|['"]$/g, '')
+    if (pattern === '' || pattern.startsWith('!') || pattern.includes('**')) continue
+    if (pattern.endsWith('/*') && !pattern.slice(0, -2).includes('*')) {
+      const baseRel = pattern.slice(0, -2)
+      for (const name of listDirs(join(root, baseRel))) rels.add(baseRel + '/' + name)
+    } else if (!pattern.includes('*')) {
+      rels.add(pattern.replace(/\/+$/, ''))
+    }
+  }
+  return [...rels].sort()
+}
+
+export function discoverPackages(readManifestFn = readManifest, listDirs = listPackageDirs, root = ROOT) {
+  const packages = []
+  for (const relDir of workspacePackageRels(root, listDirs)) {
+    const dir = join(root, relDir)
+    const manifestPath = join(dir, 'package.json')
+    if (!existsSync(manifestPath)) continue
+    let manifest
+    try {
+      manifest = readManifestFn(manifestPath)
+    } catch {
+      continue
+    }
+    if (!/vitest/.test(manifest.scripts?.test ?? '')) continue
+    const name = relDir.startsWith('packages/') ? relDir.slice('packages/'.length) : relDir
+    packages.push({ name, dir, rel: relative(root, dir).split('\\').join('/') })
+  }
+  return packages.sort((a, b) => a.name.localeCompare(b.name))
+}
 
 /** Istanbul summary -> the four percentages this gate records. */
 export function metricsFromSummary(summary) {
@@ -138,7 +172,8 @@ function round(value) {
  * path with contains semantics, so `src/client/settings-form.ts` removes
  * `<root>/packages/<pkg>/src/client/settings-form.ts` without an absolute path
  * (measured on vitest 4.1, see coverageArgs).
- * @param packageName - the package directory name under packages/.
+ * @param packageName - package directory name under packages/ (or 'shared', which has
+ * no copy targets and therefore yields [] so shared/ own sources stay included).
  * @param entries - copyEntries() output; injected only by tests.
  * @returns package-relative paths, sorted; empty when the package has no copies.
  */
@@ -187,6 +222,9 @@ export function coverageArgs(outDir, excludes = []) {
 
 const MAX_OUTPUT_BYTES = 128 * 1024 * 1024
 
+export const PACKAGE_TIMEOUT_MS = 300_000
+export const STALL_TIMEOUT_MS = 120_000
+
 /**
  * Most package runs this gate will keep in flight at once.
  *
@@ -216,59 +254,187 @@ export function planConcurrency(cpuCount) {
   return Math.max(1, Math.min(cores - 1, MAX_CONCURRENCY))
 }
 
+function resolveTimeoutMs(optionValue, envValue, defaultValue) {
+  const candidate = optionValue ?? (envValue !== undefined ? Number(envValue) : defaultValue)
+  if (typeof candidate !== 'number' || !Number.isFinite(candidate) || candidate < 0) return defaultValue
+  return candidate
+}
+
+export function terminateChild(child, signal = 'SIGTERM') {
+  if (!child || child.pid == null) return
+  if (process.platform === 'win32') {
+    try {
+      spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], { timeout: 5000, stdio: 'ignore', windowsHide: true })
+    } catch {
+      try { child.kill(signal) } catch {}
+    }
+    return
+  }
+  try {
+    process.kill(-child.pid, signal)
+  } catch {
+    try { child.kill(signal) } catch {}
+  }
+}
+
+/**
+ * Spawn one child in its own process group with wall and stall timeouts, an
+ * output cap and arrival-ordered output capture. Always resolves: timeout,
+ * stall or overflow sends SIGTERM to the group, SIGKILL after killGraceMs, and
+ * destroys stdio + resolves manually after settleFallbackMs if close has not
+ * fired (for example when a detached grandchild still holds a pipe open).
+ */
+export function runCoverageChild(command, args, options = {}) {
+  const wallTimeoutMs = resolveTimeoutMs(options.wallTimeoutMs, process.env.DSH_COVERAGE_PACKAGE_TIMEOUT_MS, PACKAGE_TIMEOUT_MS)
+  const stallTimeoutMs = resolveTimeoutMs(options.stallTimeoutMs, process.env.DSH_COVERAGE_STALL_TIMEOUT_MS, STALL_TIMEOUT_MS)
+  const killGraceMs = resolveTimeoutMs(options.killGraceMs, undefined, 3000)
+  const settleFallbackMs = resolveTimeoutMs(options.settleFallbackMs, undefined, 5000)
+  const maxOutputBytes = options.maxOutputBytes ?? MAX_OUTPUT_BYTES
+  const label = options.label ?? 'process'
+
+  return new Promise((resolvePromise) => {
+    let child
+    try {
+      const spawnFn = options.spawnImpl ?? spawn
+      child = spawnFn(command, args, {
+        cwd: options.cwd,
+        env: options.env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+        detached: process.platform !== 'win32',
+        shell: options.shell ?? false,
+      })
+    } catch (error) {
+      resolvePromise({ ok: false, status: null, signal: null, output: '', timedOut: false, reason: 'spawn-error', error: label + ' could not be started: ' + error.message })
+      return
+    }
+
+    const chunks = []
+    let bytes = 0
+    let settled = false
+    let reason = null
+    let timedOut = false
+    let abortMessage = null
+    let wallTimer = null
+    let stallTimer = null
+    let graceTimer = null
+    let fallbackTimer = null
+
+    const clearAllTimers = () => {
+      for (const timer of [wallTimer, stallTimer, graceTimer, fallbackTimer]) {
+        if (timer) clearTimeout(timer)
+      }
+      wallTimer = stallTimer = graceTimer = fallbackTimer = null
+    }
+    const later = (fn, ms) => {
+      const timer = setTimeout(fn, ms)
+      if (typeof timer.unref === 'function') timer.unref()
+      return timer
+    }
+    const finish = (result) => {
+      if (settled) return
+      settled = true
+      clearAllTimers()
+      resolvePromise({ output: Buffer.concat(chunks).toString('utf8'), timedOut, reason, ...result })
+    }
+    const destroyStreams = () => {
+      try { child.stdout?.destroy() } catch {}
+      try { child.stderr?.destroy() } catch {}
+    }
+    const abortRun = (why, isTimeout, message) => {
+      if (settled || reason !== null) return
+      reason = why
+      timedOut = isTimeout
+      abortMessage = message
+      terminateChild(child, 'SIGTERM')
+      graceTimer = later(() => {
+        terminateChild(child, 'SIGKILL')
+        fallbackTimer = later(() => {
+          destroyStreams()
+          finish({ ok: false, status: null, signal: 'SIGKILL', error: message })
+        }, settleFallbackMs)
+      }, killGraceMs)
+    }
+    const armStall = () => {
+      if (stallTimer) clearTimeout(stallTimer)
+      stallTimer = null
+      if (stallTimeoutMs > 0 && reason === null) {
+        stallTimer = later(() => abortRun('stall-timeout', true, label + ' stalled without output for ' + stallTimeoutMs + ' ms'), stallTimeoutMs)
+      }
+    }
+    const onData = (chunk) => {
+      armStall()
+      if (reason !== null) return
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      bytes += buf.length
+      if (bytes > maxOutputBytes) {
+        abortRun('output-cap', false, label + ' output exceeded the capture cap (' + maxOutputBytes + ' bytes)')
+        return
+      }
+      chunks.push(buf)
+    }
+
+    child.stdout.on('data', onData)
+    child.stderr.on('data', onData)
+    child.on('error', (error) => {
+      finish({ ok: false, status: null, signal: null, reason: reason ?? 'spawn-error', error: reason === null ? label + ' could not be started: ' + error.message : abortMessage })
+    })
+    child.on('close', (status, signal) => {
+      if (reason !== null) {
+        finish({ ok: false, status, signal, error: abortMessage })
+        return
+      }
+      const ok = status === 0 && !signal
+      finish({ ok, status, signal, error: ok ? null : label + ' exited ' + (status ?? signal) })
+    })
+
+    if (wallTimeoutMs > 0) {
+      wallTimer = later(() => abortRun('wall-timeout', true, label + ' exceeded wall timeout of ' + wallTimeoutMs + ' ms'), wallTimeoutMs)
+    }
+    armStall()
+  })
+}
+
 /** Run one package's suite with coverage and return its metrics. */
-export function coverPackage(pkg) {
-  const outDir = join(tmpdir(), 'dsh-coverage', pkg.name)
+export function coverPackage(pkg, options = {}) {
+  const outDir = options.outDir ?? join(tmpdir(), 'dsh-coverage', pkg.name)
   rmSync(outDir, { recursive: true, force: true })
   mkdirSync(outDir, { recursive: true })
   const vitestEntry = join(pkg.dir, 'node_modules', 'vitest', 'vitest.mjs')
   const bin = join(pkg.dir, 'node_modules', '.bin', process.platform === 'win32' ? 'vitest.cmd' : 'vitest')
   const useNodeEntry = existsSync(vitestEntry)
-  if (!useNodeEntry && !existsSync(bin)) return Promise.resolve({ ok: false, error: 'vitest is not installed in ' + pkg.rel })
+  if (!useNodeEntry && !existsSync(bin)) return Promise.resolve({ ok: false, error: 'vitest is not installed in ' + pkg.rel, timedOut: false, reason: null })
   const args = coverageArgs(outDir, sharedCopyExcludes(pkg.name))
-  return new Promise((resolve) => {
-    const child = useNodeEntry
-      ? spawn(process.execPath, [vitestEntry, ...args], { cwd: pkg.dir, stdio: ['ignore', 'pipe', 'pipe'] })
-      : spawn(bin, args, { cwd: pkg.dir, shell: process.platform === 'win32', stdio: ['ignore', 'pipe', 'pipe'] })
-    // them in arrival order would reorder a failure's evidence.
-    const stdout = []
-    const stderr = []
-    let bytes = 0
-    let overflowed = false
-    let settled = false
-    const collect = (sink) => (chunk) => {
-      if (overflowed) return
-      bytes += chunk.length
-      if (bytes > MAX_OUTPUT_BYTES) {
-        overflowed = true
-        child.kill()
-        return
+  const command = useNodeEntry ? process.execPath : bin
+  const argv = useNodeEntry ? [vitestEntry, ...args] : args
+  return runCoverageChild(command, argv, {
+    label: 'vitest',
+    cwd: pkg.dir,
+    shell: !useNodeEntry && process.platform === 'win32',
+    wallTimeoutMs: options.wallTimeoutMs,
+    stallTimeoutMs: options.stallTimeoutMs,
+    killGraceMs: options.killGraceMs,
+    settleFallbackMs: options.settleFallbackMs,
+    maxOutputBytes: options.maxOutputBytes,
+  }).then((res) => {
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: res.error ?? 'vitest failed',
+        output: tail(res.output),
+        timedOut: res.timedOut,
+        reason: res.reason,
       }
-      sink.push(chunk)
     }
-    child.stdout.on('data', collect(stdout))
-    child.stderr.on('data', collect(stderr))
-    child.on('error', (error) => {
-      if (settled) return
-      settled = true
-      resolve({ ok: false, error: 'vitest could not be started: ' + error.message })
-    })
-    child.on('close', (status) => {
-      if (settled) return
-      settled = true
-      const output = stdout.join('') + stderr.join('')
-      if (overflowed) return resolve({ ok: false, error: 'vitest output exceeded the capture cap', output: tail(output) })
-      if (status !== 0) return resolve({ ok: false, error: 'vitest exited ' + status, output: tail(output) })
-      const summaryPath = join(outDir, 'coverage-summary.json')
-      if (!existsSync(summaryPath)) return resolve({ ok: false, error: 'no coverage summary was written', output: tail(output) })
-      let summary
-      try {
-        summary = JSON.parse(readFileSync(summaryPath, 'utf8'))
-      } catch (error) {
-        return resolve({ ok: false, error: 'unreadable coverage summary: ' + error.message })
-      }
-      resolve({ ok: true, metrics: metricsFromSummary(summary), total: summary.total })
-    })
+    const summaryPath = join(outDir, 'coverage-summary.json')
+    if (!existsSync(summaryPath)) return { ok: false, error: 'no coverage summary was written', output: tail(res.output), timedOut: false, reason: null }
+    let summary
+    try {
+      summary = JSON.parse(readFileSync(summaryPath, 'utf8'))
+    } catch (error) {
+      return { ok: false, error: 'unreadable coverage summary: ' + error.message, timedOut: false, reason: null }
+    }
+    return { ok: true, metrics: metricsFromSummary(summary), total: summary.total }
   })
 }
 
@@ -287,11 +453,14 @@ export function coverPackage(pkg) {
  * unmeasured.
  * @param packages - packages in report order.
  * @param cover - one package's runner; injected so tests can control completion order.
- * @param options - `limit` (in flight), `cpuCount` (used to plan `limit`), `onProgress(pkg, result)`.
+ * Start notifications (`onStart`) fire immediately as each run starts so a stuck
+ * package is visible in CI logs, while `onProgress` stays in package order.
+ * @param options - `limit` (in flight), `cpuCount` (used to plan `limit`), `onStart(pkg)`, `onProgress(pkg, result)`, `coverOptions` (passed to `cover(pkg, coverOptions)`).
  * @returns measured metrics by name, raw totals by name, and failures in package order.
  */
 export async function runPackages(packages, cover, options = {}) {
   const limit = Math.max(1, options.limit ?? planConcurrency(options.cpuCount ?? cpus().length))
+  const onStart = options.onStart ?? (() => {})
   const onProgress = options.onProgress ?? (() => {})
   const results = Array(packages.length)
   const done = Array(packages.length).fill(false)
@@ -308,7 +477,12 @@ export async function runPackages(packages, cover, options = {}) {
       const index = next
       next += 1
       try {
-        results[index] = await cover(packages[index])
+        onStart(packages[index])
+      } catch {
+        // A logging callback must never drop a package run.
+      }
+      try {
+        results[index] = await cover(packages[index], options.coverOptions)
       } catch (error) {
         results[index] = { ok: false, error: 'coverage run threw: ' + (error?.message ?? String(error)) }
       }
@@ -399,11 +573,55 @@ export function serializeBaseline(measured) {
   return lines.join('\n') + '\n'
 }
 
-/** Rewrite the baseline from a fresh measurement; dropped packages are pruned. */
-export function writeBaseline(measured) {
+export function checkInventory(discoveredNames, baselinePackagesOrNames) {
+  const toName = (entry) => (typeof entry === 'string' ? entry : entry?.name)
+  const discovered = [...new Set((discoveredNames ?? []).map(toName).filter(Boolean))]
+  let baselineNames = []
+  if (Array.isArray(baselinePackagesOrNames)) {
+    baselineNames = baselinePackagesOrNames.map(toName).filter(Boolean)
+  } else if (baselinePackagesOrNames && typeof baselinePackagesOrNames === 'object') {
+    const source = baselinePackagesOrNames.packages && typeof baselinePackagesOrNames.packages === 'object'
+      ? baselinePackagesOrNames.packages
+      : baselinePackagesOrNames
+    baselineNames = Object.keys(source)
+  }
+  const baselineSet = new Set(baselineNames)
+  const discoveredSet = new Set(discovered)
+  const missing = discovered.filter((name) => !baselineSet.has(name)).sort()
+  const stale = [...baselineSet].filter((name) => !discoveredSet.has(name)).sort()
+  return { ok: missing.length === 0 && stale.length === 0, missing, stale }
+}
+
+export function assertCoverageWriteAllowed(previousPackages, nextPackages, { epsilon = EPSILON, allowRegression = false } = {}) {
+  if (allowRegression) return
+  const previous = previousPackages ?? {}
+  const next = nextPackages ?? {}
+  const issues = []
+  for (const name of Object.keys(previous).sort()) {
+    const base = previous[name] ?? {}
+    const after = next[name]
+    if (!after) {
+      issues.push('  ' + name + ' dropped from measured packages (was in baseline)')
+      continue
+    }
+    for (const metric of METRICS) {
+      const before = Number(base[metric] ?? 0)
+      const value = Number(after[metric] ?? 0)
+      if (value + epsilon < before) issues.push('  ' + name + ' ' + metric + ' ' + before + '% -> ' + value + '%')
+    }
+  }
+  if (issues.length === 0) return
+  throw new Error([
+    'refusing to write coverage baseline with regressions or dropped packages (pass --allow-regression to override):',
+    ...issues,
+  ].join('\\n'))
+}
+
+/** Rewrite the baseline from a fresh measurement; serialized via serializeBaseline. */
+export function writeBaseline(measured, baselinePath = BASELINE_PATH) {
   const packages = {}
   for (const name of Object.keys(measured).sort()) packages[name] = measured[name]
-  writeFileSync(BASELINE_PATH, serializeBaseline(measured))
+  writeFileSync(baselinePath, serializeBaseline(measured))
   return { version: 1, metrics: METRICS, packages }
 }
 
@@ -425,20 +643,59 @@ function formatTable(measured) {
 async function main() {
   const args = process.argv.slice(2)
   if (args.includes('--help') || args.includes('-h')) {
-    console.log('Usage: node scripts/coverage-gate.mjs [--report] [--write-baseline] [names...]\n\nRuns vitest coverage for every plugin package and compares the four metrics\n(lines, statements, functions, branches) against scripts/coverage-baseline.json.')
+    console.log([
+      'Usage: node scripts/coverage-gate.mjs [--report] [--check-inventory] [--write-baseline [--allow-regression]] [names...]',
+      '',
+      'Runs vitest coverage for every workspace package under packages/ plus shared and',
+      'compares the four metrics (lines, statements, functions, branches) against',
+      'scripts/coverage-baseline.json.',
+      '',
+      '  --report            print the current coverage table, exit 0',
+      '  --check-inventory   compare baseline package keys against workspace discovery',
+      '                      without spawning vitest; exit 1 on missing or stale keys',
+      '  --write-baseline    re-record baseline (refuses package name filters; coverage',
+      '                      drops beyond epsilon or dropped packages require --allow-regression)',
+      '  --allow-regression  with --write-baseline only: permit recording lower coverage',
+      '                      or fewer packages',
+      '',
+      'Env timeouts per package run: DSH_COVERAGE_PACKAGE_TIMEOUT_MS (default 300000),',
+      'DSH_COVERAGE_STALL_TIMEOUT_MS (default 120000 without stdout/stderr output).',
+    ].join('\\n'))
     return 0
   }
+  if (args.includes('--check-inventory')) {
+    const discoveredNames = discoverPackages().map((pkg) => pkg.name)
+    const { ok, missing, stale } = checkInventory(discoveredNames, readBaseline().packages ?? {})
+    if (ok) {
+      console.log('[coverage] inventory OK (' + discoveredNames.length + ' packages)')
+      return 0
+    }
+    console.log('[coverage] missing from baseline (' + missing.length + '): ' + missing.join(', '))
+    console.log('[coverage] in baseline but not discovered (' + stale.length + '): ' + stale.join(', '))
+    return 1
+  }
+  const writeFlag = args.includes('--write-baseline')
+  const allowRegression = args.includes('--allow-regression')
   const filters = args.filter((arg) => !arg.startsWith('-'))
-  const all = discoverPackages(readManifest, listPackageDirs)
+  if (allowRegression && !writeFlag) {
+    console.log('[coverage] --allow-regression is only valid together with --write-baseline')
+    return 1
+  }
+  if (writeFlag && filters.length > 0) {
+    console.log('[coverage] refuse --write-baseline with package filters: it would drop unfiltered baseline entries; run without filters')
+    return 1
+  }
+  const all = discoverPackages()
   const packages = filters.length === 0 ? all : all.filter((pkg) => filters.some((filter) => pkg.name.includes(filter)))
   if (packages.length === 0) {
     console.log('[coverage] no package matched')
     return 1
   }
 
-  // One line per package, emitted when the completed prefix reaches it, so the
-  // log stays in package order and reads exactly as the serial one did.
   const { measured, totals, failures } = await runPackages(packages, coverPackage, {
+    onStart: (pkg) => {
+      console.log('[coverage] running ' + pkg.name + '...')
+    },
     onProgress: (pkg, result) => {
       if (!result.ok) {
         console.log('[coverage] ' + pkg.name + ' ... FAIL (' + result.error + ')')
@@ -459,7 +716,13 @@ async function main() {
   }
 
   const repo = aggregate(measured, totals)
-  if (args.includes('--write-baseline')) {
+  if (writeFlag) {
+    try {
+      assertCoverageWriteAllowed(readBaseline().packages ?? {}, measured, { allowRegression })
+    } catch (error) {
+      console.log('[coverage] ' + error.message)
+      return 1
+    }
     const payload = writeBaseline(measured)
     console.log('')
     console.log('[coverage] baseline written for ' + Object.keys(payload.packages).length + ' package(s)')
@@ -477,11 +740,15 @@ async function main() {
 
   const baseline = readBaseline()
   const { regressions, improvements, missing } = compare(baseline, measured)
+  const { stale } = checkInventory(all.map((pkg) => pkg.name), baseline.packages ?? {})
   console.log('')
   console.log('[coverage] repository totals: ' + METRICS.map((metric) => metric + ' ' + repo[metric] + '%').join(' '))
 
   if (missing.length > 0) {
     console.log('[coverage] not in the baseline (' + missing.length + '); record with --write-baseline: ' + missing.join(', '))
+  }
+  if (stale.length > 0) {
+    console.log('[coverage] in baseline but not discovered (' + stale.length + '): ' + stale.join(', '))
   }
   if (improvements.length > 0) {
     console.log('[coverage] ratchet-up available (' + improvements.length + '); record it with --write-baseline:')
@@ -497,10 +764,10 @@ async function main() {
       console.log('  ' + item.name + ' ' + item.metric + ' ' + item.before + '% -> ' + item.after + '%')
     }
   }
-  if (regressions.length > 0 || missing.length > 0) return 1
+  if (regressions.length > 0 || missing.length > 0 || stale.length > 0) return 1
   console.log('[coverage] OK: no package regressed')
   return 0
 }
 
-const invokedDirectly = process.argv[1] ? join(process.argv[1]) === SCRIPT_PATH : false
+const invokedDirectly = process.argv[1] ? resolve(process.argv[1]) === SCRIPT_PATH : false
 if (invokedDirectly) process.exit(await main())

@@ -455,7 +455,8 @@ describe('installAsset limits', () => {
     expect(calls).toBe(3)
   })
 
-  it('times out a manifest fetch after the configured timeout', async () => {
+  it('operator sees manifest fetch timeout at the configured limit', async () => {
+    // Given a manifest request that never answers before the timeout
     const home = tmpHome()
     const fetchImpl = ((_input: RequestInfo | URL, init?: RequestInit) => {
       return new Promise<Response>((_resolve, reject) => {
@@ -465,11 +466,14 @@ describe('installAsset limits', () => {
         signal.addEventListener('abort', () => reject(signal.reason))
       })
     }) as typeof fetch
-    await expect(installAsset('skin', 'whale-song', { dshHome: home, fetchImpl, fetchTimeoutMs: 50 }))
+    // When the install runs with a 50ms fetch timeout and no retry delay
+    // Then it fails as a manifest timeout error
+    await expect(installAsset('skin', 'whale-song', { dshHome: home, fetchImpl, fetchTimeoutMs: 50, retryDelayMs: 0 }))
       .rejects.toMatchObject({ code: 'manifest', message: expect.stringMatching(/timed out/) })
   })
 
-  it('times out a file download after the configured timeout', async () => {
+  it('operator sees file download timeout at the configured limit', async () => {
+    // Given a file download that never answers while the manifest succeeds
     const home = tmpHome()
     const fetchImpl = ((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -483,7 +487,9 @@ describe('installAsset limits', () => {
         signal.addEventListener('abort', () => reject(signal.reason))
       })
     }) as typeof fetch
-    await expect(installAsset('skin', 'whale-song', { dshHome: home, fetchImpl, fetchTimeoutMs: 50 }))
+    // When the install runs with a 50ms fetch timeout and no retry delay
+    // Then it fails as a download timeout error
+    await expect(installAsset('skin', 'whale-song', { dshHome: home, fetchImpl, fetchTimeoutMs: 50, retryDelayMs: 0 }))
       .rejects.toMatchObject({ code: 'download', message: expect.stringMatching(/timed out/) })
   })
 })

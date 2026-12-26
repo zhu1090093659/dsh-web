@@ -6,7 +6,8 @@ export default defineConfig({
     // Core specs need Node and real sh processes.
     environment: 'node',
     pool: 'forks',
-    maxWorkers: 4,
+    setupFiles: ['../../shared/vitest.setup.ts'],
+    maxWorkers: process.env.CI ? 2 : 4,
     testTimeout: 30_000,
   },
 })

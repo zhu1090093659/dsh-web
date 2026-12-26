@@ -7,10 +7,15 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: agent-notes-guard-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   guard-agent-notes:
     name: guard-agent-notes
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Reject non-collaborator changes to .agents/notes
         env:

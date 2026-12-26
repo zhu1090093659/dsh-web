@@ -1,12 +1,39 @@
-import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { setTimeout as delayMs } from 'node:timers/promises'
+import { afterEach, describe, expect, it } from 'vitest'
 import { removeShellTempDir, shellTempDir, sweepOrphanShellTempDirs } from '../src/shell.ts'
 
+const liveChildren: ChildProcess[] = []
+const tempRoots: string[] = []
+
+function exitedWithin(child: ChildProcess, ms: number): Promise<boolean> {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(true)
+  return Promise.race([
+    new Promise<boolean>((resolve) => { child.once('exit', () => { resolve(true) }) }),
+    delayMs(ms, false, { ref: false }),
+  ])
+}
+
+afterEach(async () => {
+  for (const child of liveChildren.splice(0)) {
+    if (child.exitCode !== null || child.signalCode !== null) continue
+    child.kill('SIGTERM')
+    if (await exitedWithin(child, 3_000)) continue
+    child.kill('SIGKILL')
+    await exitedWithin(child, 3_000)
+  }
+  for (const root of tempRoots.splice(0)) {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 function tempRoot(): string {
-  return mkdtempSync(join(tmpdir(), 'dsh-win-bash-temp-spec-'))
+  const root = mkdtempSync(join(tmpdir(), 'dsh-win-bash-temp-spec-'))
+  tempRoots.push(root)
+  return root
 }
 
 function claimedDir(root: string, pid: number, suffix: string): string {
@@ -17,6 +44,7 @@ function claimedDir(root: string, pid: number, suffix: string): string {
 
 async function liveChild(): Promise<{ pid: number, kill: () => void, exited: Promise<void> }> {
   const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true })
+  liveChildren.push(child)
   await new Promise<void>((resolve, reject) => {
     child.once('spawn', resolve)
     child.once('error', reject)

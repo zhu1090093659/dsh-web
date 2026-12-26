@@ -1,0 +1,23 @@
+name: Push contribution evidence
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+
+permissions:
+  contents: read
+
+concurrency:
+  group: push-contribution-evidence-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  contribution-evidence:
+    name: Validate PR contribution evidence
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Accept integration branch push
+        run: echo "integration branch push accepted; PR evidence is enforced by pr-contribution-rules.yml on pull requests."

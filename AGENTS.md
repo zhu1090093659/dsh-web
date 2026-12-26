@@ -70,14 +70,14 @@ pnpm runtime-deps:check # 扫描已构建 lib/ 确认不导入 devDependencies�
 pnpm aggregate:check    # 聚合包 cordis.patch.yml 与依赖一致性
 ```
 
-完整命令表（含 `coverage:check`、`sync-shared:check`、`libs:check`、`dsh-plugin-new`、`link-profile`、`test:mount`）见 [docs/development.md](docs/development.md)；市场命令（`market:fetch` / `market:build` / `market:check` / `market:verify` / `deploy:market`）见 [docs/market-and-satellites.md](docs/market-and-satellites.md)。
+完整命令表（含 `coverage:check`、`sync-shared:check`、`dsh-plugin-new`、`link-profile`、`test:mount`）见 [docs/development.md](docs/development.md)；市场命令（`market:fetch` / `market:build` / `market:check` / `market:verify` / `deploy:market`）见 [docs/market-and-satellites.md](docs/market-and-satellites.md)。
 
 合并前至少运行：`pnpm typecheck && pnpm lint && pnpm test && pnpm test:standards && pnpm docs:check && pnpm i18n:check && pnpm emoji:check`（涉及聚合/市场/依赖时补跑对应 check）。
 
 ## Non-Negotiable Rules
 
 - **SDK 与包边界**：仅基于 `node_modules` 中的官方 `@deepseek-ai/*` NPM SDK；新包用 `dsh-` 前缀与 `@linxin666/dsh-*` scope；复用 [shared/tsdown.client.ts](shared/tsdown.client.ts)；`NPM_TOKEN` 只放环境变量与用户级 `~/.npmrc`。
-- **生成产物不入库**：`packages/*/lib/`（及卫星仓 `lib/`）、`market/dist/` 与 137 份 `sync-shared.mjs` 消费副本均 git-ignored，在 `pnpm build` / `typecheck` / `test` 时确定性物化；禁止手改同步副本。
+- **生成产物不入库**：`packages/*/lib/`（及卫星仓 `lib/`）、`market/dist/` 与 146 份 `sync-shared.mjs` 消费副本均 git-ignored，在 `pnpm build` / `typecheck` / `test` 时确定性物化；禁止手改同步副本。
 - **运行中的 DSH 服务**：禁止中断、kill 或重启正在运行的 `dsh web` 或抢占其端口；需重启生效时在交付中标注「需要用户重启 DSH 服务后生效」；另起探测实例必须使用独立 `DSH_HOME`（`/tmp/dsh-verify-<topic>`）并在本会话内回收（细则见 [docs/git-and-runtime-ops.md](docs/git-and-runtime-ops.md)）。
 - **远端、分支与 gitlink**：唯一规范远程为 `https://github.com/zhu1090093659/dsh-web`（`origin`），禁止改写其 `url`/`pushurl`，禁止触碰 `JAVA-LW/dsh-web-ui`；仅与 `origin/dev` 同步，禁止用 `main` 重写 `dev`；推送 `satellites/` gitlink 前**必须先推送对应卫星仓提交到远程**；使用 Conventional Commits，默认直提 `dev`（PR 非强制，详见 [docs/git-and-runtime-ops.md](docs/git-and-runtime-ops.md)）。
 - **冻结 CI Check Context**：`dev` / `main` 必需检查 `CI checks`、`plugin-mount`、`Validate PR contribution evidence`、`guard-agent-notes` 绝不可重命名；CI 改动须说明推进了 [CI 优化清单](.agents/notes/implemented/process/2026-10-14-ci-parallel-lanes-and-optimization-checklist.md) 中的哪些条目。

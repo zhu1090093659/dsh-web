@@ -18,6 +18,9 @@ export default defineConfig({
     include: ['tests/**/*.{test,spec}.{ts,tsx}'],
     environment: 'node',
     environmentMatchGlobs: [['tests/client/**', 'jsdom']],
+    setupFiles: ['../../shared/vitest.setup.ts'],
+    maxWorkers: process.env.CI ? 2 : 4,
+    testTimeout: 30_000,
     server: {
       deps: {
         inline: [/@deepseek-ai\//],

@@ -12,6 +12,7 @@ jobs:
   route:
     name: Route PR to category reviewers
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     if: ${{ !github.event.pull_request.draft }}
 
     steps:

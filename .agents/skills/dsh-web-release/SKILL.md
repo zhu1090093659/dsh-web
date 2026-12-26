@@ -92,7 +92,6 @@ whenToUse: Explicit dsh-web release/publish requests; release-pipeline, automati
 发布前至少执行以下门禁，并把针对本次迁移的测试文件和证据一并纳入提交：
 
 ```sh
-pnpm sync-shared:check
 pnpm typecheck
 pnpm test
 pnpm test:scripts

@@ -5,6 +5,7 @@ DSH Web GUI 插件 dsh-browser-view（实时浏览器视图）。包级规则：
 
 ## 本包要点
 
+- **帧流防背压**：`BrowserViewService` 的 `frame` 广播按 sink 经 `src/core/coalesce.ts` 的 `coalesceLatest` 合并（最多一个在途投递 + 一个最新待投帧，投递严格串行），并在 sink `bufferedAmount` 超过高水位（默认 512 KiB）时等待容量、丢弃过时中间帧；`state` / `action` / `error` / `hello` 等非帧事件保持同步按序投递，不进入帧合并器。
 - 双半区职责：`src/index.ts` + `src/host/` 掌管 Chrome 进程、CDP 会话、标签页与
   WebSocket 分发；`src/client/` 只画帧与状态，不解析 devtools 协议。
 - `src/core/protocol.ts` 是两侧唯一的线上契约（事件、命令、数据结构、版本号与
@@ -51,9 +52,12 @@ DSH Web GUI 插件 dsh-browser-view（实时浏览器视图）。包级规则：
   同一套清理被替换：外部会话只分离，隔离会话杀掉已退出的子进程后重新拉起；替换失败按
   连接错误上报，绝不切换到另一种模式。
 - 截图只经宿主附件服务（`ctx.get('attachments').saveImage`）落盘，因为 image part 的
-  `attachment` ref 必须由该服务签发；除此之外不得把截图副本、页面文本或控制台内容
-  写进插件自有目录、日志或缓存。附件服务缺席时 `browser_screenshot` 必须报错，不得
-  伪造图片或改走临时文件。
+  `attachment` ref 必须由该服务签发；截图副本绝不写进 overflow 或临时文件，附件服务缺席时
+  `browser_screenshot` 必须报错，不得伪造图片或改走临时文件。页面文本或控制台内容不得写入
+  工作区、`$DSH_HOME`、插件自有持久目录、日志或缓存；唯一例外是超限 `browser_snapshot` /
+  `browser_evaluate` 工具结果的临时 overflow 指针（仅写 `os.tmpdir()` 下本进程私有 `0700`
+  目录、独占 `0600` 文件，按 `toolCallId` 整组保留最新 3 组，并在 service dispose 与进程退出时
+  清理，详见 README 安全模型）。
 
 - 鉴权补票（`src/host/auth.ts`）：只对 loopback 目标、且文档确实是 DSH 自己的鉴权页
   时才经 `ctx.emit(webServer, 'webserver/entry-url', ...)` 取令牌，每次导航最多补一次；无

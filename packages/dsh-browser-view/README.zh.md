@@ -16,7 +16,7 @@
 
 - **实时标签页，不是定时截图**：CDP `Page.startScreencast` 的帧经一条 WebSocket 送来，来一帧画一帧。标签页显示当前页面、URL 与标题，以及 agent 最近做了什么。
 - **十六个 agent 工具**：`browser_navigate`、`browser_click`、`browser_hover`、`browser_type`、`browser_press`、`browser_scroll`、`browser_snapshot`、`browser_find`、`browser_wait`、`browser_evaluate`、`browser_screenshot`、`browser_console`、`browser_network`、`browser_network_request`、`browser_tabs`、`browser_close`。
-- **更省更稳的 agent 循环**：快照带修订号，接受 `query` 与 `max_nodes`，带上一次 `since_revision` 时返回差异；`browser_find` 只返回匹配节点，`browser_wait` 等待文本、选择器、URL 或选择器状态，`browser_evaluate` 执行有界表达式。点击、输入、悬停、按键和滚动返回紧凑的动作后观察差异。ref 指向快照记录的同一个元素，元素被替换后明确失败而不会改点另一个节点；动作前等待目标可见、启用且未被遮挡。
+- **更省更稳的 agent 循环**：快照带修订号，接受 `query` 与 `max_nodes`，带上一次 `since_revision` 时返回差异；`browser_find` 只返回匹配节点，`browser_wait` 等待文本、选择器、URL 或选择器状态，`browser_evaluate` 执行有界表达式。点击、输入、悬停、按键和滚动返回紧凑的动作后观察差异。ref 指向快照记录的同一个元素，元素被替换后明确失败而不会改点另一个节点；动作前等待目标可见、启用且未被遮挡。当 `browser_snapshot` 超过内联输出字符预算（默认 120,000）或 `browser_evaluate` 超过 `max_chars` 时，内联结果会被截断（`truncated: true`），`overflowPath` 指向 DSH 宿主本机上的完整结果文件（保留的内联 ref 仍可点击；overflow 写入失败时不返回 `overflowPath`）。
 - **按需读取更深的诊断**：Chrome 提供时，`browser_console` 记录来源位置与堆栈；`browser_network_request` 按 `browser_network` 的索引返回请求与响应头、请求体、有界响应体、耗时和传输大小。
 - **每会话独立的浏览器上下文**：默认隔离模式下每个 DSH 会话各有自己的 CDP browser context（cookie 与存储），只看到自己的标签页，也不能点名操作其他会话的标签页。真实浏览器模式仍是显式的全宿主共享。
 - **证据留在对话里**：每次 `browser_screenshot` 的结果都带图，于是对话记录保留的是 agent 真正看到的那一屏，而不只是一句转述。
@@ -96,6 +96,7 @@ agent 工具调用 ──► 宿主半区 ──► CDP ──► 它自己的 C
 - **Windows 兼容层**：隔离启动保留用户选择的兼容层 token，从浏览器环境中移除 Windows 自动附加的 `Detectors*` 项。若启动器以退出码 0 移交控制权，启动会继续等待真实的 DevTools 端点；卸载该会话时会关闭重启后的浏览器并清理它的一次性 profile。
 - **失败是报错，不是降级**：端点没有应答时工具调用以连接错误失败，插件绝不回退到隔离浏览器，因此面板不会显示出所配置之外的那个浏览器。
 - **令牌处理**：启动令牌每次导航现取、只在内存里，从不落盘；补票只发生在 loopback 目标且文档确实是 DSH 自己的鉴权页时，因此令牌不会被交给别的本地服务。裸 `unauthorized` 与登录页都先按宿主发布的监听者 origin 归因，确认是本机后才取票。
+- **截断工具输出的 overflow 落盘是短暂且私有的**：截图绝不走 overflow 文件，仍然只经宿主附件服务落盘。只有超限的 `browser_snapshot` 与 `browser_evaluate` 工具结果会落入系统临时目录下的私有 `0700` 目录（文件以独占 `0600` 权限创建，绝不写进工作区或插件配置目录，内容绝不写进日志）。overflow 文件按 `toolCallId` 建索引，超出最新 3 个分组的旧分组整组清理，服务销毁与进程退出时删除残留文件。
 
 ## 已知限制
 
@@ -105,7 +106,7 @@ agent 工具调用 ──► 宿主半区 ──► CDP ──► 它自己的 C
 - Chrome 136 及以后对默认数据目录忽略 `--remote-debugging-port`，因此默认 Chrome profile 无法这样接管：要使用显式以非默认 `--user-data-dir` 启动的 profile（[Changes to remote debugging switches](https://developer.chrome.com/blog/remote-debugging-port)）。
 - 没有用调试端口启动的浏览器，或已经退出的浏览器，会在工具调用上报连接错误。下一次调用的重试只重新连接所配置的端点；插件绝不替它启动真实浏览器。
 - 标签页住在右侧栏里，因此需要那一栏存在；布局把栏收起来时它也一起不可见。
-- 帧在页面变化时才产生，静态页面停留在最后一帧，而不是重复推流。
+- 帧在页面变化时才产生，静态页面停留在最后一帧，而不是重复推流。每个面板 sink 通过 `coalesceLatest` 把帧突发合并为最新待投帧，并在 socket `bufferedAmount` 超过高水位（默认 512 KiB）时暂停帧投递，在背压下丢弃过时的中间帧，而非帧事件仍按序投递。
 - 切换 chip 时内容保持挂载（`keepMounted`），socket 不会断；画面仍等下一次变化。
 - 补票只覆盖站点根地址，因为 DSH 只在 `GET /` 时以 303 回应鉴权提示。
 - 一个宿主一个 Chromium 进程；隔离模式下每个会话有独立的 CDP browser context，真实浏览器接管的标签页仍由全宿主共享。

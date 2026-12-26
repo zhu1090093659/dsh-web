@@ -27,7 +27,7 @@
 | 配置导入 | 一键解析标准 `~/.ssh/config`（Host/HostName/User/Port/IdentityFile/IdentityAgent/ForwardAgent/ProxyJump/ProxyCommand、`Include` 文件、无 HostName 的块）；`ForwardAgent yes|true|on` 导入为启用，`no|false|off` 或没有该指令导入为关闭；被跳过的块逐条列出原因（通配符 pattern、别名已存在、Match 条件块、字段不合法） |
 | 持久连接池 | 每台主机复用长连接（对应 ssh-skill 的守护进程），空闲 30 分钟自动断开，断线自动重连（最多 3 次） |
 | Agent 转发 | 按主机选择性启用（`ssh -A`）：主机表单提供「启用 Agent 转发」勾选框，主机列表为已启用的主机显示「Agent 转发」标记；`ssh_list` 输出带 `forwardAgent`，渲染表格中对应一列。转发的本地端点依次取主机配置的 agent 路径、`SSH_AUTH_SOCK`、Windows 上的原生 OpenSSH 命名管道（`\\.\pipe\openssh-ssh-agent`）；三者都拿不到时连接直接报错，不会静默地不转发。服务端拒绝该请求（`AllowAgentForwarding no`）时原样呈现服务端错误，绝不静默降级为未转发的会话。关闭时不写入配置文件 |
-| 命令执行 | exec 带超时（默认 60s），stdout/stderr 分离，输出截断保护（2MB） |
+| 命令执行 | exec 带超时（默认 60s），stdout/stderr 分离，引擎捕获上限保护（2MB）；agent 工具对超长输出按阈值尾保留截断并返回宿主本机 overflow 文件指针 |
 | Web 终端 | xterm.js + WebSocket PTY 终端，自适应尺寸，实时输出；面板内可开多个终端标签，每个标签各自持有一个 Host PTY——可切换、可单独关闭、可对同一主机开多个标签，「+」按工具栏当前主机新开一个标签 |
 | 文件传输 | SFTP 上传（浏览器选文件，NDJSON 进度流）、下载（进度条 + 浏览器保存）；远程目录浏览 |
 | 端口转发 | 本地端口转发隧道（仅监听 127.0.0.1），访问远程数据库 / 内网服务，支持列表 / 停止 |
@@ -63,9 +63,11 @@
 - `ssh_upload` / `ssh_download` 以宿主进程权限直接读写本机任意路径（不经 bash 沙箱）——与 ssh-skill 的宿主本地路径语义一致，注意该权限面。
 - Agent 传输工具只在本机与远程 SSH 主机之间移动文件；本机文件的读写一律使用本地文件工具（read / write / edit / bash），不要使用 `ssh_*` 工具。
 - 远程执行宿主声明（DSH 0.3.0-rc.2+）：`ssh_list` 声明 `host: 'independent'`，`ssh_exec` 与 `ssh_cluster` 声明 `host: 'explicit'`（始终按调用方指定的 SSH 别名路由）；`ssh_upload`、`ssh_download` 与 `ssh_tunnel` 刻意不声明 `host`（保持仅本机可用），避免绑定到远程执行宿主的会话把宿主本机的 `localPath` 或 `127.0.0.1` 端口与远端主机混淆。
-- exec / cluster 的远程输出原样返回（不脱敏），命令如 `env` 可能把远端环境中的密钥带回对话记录。
+- exec / cluster 的 agent 工具输出**不脱敏**（命令如 `env` 可能把远端环境中的密钥带回对话记录）。agent `ssh_exec` 与 `ssh_cluster` 对每个流超过内联字节预算（默认 64 KiB）的部分做尾保留截断，并把捕获到的完整输出写入 DSH 宿主本机 overflow 文件、返回 `overflowPath`（写入失败则不返回 `overflowPath` 并在文本中说明 overflow 文件不可用；跨插件 `dshSsh.exec` 服务仍原样返回引擎捕获范围内的输出）。
 - `dshSsh` 是宿主进程内的服务，不是网络面：装载进本宿主的任何插件都能经它执行远程命令、传输文件，可达范围与 `ssh_*` 工具相同，且没有按消费方的权限分级。它绝不交出凭据材料——`hosts.list()` 与 `hosts.find()` 只返回主机的公开字段，不含密码、口令、私钥路径、agent 路径与 `proxyCommand` 原文。
 - 远程 Hero 外部 Harness 路由（`GET /api/dsh-ssh/projects/harness/catalog`、`POST /api/dsh-ssh/projects/harness/options`、`POST /api/dsh-ssh/projects/harness/launch`）声明 `auth: 'anonymous'` 并与其他 `/projects*` 路由一样先经 `allowed(req)`（宿主 `connection` 准入或严格 loopback + 同源）裁决；POST 请求体上限 64 KiB、采用严格键白名单、校验主机别名存在且不以 `-` 开头、`cwd` 为不含换行或 NUL 的绝对 POSIX 路径。`catalog` 只投影适配器公开元数据（id、标签、协议、默认命令名）和已启用配置的公开摘要（id、名称、适配器标签、模型、思考档位、权限模式），绝不返回 `env`、`settings`、`command`、`args` 或 `settingsPath`（其中可能含 API key 或本机私有路径）；`launch` 的 HTTP 请求体也不接受 `command`/`env`/`settings`，启动参数只在宿主侧从已注册适配器或账本中已启用的配置构造。外部 CLI 以 SSH 账户权限在所选远端设备上执行，`permissions: auto`（自动批准）会让 CLI 直接放行工具权限请求，`manual`（手动审批）则把请求停在原生会话里等用户确认。
+
+- **overflow 文件私有且有界。** overflow 文件按需创建，在系统临时目录下的 `0700` 私有目录内以独占 `0600` 权限写入（绝不写入工作区、绝不写入 `$DSH_HOME`，内容也不进入插件日志）。存储按 `toolCallId` 分组索引，只保留最新 3 个分组，超出边界的旧分组整组清理（支持可选 `minClearBytes` 最小回收字节门槛；一次 `ssh_cluster` 的各主机文件同属一组）。`SshEngine.execStream` 另支持可选 `overflow` 选项，在内存缓冲超限时把完整 stdout/stderr 流式落入 spill 文件并返回 `stdoutOverflowPath` / `stderrOverflowPath`；不传该选项时不产生任何落盘写入。插件销毁与进程退出时会删除仍登记的文件。
 
 ## 安装
 

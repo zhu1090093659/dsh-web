@@ -19,6 +19,7 @@ import { pushEventOfTurnEnd } from './push.ts'
 import type { ListedQuestion, QuestionAnswerItem, QuestionClaims, QuestionListPayload } from './questions.ts'
 import { resumeSessionQueue } from './queue-resume.ts'
 import type { TurnEndQuietGate } from './turn-end-quiet.ts'
+import { turnNumberOfEventFrame } from './session-view.ts'
 import { uiEventFits, uiEventOf } from './ui.ts'
 import type { ListedCard, UiCards, UiListPayload } from './ui.ts'
 import {
@@ -2887,7 +2888,7 @@ export class BridgeConnection {
 
 
 
-        if (delta.kind === 'turn-end' && shouldAnnounceTurnEnd({ kind: delta.kind, isSync: false, eventSeq, watermark: watermarkBefore })) this.#announceTurnEnd(subscription.sessionId, delta.reason)
+        if (delta.kind === 'turn-end' && shouldAnnounceTurnEnd({ kind: delta.kind, isSync: false, eventSeq, watermark: watermarkBefore })) this.#announceTurnEnd(subscription.sessionId, delta.reason, { turn: turnNumberOfEventFrame(next.value), eventSeq })
 
 
 
@@ -2916,13 +2917,13 @@ export class BridgeConnection {
 
 
 
-  #announceTurnEnd(sessionId: string, reason: string): void {
+  #announceTurnEnd(sessionId: string, reason: string, meta?: { turn?: number; eventSeq?: number }): void {
     const gate = this.#options.turnEndQuiet
     if (gate !== undefined) {
-      gate.noteTurnEnd(sessionId, reason)
+      gate.noteTurnEnd(sessionId, reason, meta)
       return
     }
-    this.#options.push?.notify(pushEventOfTurnEnd(reason), sessionId)
+    this.#options.push?.notify(pushEventOfTurnEnd(reason), sessionId, undefined, meta)
     this.#options.liveActivity?.noteTurnEnd(sessionId, reason)
   }
 

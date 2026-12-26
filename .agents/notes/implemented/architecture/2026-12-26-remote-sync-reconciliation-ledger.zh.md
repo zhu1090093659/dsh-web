@@ -18,7 +18,7 @@ dsh-web 有三条向客户端推送增量状态的同步面：`dsh-remote-bridge
 - `reconcileResetBaseline` 把 reset 基线与回合结束分开：先对基线行减去全部墓碑（含 `buffered` 里的墓碑增量），再按 `seq` 升序用 `mergeLiveRow` 合入 `seq > baselineWatermark` 的非墓碑行，返回 `watermark = max(prevWatermark, baselineWatermark, ...已消费的基线后 seq)`，迟到的旧基线绝不会把水位倒退。`shouldAnnounceTurnEnd` 只在非同步 `turn-end` 且 `seq` 高于水位（两者都存在时）返回 `true`。
 - `applyVanishGuard` 只检查有 `liveWrites` 时间戳且满足 `now - liveTime < 600_000`（`VANISH_GUARD_WINDOW_MS`）的非乐观行，豁免仍在 `next` 中的行（按 `id` 或 `uiRowKey`）、`slotId` 已在 `next` 被占用的行（槽位连续）、墓碑、`pathDropped` 以及 300,000 ms（`PENDING_REPLACEMENT_TTL_MS`）内的在途替换。丢失行按原相对位置恢复，并向注入的 `report` 回调及返回值 `telemetry` 发出 `{ event: "thread_messages_vanish_guard_triggered", ids, count, at }`。
 
-桥运行时在三个落点使用这些规则。`connection.ts` 中每个 `Subscription` 带 `watermark`，以开帧基线 `cursor` 初始化；`#drain` 在 `deltaOfFollowFrame` 之前跳过带 `sync: true` 的跟随帧和 `seq <= watermark` 的事件帧，并用 `shouldAnnounceTurnEnd` 门控 `#announceTurnEnd`，因此重放或同步 `turn/end` 既不发出 `session.delta` 也不触发推送、Live Activity 或 `TurnEndQuietGate`。`dsh-frames.ts` 给 `user-message` delta 增加可选 `optimisticId`，取自 `UserMessage.source.rpcId`（宿主 session controller 在接收 prompt 时持久化的 `requestId`）。`RemoteBridgeDeltas.reconcile` 暴露 `remoteReconcileSeat`，由 `connection.ts` 作为 `RemoteBridgeCall.reconcile` 传给扩展方法，扩展插件按结构消费。
+桥运行时在三个落点使用这些规则。`connection.ts` 中每个 `Subscription` 带 `watermark`，以开帧基线 `cursor` 初始化；`#drain` 在 `deltaOfFollowFrame` 之前跳过带 `sync: true` 的跟随帧和 `seq <= watermark` 的事件帧，并用 `shouldAnnounceTurnEnd` 门控 `#announceTurnEnd`，因此重放或同步 `turn/end` 既不发出 `session.delta` 也不触发推送、Live Activity 或 `TurnEndQuietGate`。`StandingWatchers`（`src/host/watchers.ts`）在调用 `#turnEnded` 前执行相同的 `isSyncFollowFrame` 跳过与基线 `cursor` 水位过滤（`followEventSeq` / `shouldAnnounceTurnEnd`），使长驻卡片流在打开或重连时不再宣告回放或同步的 `turn/end` 帧；`connection.ts` 与 `watchers.ts` 也把 `{ turn, eventSeq }` 元数据传给 `TurnEndQuietGate` 与 `PushNotifier` 做[按身份去重 done](../feature/2026-12-26-notification-visibility-and-done-hygiene.md)。`dsh-frames.ts` 给 `user-message` delta 增加可选 `optimisticId`，取自 `UserMessage.source.rpcId`（宿主 session controller 在接收 prompt 时持久化的 `requestId`）。`RemoteBridgeDeltas.reconcile` 暴露 `remoteReconcileSeat`，由 `connection.ts` 作为 `RemoteBridgeCall.reconcile` 传给扩展方法，扩展插件按结构消费。
 
 `dsh-task-board-remote` 以结构类型 `ReconcileSeatFace` 在 `BoardCall.reconcile` 上镜像该座位（沿用 `deltas?: DeltaSeatFace` 模式，无跨包运行时 import）。`src/core/changes.ts` 提供 `foldBoardSnapshotAnswer`（delta `removed` id 并入 `tombstones`，delta 合并保留 `requestedAt` 之后的 live 新副本，reset 经 `reconcileSnapshot` 对账并把 `dropped` 并入 `pathDropped`，`watermark` 不低于已有 `revision`）和 `claimAppliedBoardRow`。`src/core/methods.ts` 的 `board.apply` 成功应答回传 `requestId`、可选 `optimisticId`（来自远端信封）和可选 `rowId`（`action.id` 或 `action.taskId`），不把 `optimisticId` 传进宿主 action 或其幂等指纹。
 
@@ -42,7 +42,7 @@ dsh-web 有三条向客户端推送增量状态的同步面：`dsh-remote-bridge
 
 曾考虑只用 `id` 作列表 key，或干脆去掉位置兜底，未采用：服务端真行有新 `id`，按 `id` 作 key 会在替换时重挂气泡；而不校验 role 的 depth-only 匹配会在 assistant 行落在同一 depth 时吞掉 user 占位。`optimisticId ?? id` 加 `optimisticId` 认领加 role 约束的 depth 兜底同时避开两者。
 
-曾考虑按会话 id 或固定时间窗口去重 turn-end 通知而不是按序列水位过滤，未采用：真实的第二轮完全可能落在任何去重时间窗内，而 `seq <= baseline.cursor` 恰好只命中基线已经覆盖的事件。
+曾考虑按会话 id 或固定时间窗口去重 turn-end 通知而不是按序列水位过滤，未采用：真实的第二轮完全可能落在任何去重时间窗内，而 `seq <= baseline.cursor` 恰好只命中基线已经覆盖的事件。（后续工作保持该规则不变，只对*同一个*完成的逻辑 `turn` / `eventSeq` 身份做跨窗口去重，并在组合根对 done 推送加 20 秒启动抖动窗口，绝不把新回合的时间窗拉宽；见[通知可见性与 done 卫生](../feature/2026-12-26-notification-visibility-and-done-hygiene.md)。）
 
 ## Consequences
 

@@ -137,6 +137,8 @@ export interface ExecResult {
   durationMs: number
   /** Connection error when the command never ran. */
   error?: string
+  /** True when the engine capture cap dropped trailing stdout or stderr bytes. */
+  truncated?: boolean
 }
 
 
@@ -149,6 +151,7 @@ export interface ClusterResult {
   stderr?: string
   durationMs?: number
   error?: string
+  truncated?: boolean
 }
 
 

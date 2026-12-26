@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-26-tool-output-overflow-and-frame-coalescing.md: b47e726a24d42a1b5bc2a6d8742e4f6ec5f2034e
+2026-12-26-tool-output-overflow-and-frame-coalescing.zh.md: fd97fc9e66b16db12aa55286d092ff74c2ec2928

@@ -9,6 +9,7 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { SshEngine } from './engine.ts'
 import { hasClusterSelector } from './engine/cluster.ts'
 import type { ClusterResult, ExecResult, SshAuthKind, SshHostSummary, TunnelInfo } from './protocol.ts'
+import { OverflowStore, tailBoundUtf8 } from './engine/overflow-store.ts'
 
 
 function text(value: string): ContentBlock[] {
@@ -59,7 +60,32 @@ function renderHosts(hosts: AgentHostRow[]): string {
   return ['alias | host | port | user | auth | proxy | forward | environment | tags | description', '--- | --- | --- | --- | --- | --- | --- | --- | --- | ---', ...rows].join('\n')
 }
 
-/** Render one exec result using the bash-tool exit-code convention. */
+export const SSH_EXEC_INLINE_MAX_BYTES = 64 * 1024
+
+export interface SshOutputToolOptions {
+  readonly maxInlineBytes?: number
+  readonly overflowStore?: OverflowStore
+}
+
+type ExecToolValue = ExecResult & { overflowPath?: string }
+type ClusterToolRow = ClusterResult & { overflowPath?: string; truncated?: boolean }
+
+function inlineBudgetOf(options?: SshOutputToolOptions): number {
+  const value = options?.maxInlineBytes ?? SSH_EXEC_INLINE_MAX_BYTES
+  return Number.isFinite(value) ? Math.max(64, Math.floor(value)) : SSH_EXEC_INLINE_MAX_BYTES
+}
+
+function toolCallIdOf(exec: unknown): string | undefined {
+  const id = (exec as { callId?: unknown } | undefined)?.callId
+  return typeof id === 'string' && id !== '' ? id : undefined
+}
+
+function storeFor(holder: { current?: OverflowStore }, options?: SshOutputToolOptions): OverflowStore {
+  if (options?.overflowStore !== undefined) return options.overflowStore
+  holder.current ??= new OverflowStore({ labelPrefix: 'dsh-ssh' })
+  return holder.current
+}
+
 function renderExec(result: ExecResult): string {
   const marker = result.timedOut
     ? '[timed out]'
@@ -67,6 +93,11 @@ function renderExec(result: ExecResult): string {
   const parts = [marker]
   if (result.stdout !== '') parts.push('stdout:\n' + result.stdout)
   if (result.stderr !== '') parts.push('stderr:\n' + result.stderr)
+  if (result.truncated === true) {
+    parts.push((result as ExecToolValue).overflowPath !== undefined
+      ? `[output truncated; full captured output saved on the DSH host: ${(result as ExecToolValue).overflowPath}]`
+      : '[output truncated; overflow file unavailable]')
+  }
   if (result.error !== undefined) parts.push('error: ' + result.error)
   parts.push(`duration: ${result.durationMs} ms`)
   return parts.join('\n')
@@ -78,7 +109,10 @@ function renderCluster(results: ClusterResult[]): string {
   return results.map(result => {
     const status = result.ok ? 'ok' : result.timedOut === true ? 'timed out' : 'failed'
     const tail = result.error !== undefined ? ' (' + result.error + ')' : ''
-    return `${result.alias}: ${status} [exit code: ${result.exitCode ?? 'null'}]${tail}`
+    const pointer = (result as ClusterToolRow).overflowPath !== undefined
+      ? ` (full captured output on DSH host: ${(result as ClusterToolRow).overflowPath})`
+      : result.truncated === true ? ' (output truncated; overflow file unavailable)' : ''
+    return `${result.alias}: ${status} [exit code: ${result.exitCode ?? 'null'}]${tail}${pointer}`
   }).join('\n')
 }
 
@@ -154,11 +188,13 @@ export function sshListTool(engine: SshEngine) {
 }
 
 
-export function sshExecTool(engine: SshEngine) {
+export function sshExecTool(engine: SshEngine, options?: SshOutputToolOptions) {
+  const holder: { current?: OverflowStore } = {}
+  const maxInlineBytes = inlineBudgetOf(options)
   return defineTool({
     name: 'ssh_exec',
     host: 'explicit',
-    description: 'Execute a shell command on a REMOTE SSH host by alias; the command runs on the remote host, never on this machine. For commands on this machine, use the local bash tool. Prefer combining independent read-only queries into one command.',
+    description: 'Execute a shell command on a REMOTE SSH host by alias; the command runs on the remote host, never on this machine. For commands on this machine, use the local bash tool. Prefer combining independent read-only queries into one command. Long output is tail-truncated for the model with full captured output saved to overflowPath on the DSH host.',
     parameters: {
       alias: { type: 'string', required: true, description: 'Host alias from ssh_list.' },
       command: { type: 'string', required: true, description: 'The shell command to run remotely.' },
@@ -175,15 +211,30 @@ export function sshExecTool(engine: SshEngine) {
           stdout: { type: 'string', required: true },
           stderr: { type: 'string', required: true },
           durationMs: { type: 'integer', required: true },
+          truncated: { type: 'boolean' },
+          overflowPath: { type: 'string' },
           error: { type: 'string' },
         },
       },
-      render: (_args, value: ExecResult) => text(renderExec(value)),
+      render: (_args, value: ExecToolValue) => text(renderExec(value)),
     },
     async execute(args, exec) {
       try {
         // Forward cancellation so abort closes the remote channel instead of leaving the command running.
-        return await engine.exec(args.alias, args.command, args.timeoutMs, exec.signal)
+        const result = await engine.exec(args.alias, args.command, args.timeoutMs, exec.signal)
+        const stdout = tailBoundUtf8(result.stdout, maxInlineBytes)
+        const stderr = tailBoundUtf8(result.stderr, maxInlineBytes)
+        if (!stdout.truncated && !stderr.truncated && result.truncated !== true) return result
+        const notice = result.truncated === true ? '[engine byte cap also reached; file holds all engine-captured bytes]\n' : ''
+        const full = notice + '--- stdout ---\n' + result.stdout + '\n--- stderr ---\n' + result.stderr + '\n'
+        const overflowPath = storeFor(holder, options).save(toolCallIdOf(exec), 'ssh-exec-' + args.alias, full)
+        return {
+          ...result,
+          stdout: stdout.text,
+          stderr: stderr.text,
+          truncated: true,
+          ...(overflowPath !== undefined ? { overflowPath } : {}),
+        }
       } catch (error) {
         return {
           success: false,
@@ -341,7 +392,9 @@ export function sshTunnelTool(engine: SshEngine) {
 }
 
 
-export function sshClusterTool(engine: SshEngine) {
+export function sshClusterTool(engine: SshEngine, options?: SshOutputToolOptions) {
+  const holder: { current?: OverflowStore } = {}
+  const maxInlineBytes = inlineBudgetOf(options)
   return defineTool({
     name: 'ssh_cluster',
     host: 'explicit',
@@ -374,17 +427,37 @@ export function sshClusterTool(engine: SshEngine) {
                 stderr: { type: 'string' },
                 durationMs: { type: 'integer' },
                 error: { type: 'string' },
+                truncated: { type: 'boolean' },
+                overflowPath: { type: 'string' },
               },
             },
           },
         },
       },
-      render: (_args, value: { results?: ClusterResult[] }) => text(renderCluster(value.results ?? [])),
+      render: (_args, value: { results?: ClusterToolRow[] }) => text(renderCluster(value.results ?? [])),
     },
     async execute(args, exec) {
       if (!hasClusterSelector(args)) throw new Error('ssh_cluster requires aliases, environment, or tags to limit the target set')
       // Forward cancellation to every host's in-flight command.
-      return { results: await engine.cluster({ ...args, signal: exec.signal }) }
+      const raw = await engine.cluster({ ...args, signal: exec.signal })
+      const toolCallId = toolCallIdOf(exec)
+      const storeHolder = holder
+      const results: ClusterToolRow[] = raw.map(entry => {
+        const stdout = entry.stdout !== undefined ? tailBoundUtf8(entry.stdout, maxInlineBytes) : undefined
+        const stderr = entry.stderr !== undefined ? tailBoundUtf8(entry.stderr, maxInlineBytes) : undefined
+        const needsSpill = stdout?.truncated === true || stderr?.truncated === true || entry.truncated === true
+        if (!needsSpill) return entry
+        const full = 'alias: ' + entry.alias + '\n--- stdout ---\n' + (entry.stdout ?? '') + '\n--- stderr ---\n' + (entry.stderr ?? '') + '\n'
+        const overflowPath = storeFor(storeHolder, options).save(toolCallId, 'ssh-cluster-' + entry.alias, full)
+        return {
+          ...entry,
+          ...(stdout !== undefined ? { stdout: stdout.text } : {}),
+          ...(stderr !== undefined ? { stderr: stderr.text } : {}),
+          truncated: true,
+          ...(overflowPath !== undefined ? { overflowPath } : {}),
+        }
+      })
+      return { results }
     },
   })
 }

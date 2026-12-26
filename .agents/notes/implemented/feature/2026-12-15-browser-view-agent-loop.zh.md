@@ -10,7 +10,7 @@ Status: implemented
 
 - `browser_snapshot` 给可见 DOM 节点补充可选语义字段（description、value、状态列表与 interactive 标记），返回单调递增的 revision，接受 `query`、`max_nodes` 与 `since_revision`，并可在不改 ref 编号的前提下附带计算好的差异。`since_revision` 不匹配时只省略差异。
 - 快照表达式把实时元素登记在每个文档的 `Symbol.for('dsh.browser-view.snapshot.nodes')` 注册表里。ref 只在注册表中查找；元素脱离文档时报告可操作的错误，不会退回 `document.querySelector`。新快照和文档替换会清掉上一份 ref 映射。
-- `browser_click`、`browser_type` 与 `browser_hover` 会轮询目标，直到它在命中点可见、启用/可编辑且未被遮挡，并提供逐调用超时。重试只发生在输入派发之前。新增 `browser_wait`（等待文本、选择器状态或 URL）、`browser_find`（只返回匹配节点）、`browser_evaluate`（返回有界值）与 `browser_hover`。
+- `browser_click`、`browser_type` 与 `browser_hover` 会轮询目标，直到它在命中点可见、启用/可编辑且未被遮挡，并提供逐调用超时。重试只发生在输入派发之前。新增 `browser_wait`（等待文本、选择器状态或 URL）、`browser_find`（只返回匹配节点）、`browser_evaluate`（返回有界值；当 `evaluatePage` 收到 `onOverflow` 接收器时把截断完整文本写入 `overflowPath` spill 文件，`browser_snapshot` 被内联字符预算裁剪时同样把完整 JSON 写入 `overflowPath`）与 `browser_hover`。
 - `CdpClient.handleMessage` 在兑现 `CdpTransport.send` 之前已经解包了 CDP 帧最外层的 `result`，因此所有 `Runtime.evaluate` 调用方直接拿到 `{ result: RemoteObject, exceptionDetails? }`。`evaluatePage`（支撑 `browser_evaluate`）从 `response.result` 读取 `RemoteObject`、从 `response.exceptionDetails` 读取页面异常，绝不读取 `response.result.result`。
 - 点击、输入、悬停、按键与滚动返回紧凑的动作后观察，带新的 revision 与相对上一份快照的差异。差异只是诊断证据，不宣称业务结果已经成功。
 - Chrome 提供堆栈时，`browser_console` 记录来源坐标与堆栈。`browser_network` 暴露从 1 开始的索引；`browser_network_request` 读取请求与响应头、请求体、有界响应体、耗时与编码传输量；被 500 条环形缓冲淘汰的详情会同步删除。
@@ -30,6 +30,8 @@ Status: implemented
 ## Consequences
 
 节点带上状态和值后快照会变大，但 `query`、`max_nodes` 和差异给了模型更窄的选择。每个变更动作现在都会在页面内再做一次完整快照来计算差异，所以宿主侧工作量增加，尽管工具往返通常减少。先进先出保护共享状态，代价是除轮询等待外跨会话并行有限。会话隔离依赖 Chrome 的 `Target.createBrowserContext`；不接受它的浏览器第一次隔离调用就会明确失败。真实浏览器标签仍按设计由全宿主共享与可见。
+
+来自 `OverflowStore` 的 overflow 文件位于私有 `0700` 临时目录中，以 `0600` 文件创建，按 `toolCallId` 组保留最新 3 组并在 `dispose`/退出时删除；截图仍只走附件服务。流式 `frame` 扇出按 sink 用 `coalesceLatest` 与 `bufferedAmount` 背压合并。完整 spill 与合并契约见[工具输出 overflow 指针与帧合并](2026-12-26-tool-output-overflow-and-frame-coalescing.md)。
 
 由于命令结果解包归属 `CdpClient` 而非各个工具，任何针对 `Runtime.evaluate` 的 `FakeTransport` 响应都必须表示解包后的 `{ result: RemoteObject, exceptionDetails? }` 结构。多套一层 `result` 的测试替身验证的是传输层从不产生的契约。
 

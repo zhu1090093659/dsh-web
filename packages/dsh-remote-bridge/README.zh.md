@@ -363,6 +363,7 @@ dsh plugin --profile web add link:$(pwd)/packages/dsh-remote-bridge
 
 - **帧级 AEAD 在手机与宿主之间端到端生效。** 临时 P-256 ECDH 加 HKDF-SHA256（以 bootstrap token 或设备 `tokenHash` 作盐）导出相互独立的 `c2s` 与 `s2c` AES-256-GCM 流、双向常量时间确认标签与计数器 nonce，AAD 绑定 transcript 与方向；1024 计数器重放窗口允许有限乱序各接受一次，并拒绝重放、滑出窗口的过时序号、篡改帧以及跨会话或跨方向拼接。
 - **推送只携带标识与类型，绝不携带内容。** 推送载荷只有会话 id（`s`）、事件类型（`st`）、由 `s` 派生的深链（`url`）、静态 APNs 标题（`DSH`，无 `body` 字段）、提示音与静态审批 category；会话标题、工作区名以及问题或审批正文绝不进入推送载荷或推送中继请求（中继请求只发 `{event, sessionId}`）。手机打开深链后通过自己的会话通道按需拉取详情。
+- **回合结束横幅受聚焦、启动与重复回合闸约束。** APNs 请求还带有按 `(st, s)` 派生的 `apns-collapse-id`（不超过 64 字节），使同一 session 与事件类型的未投递重复推送在设备端合并，而不会把审批合并进回合结束。在插件组合根装配下，启动后 20 秒窗口（`PUSH_STARTUP_QUIET_MS`）内的 `turn-end` 与 `turn-error` 推送被抑制，`approval` 与 `question` 告警立即放行。投递时 `PushNotifier` 还会在 `sessionStatus` 阅读记录显示最新已完成回合已被可见且聚焦的主视图确认（`readTurn >= completedTurn`）时抑制 done 横幅（由 `SessionFocusTracker` 结合 `sessionStatus.follow` 与本地 `session/event` `turn/end` 跟踪；阅读服务缺席或基线未就绪绝不抑制投递）。同一逻辑 `turn`（缺 `turn` 时为同一 `eventSeq`）的重复 done 信号按身份跨时间窗去重（有界 512 条记忆），且被抑制的调用不占用限流时间窗名额；`StandingWatchers` 也执行与实时连接一致的 `sync` 与基线水位闸，重放的 `turn/end` 帧绝不重复告警。
 
 ## 已知限制
 

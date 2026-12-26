@@ -2,7 +2,7 @@
 import { failureText } from './gateway-errors.ts'
 import type { JobRoster } from './jobs.ts'
 import type { LiveActivityNotifier } from './liveactivity.ts'
-import { pushEventOfTurnEnd, type PushEvent, type PushNotifier } from './push.ts'
+import { pushEventOfTurnEnd, type PushEvent, type PushNotifier, type PushSignalMeta } from './push.ts'
 import { wireArgs, type BridgeGateway, type GatewayPeer } from './wire.ts'
 
 export const TURN_END_QUIET_REPORT_MS = 600_000
@@ -37,6 +37,7 @@ interface Waiting {
   readonly sessionId: string
   event: PushEvent
   reason: string
+  meta?: PushSignalMeta
   readonly registeredAt: number
   check: NodeJS.Timeout | undefined
   report: NodeJS.Timeout | undefined
@@ -71,10 +72,10 @@ export class TurnEndQuietGate {
     return this.#waiting.size
   }
 
-  noteTurnEnd(sessionId: string, reason: string): void {
+  noteTurnEnd(sessionId: string, reason: string, meta?: PushSignalMeta): void {
     if (!this.enabled) return
     try {
-      this.#register(sessionId, reason)
+      this.#register(sessionId, reason, meta)
     } catch (error) {
       this.#log(`turn-end for ${sessionId} could not be held: ${failureText(error)}`)
     }
@@ -130,9 +131,10 @@ export class TurnEndQuietGate {
   }
 
 
-  #register(sessionId: string, reason: string): void {
+  #register(sessionId: string, reason: string, meta?: PushSignalMeta): void {
     const held = this.#waiting.get(sessionId)
     if (held !== undefined) {
+      if (meta !== undefined) held.meta = meta
 
 
 
@@ -145,6 +147,7 @@ export class TurnEndQuietGate {
     const waiting: Waiting = {
       sessionId,
       event: pushEventOfTurnEnd(reason),
+      ...(meta === undefined ? {} : { meta }),
       reason,
       registeredAt: now,
       check: undefined,
@@ -297,7 +300,7 @@ export class TurnEndQuietGate {
     const waited = this.#now() - waiting.registeredAt
     this.#log(`turn-end quiet session=${sessionId} waited=${waited}ms event=${waiting.event}`)
     try {
-      this.#options.push?.notify(waiting.event, sessionId)
+      this.#options.push?.notify(waiting.event, sessionId, undefined, waiting.meta)
     } catch (error) {
       this.#log(`turn-end ${waiting.event} for ${sessionId} could not be sent: ${failureText(error)}`)
     }

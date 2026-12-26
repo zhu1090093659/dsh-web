@@ -3,7 +3,7 @@
  * disposal run production code over the scripted transport.
  */
 
-import { BrowserViewService, type BrowserSession } from '../../src/host/service.ts'
+import { BrowserViewService, type BrowserSession, type BrowserViewServiceOptions } from '../../src/host/service.ts'
 import { TabManager } from '../../src/core/tabs.ts'
 import { FakeTransport } from './fake-cdp.ts'
 
@@ -29,6 +29,7 @@ export interface FakeBrowserOptions {
   /** Pin the viewport like an isolated session; false models an adopted tab. */
   pinViewport?: boolean
   layoutViewport?: { width: number; height: number }
+  serviceOptions?: Partial<BrowserViewServiceOptions>
 }
 
 export function createFakeBrowser(options: FakeBrowserOptions = {}): FakeBrowser {
@@ -66,6 +67,7 @@ export function createFakeBrowser(options: FakeBrowserOptions = {}): FakeBrowser
   const service = new BrowserViewService({
     now: options.now ?? (() => 500),
     idleCloseDays: options.idleCloseDays,
+    ...options.serviceOptions,
     openSession: async (opts): Promise<BrowserSession> => {
       opens += 1
       const failure = options.failLaunch?.()

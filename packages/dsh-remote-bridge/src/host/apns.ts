@@ -1,5 +1,5 @@
 
-import { createPrivateKey, sign, type KeyObject } from 'node:crypto'
+import { createHash, createPrivateKey, sign, type KeyObject } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { connect, type ClientHttp2Session } from 'node:http2'
 import type { LiveActivityAddress, LiveActivityNotification, LiveActivitySender } from '../core/liveactivity.ts'
@@ -69,7 +69,11 @@ export interface ApnsRequestSpec {
 
 
 
-export function apnsRequestSpec(target: PushAddress, jwt: string): ApnsRequestSpec {
+export function apnsCollapseIdOf(notification: Pick<PushNotification, 's' | 'st'>): string {
+  return 'dsh.' + createHash('sha256').update(notification.st + ':' + notification.s).digest('hex').slice(0, 48)
+}
+
+export function apnsRequestSpec(target: PushAddress, jwt: string, notification?: Pick<PushNotification, 's' | 'st'>): ApnsRequestSpec {
   return {
     authority: target.environment === 'production' ? APNS_PRODUCTION_AUTHORITY : APNS_SANDBOX_AUTHORITY,
     path: `${APNS_DEVICE_PATH}${target.deviceToken}`,
@@ -78,6 +82,7 @@ export function apnsRequestSpec(target: PushAddress, jwt: string): ApnsRequestSp
       'apns-topic': target.bundle,
       'apns-push-type': 'alert',
       'apns-priority': '10',
+      ...(notification !== undefined ? { 'apns-collapse-id': apnsCollapseIdOf(notification) } : {}),
       'content-type': 'application/json',
     },
   }
@@ -174,7 +179,7 @@ export class ApnsSender implements PushSender, LiveActivitySender {
     } catch (error) {
       return { ok: false, reason: `signing key unusable: ${String(error)}` }
     }
-    return await this.#post(apnsRequestSpec(target, jwt), JSON.stringify(notification))
+    return await this.#post(apnsRequestSpec(target, jwt, notification), JSON.stringify(notification))
   }
 
 

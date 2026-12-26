@@ -6,6 +6,7 @@
 
 import type { ClientChannel } from 'ssh2'
 import { withClient, type PoolEngine } from './connection-pool.ts'
+import type { OverflowStore, SpillHandle } from './overflow-store.ts'
 
 export interface StreamExecOptions {
   /** Data written to the remote command stdin before closing stdin. */
@@ -25,6 +26,10 @@ export interface StreamExecOptions {
   signal?: AbortSignal
   onStdout?: (chunk: Buffer) => void
   onStderr?: (chunk: Buffer) => void
+  overflow?: {
+    store: OverflowStore
+    toolCallId?: string
+  }
 }
 
 export interface StreamExecResult {
@@ -36,6 +41,8 @@ export interface StreamExecResult {
   stderr: string
   durationMs: number
   truncated: boolean
+  stdoutOverflowPath?: string
+  stderrOverflowPath?: string
   error?: string
 }
 
@@ -118,6 +125,13 @@ export async function execStreamCommand(
           const errChunks: Buffer[] = []
           let outBytes = 0
           let errBytes = 0
+          let stdoutSpill: SpillHandle | undefined
+          let stderrSpill: SpillHandle | undefined
+          let stdoutSpillFailed = false
+          let stderrSpillFailed = false
+          let spillsSealed = false
+          let stdoutOverflowPath: string | undefined
+          let stderrOverflowPath: string | undefined
           let truncated = false
           let settled = false
           let timedOut = false
@@ -148,17 +162,33 @@ export async function execStreamCommand(
           const buildResult = (
             code: number | null,
             error?: string,
-          ): StreamExecResult => ({
-            success: !timedOut && !aborted && code === 0 && error === undefined,
-            exitCode: code,
-            timedOut,
-            cancelled: aborted,
-            stdout: collectStdout ? Buffer.concat(outChunks, outBytes) : Buffer.alloc(0),
-            stderr: Buffer.concat(errChunks, errBytes).toString('utf8'),
-            durationMs: Date.now() - started,
-            truncated,
-            ...(error !== undefined ? { error } : {}),
-          })
+          ): StreamExecResult => {
+            if (!spillsSealed) {
+              spillsSealed = true
+              const overflow = options.overflow
+              if (overflow !== undefined && stdoutSpill !== undefined) {
+                stdoutOverflowPath = stdoutSpill.commit(overflow.toolCallId)
+                stdoutSpill = undefined
+              }
+              if (overflow !== undefined && stderrSpill !== undefined) {
+                stderrOverflowPath = stderrSpill.commit(overflow.toolCallId)
+                stderrSpill = undefined
+              }
+            }
+            return {
+              success: !timedOut && !aborted && code === 0 && error === undefined,
+              exitCode: code,
+              timedOut,
+              cancelled: aborted,
+              stdout: collectStdout ? Buffer.concat(outChunks, outBytes) : Buffer.alloc(0),
+              stderr: Buffer.concat(errChunks, errBytes).toString('utf8'),
+              durationMs: Date.now() - started,
+              truncated,
+              ...(stdoutOverflowPath !== undefined ? { stdoutOverflowPath } : {}),
+              ...(stderrOverflowPath !== undefined ? { stderrOverflowPath } : {}),
+              ...(error !== undefined ? { error } : {}),
+            }
+          }
 
           const settle = (result: StreamExecResult): void => {
             if (settled) return
@@ -229,6 +259,29 @@ export async function execStreamCommand(
               if (settled) return
               const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
               bumpIdleTimer()
+              const overflow = options.overflow
+              if (overflow !== undefined && !stdoutSpillFailed && (outBytes + buf.byteLength > maxStdoutBytes || stdoutSpill !== undefined)) {
+                if (stdoutSpill === undefined) {
+                  stdoutSpill = overflow.store.openSpill('stdout-' + alias)
+                  if (stdoutSpill === undefined) {
+                    stdoutSpillFailed = true
+                  } else {
+                    for (const prior of outChunks) {
+                      if (!stdoutSpill.write(prior)) {
+                        stdoutSpill.discard()
+                        stdoutSpill = undefined
+                        stdoutSpillFailed = true
+                        break
+                      }
+                    }
+                  }
+                }
+                if (stdoutSpill !== undefined && !stdoutSpill.write(buf)) {
+                  stdoutSpill.discard()
+                  stdoutSpill = undefined
+                  stdoutSpillFailed = true
+                }
+              }
               if (collectStdout) {
                 const next = appendBounded(outChunks, outBytes, maxStdoutBytes, buf)
                 outBytes = next.bytes
@@ -241,6 +294,29 @@ export async function execStreamCommand(
               if (settled) return
               const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
               bumpIdleTimer()
+              const overflow = options.overflow
+              if (overflow !== undefined && !stderrSpillFailed && (errBytes + buf.byteLength > maxStderrBytes || stderrSpill !== undefined)) {
+                if (stderrSpill === undefined) {
+                  stderrSpill = overflow.store.openSpill('stderr-' + alias)
+                  if (stderrSpill === undefined) {
+                    stderrSpillFailed = true
+                  } else {
+                    for (const prior of errChunks) {
+                      if (!stderrSpill.write(prior)) {
+                        stderrSpill.discard()
+                        stderrSpill = undefined
+                        stderrSpillFailed = true
+                        break
+                      }
+                    }
+                  }
+                }
+                if (stderrSpill !== undefined && !stderrSpill.write(buf)) {
+                  stderrSpill.discard()
+                  stderrSpill = undefined
+                  stderrSpillFailed = true
+                }
+              }
               const next = appendBounded(errChunks, errBytes, maxStderrBytes, buf)
               errBytes = next.bytes
               if (next.truncated) truncated = true

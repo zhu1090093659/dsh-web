@@ -7,6 +7,7 @@ import { applicableUpdates, ignoredUpdates, thirdPartyUpdates, unignoredUpdates,
 import { displayMinimumVersion } from '../core/version.ts'
 import { forgetIgnoredUpdate, loadIgnoredUpdates, rememberIgnoredUpdate } from './ignored-updates.ts'
 import { dshGateOf } from './PluginUpdatePatch.tsx'
+import { HelpHint } from './HelpHint.tsx'
 import css from './plugin-manager.module.css'
 
 export interface PluginListToolbarInjected {
@@ -327,6 +328,7 @@ export function PluginListToolbar(props: PluginListToolbarProps) {
             </div>
           )}
           <div className={css.panelActions}>
+            <HelpHint content={t('thirdPartyOnly')} label={`? ${t('updatesPanelTitle')}`} />
             {pending.length > 0 && (
               <button type="button" className={`${css.button} ${css.primary}`} data-update-all disabled={busy} onClick={onUpdateAll}>
                 {phase === 'updating' ? t('updating') : t('updateAll', { count: String(pending.length) })}
@@ -338,7 +340,6 @@ export function PluginListToolbar(props: PluginListToolbarProps) {
               </button>
             )}
           </div>
-          <p className={css.hint}>{t('thirdPartyOnly')}</p>
         </div>
       )}
 

@@ -11,6 +11,7 @@ import {
 import type { AutoStateView } from '../core/types.ts'
 import type { ArchiveController } from './archive-controller.ts'
 import { formatBytes, formatTime } from './dialogs.tsx'
+import { HelpHint } from './HelpHint.tsx'
 import { t } from './locales.ts'
 import styles from './archive.module.css'
 
@@ -84,8 +85,14 @@ export function AutoSettingsPanel(props: {
 
   return (
     <div className={styles.autoPanel} data-dsh-part="settings">
-      <div className={styles.autoTitle}>{t('arch.auto.title')}</div>
-      <div className={styles.muted}>{t('arch.auto.defaultOff')}</div>
+      <div className={styles.labelGroup}>
+        <div className={styles.autoTitle}>{t('arch.auto.title')}</div>
+        <HelpHint
+          content={`${t('arch.auto.defaultOff')}\n\n${t('arch.auto.basis')}`}
+          label={`? ${t('arch.auto.title')}`}
+          maxWidth={320}
+        />
+      </div>
 
       <div className={styles.autoRow}>
         <label className={styles.checkLabel}>
@@ -124,16 +131,18 @@ export function AutoSettingsPanel(props: {
       </div>
 
       <div className={styles.autoRow}>
-        <label className={styles.checkLabel}>
-          <input
-            type="checkbox"
-            checked={value.recordManualArchive === true}
-            onChange={(event) => { write('recordManualArchive', event.target.checked) }}
-          />
-          <span>{t('arch.auto.recordManualToggle')}</span>
-        </label>
+        <span className={styles.labelGroup}>
+          <label className={styles.checkLabel}>
+            <input
+              type="checkbox"
+              checked={value.recordManualArchive === true}
+              onChange={(event) => { write('recordManualArchive', event.target.checked) }}
+            />
+            <span>{t('arch.auto.recordManualToggle')}</span>
+          </label>
+          <HelpHint content={t('arch.auto.recordManualNote')} label={`? ${t('arch.auto.recordManualToggle')}`} maxWidth={320} />
+        </span>
       </div>
-      <div className={styles.muted}>{t('arch.auto.recordManualNote')}</div>
 
       {saveFailed && (
         <div className={styles.failText} role="status" data-dsh-part="settings-save-failed">{t('arch.auto.saveFailed')}</div>
@@ -169,7 +178,6 @@ export function AutoSettingsPanel(props: {
           <span className={styles.muted}>{t('arch.auto.nextRun', { time: formatTime(props.auto.nextCheckAt) })}</span>
         )}
       </div>
-      <div className={styles.autoBasis}>{t('arch.auto.basis')}</div>
     </div>
   )
 }

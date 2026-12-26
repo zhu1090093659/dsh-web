@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from 'react'
 import { SkillApi, type GroupPayload, type ListPayload, type SkillEntry } from '../api.ts'
 import { zh } from '../locales.ts'
 import { tt } from '../panel-helpers.ts'
+import { HelpHint } from '../HelpHint.tsx'
 import {
   isGroupExpanded,
   loadListPrefs,
@@ -94,7 +95,7 @@ function localFileBadge(skill: SkillEntry): { label: string; tooltip: string } {
     : { label: tt('list.noFile'), tooltip: tt('list.noFileTooltip') }
 }
 
-/** The explanation shown under a row the write routes cannot serve. */
+/** The explanation shown in the local-file badge help hint. */
 function localFileHint(skill: SkillEntry): string {
   return skill.fileState === 'provider-file' ? tt('list.providerFileHint') : tt('list.noFileHint')
 }
@@ -221,7 +222,10 @@ function SkillRow({ skill, api, onChanged, onEdit, onDuplicate }: {
         )}
         {skill.linked === true && <span className={css.badge}>{tt('list.linked')}</span>}
         {fileBadge !== undefined && (
-          <span className={css.badge} title={fileBadge.tooltip}>{fileBadge.label}</span>
+          <span className={css.labelWithHelp}>
+            <span className={css.badge} title={fileBadge.tooltip}>{fileBadge.label}</span>
+            <HelpHint content={localFileHint(skill)} label={`? ${fileBadge.label}`} maxWidth={320} />
+          </span>
         )}
         {(skill.modelInvocable || skill.userInvocable) && (
           <span className={`${css.badge} ${css.badgeInvokable}`} title={tt('list.invokableTooltip')}>
@@ -276,7 +280,6 @@ function SkillRow({ skill, api, onChanged, onEdit, onDuplicate }: {
         <p className={css.skillWhen}>{tt('list.when', { when: skill.whenToUse })}</p>
       )}
       {skill.path !== undefined && <div className={css.skillPath}>{skill.path}</div>}
-      {skill.path === undefined && <p className={css.skillWhen}>{localFileHint(skill)}</p>}
       {error !== undefined && <p className={css.banner} data-kind="error">{error}</p>}
     </article>
   )
@@ -495,18 +498,22 @@ export function SkillsTab({ api, onEdit, onImport, onDuplicate }: {
               const hint = groupHintOf(group)
               return (
                 <section key={group.key} className={css.group} data-collapsed={expanded ? undefined : ''}>
-                  <button
-                    type="button"
-                    className={css.groupToggle}
-                    aria-expanded={expanded}
-                    data-dsh-part="group-toggle"
-                    onClick={() => { toggleGroup(group.key) }}
-                  >
-                    <span className={css.groupCaret} aria-hidden="true" />
-                    <span className={css.groupTitleText}>{groupTitle(group)}</span>
-                    <span className={css.count}>{tt('list.count', { count: String(group.skills.length) })}</span>
-                  </button>
-                  {expanded && hint !== '' && <p className={css.groupHint}>{hint}</p>}
+                  <div className={css.groupHeader}>
+                    <button
+                      type="button"
+                      className={css.groupToggle}
+                      aria-expanded={expanded}
+                      data-dsh-part="group-toggle"
+                      onClick={() => { toggleGroup(group.key) }}
+                    >
+                      <span className={css.groupCaret} aria-hidden="true" />
+                      <span className={css.groupTitleText}>{groupTitle(group)}</span>
+                      <span className={css.count}>{tt('list.count', { count: String(group.skills.length) })}</span>
+                    </button>
+                    {hint !== '' && (
+                      <HelpHint content={hint} label={`? ${groupTitle(group)}`} maxWidth={320} />
+                    )}
+                  </div>
                   {expanded && group.skills.map(skill => (
                     <SkillRow
                       key={skill.name}

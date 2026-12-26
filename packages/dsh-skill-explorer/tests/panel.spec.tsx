@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ListPayload } from '../src/client/api.ts'
 import { PanelController } from '../src/client/panel/controller.ts'
+import { tt } from '../src/client/panel-helpers.ts'
 import { SkillPanel } from '../src/client/panel/SkillPanel.tsx'
 
 interface CreateArgs {
@@ -972,6 +973,132 @@ describe('SkillPanel import tab (#1881)', () => {
     // Then the form says which input is missing and nothing was requested
     expect(mount_.container.textContent).toContain('请填写要导入的目录')
     expect(mount_.container.querySelector('[data-dsh-part="import-report"]')).toBeNull()
+    mount_.dispose()
+  })
+})
+
+
+describe('SkillPanel inline help hints', () => {
+  afterEach(() => { document.body.innerHTML = ''; localStorage.clear() })
+
+  function helpButtonIn(scope: ParentNode, label: string): HTMLButtonElement {
+    const button = Array.from(scope.querySelectorAll<HTMLButtonElement>('button[data-help-hint]'))
+      .find(item => item.getAttribute('aria-label') === label)
+    expect(button).toBeInstanceOf(HTMLButtonElement)
+    return button as HTMLButtonElement
+  }
+
+  function openTooltipOf(button: HTMLButtonElement): HTMLElement {
+    const id = button.getAttribute('aria-describedby')
+    const element = id === null ? null : document.getElementById(id)
+    expect(element).toBeInstanceOf(HTMLElement)
+    return element as HTMLElement
+  }
+
+  function queryTooltip(): HTMLElement | null {
+    return document.querySelector<HTMLElement>('[role="tooltip"]')
+  }
+
+  it('user reads import and create notes from field label hints while the template banner stays inline', async () => {
+    // Given a panel whose list has loaded
+    const mount_ = mount(fakeApi([async () => payload(['demo-skill'])]))
+    await flush()
+
+    // When the user opens the import tab and checks its inline body
+    await act(async () => { mount_.controller.setActiveTab('import') })
+
+    // Then the import rule is not a bottom paragraph and opens from the label hint
+    expect(mount_.container.textContent).not.toContain(tt('import.note'))
+    expect(queryTooltip()).toBeNull()
+    const importHelp = helpButtonIn(mount_.container, `? ${tt('import.root')}`)
+    await act(async () => { importHelp.click() })
+    expect(openTooltipOf(importHelp).textContent).toBe(tt('import.note'))
+    await act(async () => { importHelp.click() })
+    expect(queryTooltip()).toBeNull()
+
+    // When the user opens a prefilled create form
+    await act(async () => {
+      mount_.controller.openCreateFromTemplate({ from: 'demo-skill', name: 'demo-copy', description: 'desc', content: 'body' })
+    })
+
+    // Then the create rule moves into its label hint while the template banner stays visible
+    expect(mount_.container.textContent).not.toContain(tt('create.note'))
+    expect(mount_.container.querySelector('[data-dsh-part="template-banner"]')?.textContent).toContain('demo-skill')
+    const createHelp = helpButtonIn(mount_.container, `? ${tt('create.root')}`)
+    await act(async () => { createHelp.click() })
+    expect(openTooltipOf(createHelp).textContent).toBe(tt('create.note'))
+    expect(mount_.container.querySelector('[data-dsh-part="template-banner"]')?.textContent).toContain('demo-skill')
+    mount_.dispose()
+  })
+
+  it('user reads the edit note from the top label hint instead of a bottom paragraph', async () => {
+    // Given a skill row whose editor opens
+    const mount_ = mount(fakeApi([async () => payload(['demo-skill'])]))
+    await flush()
+
+    // When the user opens the editor and loads its content
+    const editButton = Array.from(mount_.container.querySelectorAll<HTMLButtonElement>('button'))
+      .find(button => button.textContent?.trim() === '编辑')
+    await act(async () => { editButton?.click() })
+    await flush()
+    await flush()
+
+    // Then edit.note is absent from body copy and shown by the label hint
+    expect(mount_.container.textContent).not.toContain(tt('edit.note'))
+    const editHelp = helpButtonIn(mount_.container, `? ${tt('edit.name')}`)
+    expect(editHelp.closest('label')).toBeNull()
+    await act(async () => { editHelp.click() })
+    expect(openTooltipOf(editHelp).textContent).toBe(tt('edit.note'))
+    mount_.dispose()
+  })
+
+  it('user reads pathless badge and group source hints from question buttons without folding groups', async () => {
+    // Given one provider-file skill and one fileless skill in the bundled group
+    const grouped: ListPayload = {
+      cwd: '/work',
+      projectRoots: [],
+      complete: true,
+      groups: [{
+        key: 'bundled', title: 'System bundled', hint: 'fallback hint',
+        skills: [
+          { name: 'provider-skill', description: 'provider desc', provider: 'orca', level: 'bundled', fileState: 'provider-file', modelInvocable: true, userInvocable: true },
+          { name: 'virtual-skill', description: 'virtual desc', provider: 'runtime', level: 'bundled', fileState: 'virtual', modelInvocable: true, userInvocable: true },
+        ],
+      }],
+    }
+    const mount_ = mount(fakeApi([async () => grouped]))
+    await flush()
+    await expandGroups(mount_.container)
+
+    // When the group hint is read from the header help button
+    const groupHintText = tt('groupHint.bundled')
+    expect(mount_.container.textContent).not.toContain(groupHintText)
+    expect(mount_.container.textContent).not.toContain(tt('list.providerFileHint'))
+    expect(mount_.container.textContent).not.toContain(tt('list.noFileHint'))
+    const groupHelp = helpButtonIn(mount_.container, `? ${tt('group.bundled')}`)
+    const toggle = groupToggle(mount_.container, '系统内置')
+    expect(toggle?.contains(groupHelp)).toBe(false)
+    await act(async () => { groupHelp.click() })
+
+    // Then the source hint opens without folding the expanded group
+    expect(openTooltipOf(groupHelp).textContent).toBe(groupHintText)
+    expect(groupToggle(mount_.container, '系统内置')?.getAttribute('aria-expanded')).toBe('true')
+    expect(renderedNames(mount_.container)).toEqual(['provider-skill', 'virtual-skill'])
+    await act(async () => { groupHelp.click() })
+    expect(queryTooltip()).toBeNull()
+
+    // When each pathless badge hint is opened in turn
+    const rows = Array.from(mount_.container.querySelectorAll<HTMLElement>('[data-dsh-part="skill-row"]'))
+    const providerRow = rows.find(item => item.querySelector('span')?.textContent === 'provider-skill') as HTMLElement
+    const virtualRow = rows.find(item => item.querySelector('span')?.textContent === 'virtual-skill') as HTMLElement
+    await act(async () => { helpButtonIn(providerRow, `? ${tt('list.providerFile')}`).click() })
+
+    // Then each badge shows its full explanation on demand
+    expect(openTooltipOf(helpButtonIn(providerRow, `? ${tt('list.providerFile')}`)).textContent).toBe(tt('list.providerFileHint'))
+    await act(async () => { helpButtonIn(providerRow, `? ${tt('list.providerFile')}`).click() })
+    await act(async () => { helpButtonIn(virtualRow, `? ${tt('list.noFile')}`).click() })
+    expect(openTooltipOf(helpButtonIn(virtualRow, `? ${tt('list.noFile')}`)).textContent).toBe(tt('list.noFileHint'))
+    expect(mount_.container.textContent).not.toContain(tt('list.noFileHint'))
     mount_.dispose()
   })
 })

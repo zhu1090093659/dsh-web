@@ -160,11 +160,10 @@
   line-height: var(--pair-title-line);
 }
 
-.subtitle {
-  margin: var(--pair-space-1) 0 0;
-  color: var(--dsw-alias-label-secondary);
-  font-size: var(--pair-text-size);
-  line-height: var(--pair-text-line);
+.titleRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 /* The negative inset restores the 44px target around the library's 28px control. */

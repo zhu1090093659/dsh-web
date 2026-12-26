@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { SkillApi, type SkillEntry } from '../api.ts'
 import { tt } from '../panel-helpers.ts'
+import { HelpHint } from '../HelpHint.tsx'
 import css from './panel.module.css'
 
 export interface EditTabProps {
@@ -69,10 +70,13 @@ export function EditTab({ api, skill, onDone, onCancel }: EditTabProps): React.J
   return (
     <div className={css.tabBody}>
       <form className={css.form} onSubmit={(event) => { void submit(event) }}>
-        <label className={css.field}>
-          <span className={css.fieldLabel}>{tt('edit.name')}</span>
-          <input className={css.input} value={skill.name} readOnly />
-        </label>
+        <div className={css.field}>
+          <span className={css.labelWithHelp}>
+            <label htmlFor="skill-edit-name" className={css.fieldLabel}>{tt('edit.name')}</label>
+            <HelpHint content={tt('edit.note')} label={`? ${tt('edit.name')}`} maxWidth={320} />
+          </span>
+          <input id="skill-edit-name" className={css.input} value={skill.name} readOnly />
+        </div>
         <label className={css.field}>
           <span className={css.fieldLabel}>{tt('create.description')}</span>
           <input className={css.input} value={description} onChange={(event) => { setDescription(event.target.value) }} />
@@ -90,7 +94,6 @@ export function EditTab({ api, skill, onDone, onCancel }: EditTabProps): React.J
           <button type="submit" className={css.primaryButton} disabled={busy}>{tt('edit.submit')}</button>
         </div>
         {error !== undefined && <p className={css.banner} data-kind="error">{error}</p>}
-        <p className={css.note}>{tt('edit.note')}</p>
       </form>
     </div>
   )

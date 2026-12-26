@@ -9,6 +9,7 @@ import { isLanOrigin, type PairOriginSource } from '../core/pair-address.ts'
 import {
   EXPIRED_ATTR, PART_COPY, PART_NOTICE, PART_PANEL, PART_QR, PART_REFRESH, PLUGIN_ATTR, QR_VALUE_ATTR,
 } from './semantic.ts'
+import { HelpHint } from './HelpHint.tsx'
 import css from './panel.module.css'
 
 const EXIT_NAME_VAR = '--pair-exit-name'
@@ -102,8 +103,10 @@ export function PairPanel({
       >
         <header className={css.header}>
           <div className={css.heading}>
-            <h2 className={css.title}>{t('title')}</h2>
-            <p className={css.subtitle}>{t('subtitle')}</p>
+            <div className={css.titleRow}>
+              <h2 className={css.title}>{t('title')}</h2>
+              <HelpHint content={t('subtitle') + '\n\n' + t('pair.usedHint')} label={`? ${t('title')}`} maxWidth={320} />
+            </div>
           </div>
           <Button
             className={css.close}
@@ -168,7 +171,6 @@ export function PairPanel({
                 {ready && onLan && t('origin.lan', { origin: state.origin ?? '' })}
                 {ready && !located && t('origin.missing', { host })}
               </p>
-              <p className={css.hint}>{t('pair.usedHint')}</p>
             </>
           )}
 

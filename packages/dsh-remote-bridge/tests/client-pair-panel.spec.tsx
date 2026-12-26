@@ -8,7 +8,7 @@
  */
 import React from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 
 vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', () => {
@@ -232,12 +232,22 @@ describe('protocol v1 pairing panel', () => {
     expect(address?.textContent).toContain('只有本机能连')
   })
 
-  it('operator sees the single-use hint under the code', () => {
+  it('operator reads the pairing scope and single-use rule from the title hint', () => {
     // Given a live code
     const panel = mount(liveCode(null, null))
-    // When the panel renders its supporting group
-    // Then the one-shot rule is on screen instead of only in the README
-    expect(panel.container.textContent).toContain(zh['pair.usedHint'])
+
+    // When the panel renders before its title help is opened
+    const helpButton = screen.getByRole('button', { name: `? ${zh['title']}` })
+
+    // Then both explanations stay out of body copy until the title hint opens
+    expect(panel.container.textContent).not.toContain(zh['pair.usedHint'])
+    expect(panel.container.textContent).not.toContain(zh['subtitle'])
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    fireEvent.click(helpButton)
+    const tooltip = screen.getByRole('tooltip')
+    expect(tooltip.textContent).toContain(zh['subtitle'])
+    expect(tooltip.textContent).toContain(zh['pair.usedHint'])
+    expect(helpButton.parentElement?.closest('button')).toBeNull()
   })
 
   it('operator can copy a live code and cannot copy an expired one', () => {
@@ -346,15 +356,32 @@ describe('protocol v1 pairing panel', () => {
     expect(unreachable.container.querySelector('[data-dsh-part="notice"]')?.getAttribute('role')).toBe('alert')
   })
 
-  it('operator reads the beta framing of the iOS app on the head of the panel', () => {
+  it('operator reads the beta framing of the iOS app from the head help hint', () => {
     // Given a panel holding a live code
     const panel = mount(liveCode(null, null))
-    // When the head is read
-    // Then the title names the app and its platform, and the subtitle names the
+
+    // When the head is read without opening help
+    const head = panel.container.querySelector('header') as HTMLElement
+
+    // Then the title stays inline and the beta framing opens from the head hint
     expect(screen.getByText('iOS App 配对')).toBeInstanceOf(HTMLElement)
-    expect(panel.container.textContent).toContain(
-      '用 iOS App（内测）扫描二维码，把 iPhone 连到这台电脑上。配对码只在本机显示。',
-    )
+    expect(head.textContent).not.toContain(zh['subtitle'])
+    fireEvent.click(within(head).getByRole('button', { name: `? ${zh['title']}` }))
+    expect(screen.getByRole('tooltip').textContent).toContain(zh['subtitle'])
+  })
+
+  it('operator keeps the missing-origin warning inline while title help is open', () => {
+    // Given a code minted without a public origin
+    const panel = mount(liveCode(null, null))
+
+    // When the user opens the title help bubble
+    fireEvent.click(screen.getByRole('button', { name: `? ${zh['title']}` }))
+
+    // Then the address warning and its tone remain in the panel body
+    const address = panel.container.querySelector('[data-tone="warning"]') as HTMLElement
+    expect(address.textContent).toContain('没有找到公网地址')
+    expect(address.textContent).toContain(HOST)
+    expect(screen.getByRole('tooltip').textContent).not.toContain('没有找到公网地址')
   })
 
   it('operator in every state is offered the same community invite as a real link', () => {

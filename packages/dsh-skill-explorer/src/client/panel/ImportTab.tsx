@@ -16,6 +16,7 @@ import { useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { SkillApi, type ImportOutcome, type ImportReport, type ImportSourceRequest } from '../api.ts'
 import { bytesToBase64, MAX_IMPORT_ARCHIVE_BYTES } from '../import-source.ts'
 import { tt } from '../panel-helpers.ts'
+import { HelpHint } from '../HelpHint.tsx'
 import css from './panel.module.css'
 
 type ImportMode = 'directory' | 'archive'
@@ -98,14 +99,17 @@ export function ImportTab({ api }: { api: SkillApi }): React.JSX.Element {
   return (
     <div className={css.tabBody}>
       <form className={css.form} onSubmit={(event) => { void submit(event) }}>
-        <label className={css.field}>
-          <span className={css.fieldLabel}>{tt('import.root')}</span>
-          <select className={css.select} value={root} onChange={(event) => { setRoot(event.target.value as 'user' | 'agents' | 'project') }}>
+        <div className={css.field}>
+          <span className={css.labelWithHelp}>
+            <label htmlFor="skill-import-root" className={css.fieldLabel}>{tt('import.root')}</label>
+            <HelpHint content={tt('import.note')} label={`? ${tt('import.root')}`} maxWidth={320} />
+          </span>
+          <select id="skill-import-root" className={css.select} value={root} onChange={(event) => { setRoot(event.target.value as 'user' | 'agents' | 'project') }}>
             <option value="user">{tt('create.root.user')}</option>
             <option value="agents">{tt('create.root.agents')}</option>
             <option value="project">{tt('create.root.project')}</option>
           </select>
-        </label>
+        </div>
         <fieldset className={css.fieldGroup}>
           <legend className={css.fieldLabel}>{tt('import.source')}</legend>
           <div className={css.radioRow}>
@@ -164,7 +168,6 @@ export function ImportTab({ api }: { api: SkillApi }): React.JSX.Element {
             )}
           </div>
         )}
-        <p className={css.note}>{tt('import.note')}</p>
       </form>
     </div>
   )

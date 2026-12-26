@@ -776,12 +776,11 @@
   color: var(--dsw-alias-label-secondary, #57606a);
 }
 
-.autoBasis {
-  font-size: 12px;
-  color: var(--dsw-alias-label-secondary, #57606a);
-  line-height: 1.6;
-  padding-top: 8px;
-  border-top: 1px solid var(--dsw-alias-border-l1, #e1e5ea);
+.labelGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
 

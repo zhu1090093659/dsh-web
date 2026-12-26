@@ -384,10 +384,15 @@
   margin-left: 6px;
 }
 
-.groupHint {
-  font-size: 11px;
-  color: var(--dsw-alias-label-secondary);
-  margin: 0;
+.groupHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.groupHeader .groupToggle {
+  flex: 1;
+  min-width: 0;
 }
 
 .skillRow {
@@ -564,6 +569,13 @@
   display: flex;
   flex-direction: column;
   gap: 5px;
+}
+
+.labelWithHelp {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
 .fieldLabel {

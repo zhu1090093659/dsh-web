@@ -116,6 +116,40 @@ describe('checking every installed plugin', () => {
       expect(document.querySelector('[data-update-error]')?.textContent).toContain('registry unreachable')
     })
   })
+
+  it('user reads the third-party-only rule from the update panel title hint', async () => {
+    // Given a checked list holding one third-party update
+    renderToolbar(face({ checkUpdates: vi.fn(async () => [thirdParty, official]) }))
+
+    // When the update panel opens and the user clicks the title help button
+    fireEvent.click(screen.getByRole('button', { name: t('checkUpdates') }))
+    await waitFor(() => { expect(listedRows()).toEqual(['dsh-usage']) })
+    const panel = document.querySelector('[data-update-panel]') as HTMLElement
+    const helpButton = screen.getByRole('button', { name: `? ${t('updatesPanelTitle')}` })
+
+    // Then the rule stays out of the panel body until its tooltip is opened
+    expect(panel.textContent).not.toContain(t('updatesPanelTitle'))
+    expect(panel.textContent).not.toContain(t('thirdPartyOnly'))
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    fireEvent.click(helpButton)
+    expect(screen.getByRole('tooltip').textContent).toBe(t('thirdPartyOnly'))
+    expect(helpButton.parentElement?.closest('button')).toBeNull()
+  })
+
+  it('user still sees the third-party-only rule hint when the update list is empty', async () => {
+    // Given a checked list with no third-party updates
+    renderToolbar(face({ checkUpdates: vi.fn(async () => [official]) }))
+
+    // When the update panel opens with zero visible rows
+    fireEvent.click(screen.getByRole('button', { name: t('checkUpdates') }))
+    await waitFor(() => { expect(document.querySelector('[data-update-panel]')?.textContent).toContain(t('noUpdates')) })
+    const panel = document.querySelector('[data-update-panel]') as HTMLElement
+
+    // Then the title help still explains the third-party-only scope
+    expect(panel.textContent).not.toContain(t('thirdPartyOnly'))
+    fireEvent.click(screen.getByRole('button', { name: `? ${t('updatesPanelTitle')}` }))
+    expect(screen.getByRole('tooltip').textContent).toBe(t('thirdPartyOnly'))
+  })
 })
 
 describe('updating every third-party plugin', () => {

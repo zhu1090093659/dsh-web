@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { SkillApi } from '../api.ts'
 import { tt } from '../panel-helpers.ts'
+import { HelpHint } from '../HelpHint.tsx'
 import type { PanelController, SkillDraft } from './controller.ts'
 import css from './panel.module.css'
 
@@ -62,14 +63,17 @@ export function CreateTab({ api, controller }: { api: SkillApi; controller: Pane
             <button type="button" className={`${css.linkButton} ${css.bannerAction}`} onClick={reset}>{tt('create.templateClear')}</button>
           </div>
         )}
-        <label className={css.field}>
-          <span className={css.fieldLabel}>{tt('create.root')}</span>
-          <select className={css.select} value={root} onChange={(event) => { setRoot(event.target.value as 'user' | 'agents' | 'project') }}>
+        <div className={css.field}>
+          <span className={css.labelWithHelp}>
+            <label htmlFor="skill-create-root" className={css.fieldLabel}>{tt('create.root')}</label>
+            <HelpHint content={tt('create.note')} label={`? ${tt('create.root')}`} maxWidth={320} />
+          </span>
+          <select id="skill-create-root" className={css.select} value={root} onChange={(event) => { setRoot(event.target.value as 'user' | 'agents' | 'project') }}>
             <option value="user">{tt('create.root.user')}</option>
             <option value="agents">{tt('create.root.agents')}</option>
             <option value="project">{tt('create.root.project')}</option>
           </select>
-        </label>
+        </div>
         <label className={css.field}>
           <span className={css.fieldLabel}>{tt('create.name')}</span>
           <input className={css.input} value={name} placeholder={tt('create.namePlaceholder')} onChange={(event) => { setName(event.target.value) }} />
@@ -88,7 +92,6 @@ export function CreateTab({ api, controller }: { api: SkillApi; controller: Pane
         </label>
         <button type="submit" className={css.primaryButton} disabled={busy}>{tt('create.submit')}</button>
         {feedback !== undefined && <p className={css.banner} data-kind={feedback.kind}>{feedback.text}</p>}
-        <p className={css.note}>{tt('create.note')}</p>
       </form>
     </div>
   )

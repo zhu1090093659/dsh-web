@@ -1,11 +1,16 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
-import { fireEvent, render, waitFor } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import { AutoSettingsPanel } from '../src/client/AutoSettings.tsx'
+import { t as translate } from '../src/client/locales.ts'
 import { ArchiveController } from '../src/client/archive-controller.ts'
 import type { SessionArchiveConfig } from '../src/core/config.ts'
+
+afterEach(() => {
+  cleanup()
+})
 
 const SAVE_FAILED = 'Save failed: the Host did not accept the setting; please retry'
 
@@ -111,5 +116,44 @@ describe('AutoSettingsPanel backfill switch', () => {
     // Then the write goes through the same form channel as the other booleans, for this field only
     await waitFor(() => { expect(form.writes).toEqual([{ field: 'recordManualArchive', value: true }]) })
     expect(container.querySelector('[data-dsh-part="settings-save-failed"]')).toBeNull()
+  })
+
+  it('user reads default-off and basis rules from the title hint instead of inline notes', () => {
+    // Given an auto-maintenance panel with default settings
+    const form = new PrototypeMethodForm({})
+    const { container } = panelFor(form)
+
+    // When the panel renders before its title help is opened
+    const helpButton = screen.getByRole('button', { name: `? ${translate('arch.auto.title')}` })
+
+    // Then the rules do not occupy body rows and the title help carries both
+    expect(container.textContent).toContain(translate('arch.auto.title'))
+    expect(container.textContent).not.toContain(translate('arch.auto.defaultOff'))
+    expect(container.textContent).not.toContain(translate('arch.auto.basis'))
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    fireEvent.click(helpButton)
+    expect(screen.getByRole('tooltip').textContent).toBe(`${translate('arch.auto.defaultOff')}\n\n${translate('arch.auto.basis')}`)
+    expect(helpButton.closest('label')).toBeNull()
+    expect(helpButton.parentElement?.closest('button')).toBeNull()
+    expect(container.textContent).toContain(translate('arch.auto.neverRun'))
+    expect(container.textContent).toContain(translate('arch.auto.days.unit'))
+  })
+
+  it('user reads the manual backfill note from its label hint without toggling the switch', () => {
+    // Given an auto-maintenance panel with manual backfill off
+    const form = new PrototypeMethodForm({ recordManualArchive: false })
+    const { container } = panelFor(form)
+
+    // When the user clicks the help button beside the backfill label
+    const checkbox = screen.getByLabelText(translate('arch.auto.recordManualToggle')) as HTMLInputElement
+    const helpButton = screen.getByRole('button', { name: `? ${translate('arch.auto.recordManualToggle')}` })
+
+    // Then the note opens in a tooltip and neither toggles nor saves the switch
+    expect(container.textContent).not.toContain(translate('arch.auto.recordManualNote'))
+    expect(helpButton.closest('label')).toBeNull()
+    fireEvent.click(helpButton)
+    expect(screen.getByRole('tooltip').textContent).toBe(translate('arch.auto.recordManualNote'))
+    expect(checkbox.checked).toBe(false)
+    expect(form.writes).toEqual([])
   })
 })

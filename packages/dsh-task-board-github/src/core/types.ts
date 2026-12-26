@@ -14,6 +14,28 @@ export interface GitHubPromptAnalysis extends IssueAnalysis {
   generatedAt: number
 }
 
+export type GitHubChecksState = 'pending' | 'success' | 'failure' | null
+
+export type GitHubPullRequestPhase = 'review' | 'merging' | 'settled' | 'ci_failed'
+
+export interface GitHubCheckRunPayload {
+  name: string
+  status: string
+  conclusion?: string | null
+  html_url?: string
+}
+
+export interface GitHubCiFollowUpState {
+  attempts: number
+  sentHeadShas?: string[]
+  lastHeadSha?: string
+  lastAttemptAt?: number
+  exhausted?: boolean
+  stoppedWithoutNewRun?: boolean
+  dismissedHeadSha?: string
+  lastError?: string
+}
+
 export interface GitHubPullRequestMetadata {
   number: number
   url: string
@@ -22,6 +44,11 @@ export interface GitHubPullRequestMetadata {
   headBranch?: string
   baseBranch?: string
   mergedAt?: number
+  headSha?: string
+  checks?: GitHubChecksState
+  checksCompleted?: boolean
+  failedChecks?: string[]
+  phase?: GitHubPullRequestPhase
 }
 
 export interface GitHubRemoteCloseSync {
@@ -53,6 +80,8 @@ export interface GitHubTaskMetadata {
   lastRemoteUpdatedAt?: number
   lastSyncError?: string
   pullRequest?: GitHubPullRequestMetadata
+  needsYou?: boolean
+  ciFollowUp?: GitHubCiFollowUpState
     /** Missing inclusion hides the card without deleting its history. */
   deactivated?: boolean
     /** A mismatched prompt fingerprint means synchronization must preserve the edited prompt. */
@@ -169,6 +198,25 @@ export function isGitHubTaskMetadata(value: unknown): value is GitHubTaskMetadat
 }
 
 /** Repair old, hand-edited, or newer payloads field by field; unknown shapes read as absent. */
+const CHECKS_STATES: readonly GitHubChecksState[] = ['pending', 'success', 'failure']
+const PR_PHASES: readonly GitHubPullRequestPhase[] = ['review', 'merging', 'settled', 'ci_failed']
+
+function normalizeCiFollowUp(value: unknown): GitHubCiFollowUpState | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  const raw = value as Record<string, unknown>
+  const attempts = typeof raw.attempts === 'number' && Number.isInteger(raw.attempts) && raw.attempts >= 0 ? raw.attempts : 0
+  return {
+    attempts,
+    ...(Array.isArray(raw.sentHeadShas) ? { sentHeadShas: raw.sentHeadShas.filter((item): item is string => typeof item === 'string').slice(0, 3) } : {}),
+    ...(typeof raw.lastHeadSha === 'string' && raw.lastHeadSha !== '' ? { lastHeadSha: raw.lastHeadSha } : {}),
+    ...(typeof raw.lastAttemptAt === 'number' && Number.isFinite(raw.lastAttemptAt) ? { lastAttemptAt: raw.lastAttemptAt } : {}),
+    ...(raw.exhausted === true ? { exhausted: true } : {}),
+    ...(raw.stoppedWithoutNewRun === true ? { stoppedWithoutNewRun: true } : {}),
+    ...(typeof raw.dismissedHeadSha === 'string' && raw.dismissedHeadSha !== '' ? { dismissedHeadSha: raw.dismissedHeadSha } : {}),
+    ...(typeof raw.lastError === 'string' && raw.lastError !== '' ? { lastError: raw.lastError } : {}),
+  }
+}
+
 function normalizeRemoteClose(value: unknown): GitHubTaskMetadata['remoteClose'] {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
   const candidate = value as Record<string, unknown>
@@ -199,6 +247,17 @@ export function normalizeGitHubMetadata(value: unknown): GitHubTaskMetadata | un
       ...(typeof gh.pullRequest.headBranch === 'string' && gh.pullRequest.headBranch !== '' ? { headBranch: gh.pullRequest.headBranch } : {}),
       ...(typeof gh.pullRequest.baseBranch === 'string' && gh.pullRequest.baseBranch !== '' ? { baseBranch: gh.pullRequest.baseBranch } : {}),
       ...(typeof gh.pullRequest.mergedAt === 'number' && Number.isFinite(gh.pullRequest.mergedAt) ? { mergedAt: gh.pullRequest.mergedAt } : {}),
+      ...(typeof gh.pullRequest.headSha === 'string' && gh.pullRequest.headSha !== '' ? { headSha: gh.pullRequest.headSha } : {}),
+      ...(gh.pullRequest.checks === null || (typeof gh.pullRequest.checks === 'string' && (CHECKS_STATES as readonly string[]).includes(gh.pullRequest.checks))
+        ? { checks: gh.pullRequest.checks as GitHubChecksState }
+        : {}),
+      ...(typeof gh.pullRequest.checksCompleted === 'boolean' ? { checksCompleted: gh.pullRequest.checksCompleted } : {}),
+      ...(Array.isArray(gh.pullRequest.failedChecks) && gh.pullRequest.failedChecks.every(entry => typeof entry === 'string')
+        ? { failedChecks: [...gh.pullRequest.failedChecks] }
+        : {}),
+      ...(typeof gh.pullRequest.phase === 'string' && (PR_PHASES as readonly string[]).includes(gh.pullRequest.phase)
+        ? { phase: gh.pullRequest.phase as GitHubPullRequestPhase }
+        : {}),
     }
   }
 
@@ -221,6 +280,8 @@ export function normalizeGitHubMetadata(value: unknown): GitHubTaskMetadata | un
     ...(typeof gh.lastRemoteUpdatedAt === 'number' && Number.isFinite(gh.lastRemoteUpdatedAt) ? { lastRemoteUpdatedAt: gh.lastRemoteUpdatedAt } : {}),
     ...(typeof gh.lastSyncError === 'string' && gh.lastSyncError !== '' ? { lastSyncError: gh.lastSyncError } : {}),
     ...(pullRequest !== undefined ? { pullRequest } : {}),
+    ...(gh.needsYou === true ? { needsYou: true } : {}),
+    ...(normalizeCiFollowUp(gh.ciFollowUp) !== undefined ? { ciFollowUp: normalizeCiFollowUp(gh.ciFollowUp) } : {}),
     ...(gh.deactivated === true ? { deactivated: true } : {}),
     ...(typeof gh.promptHash === 'string' && gh.promptHash !== '' ? { promptHash: gh.promptHash } : {}),
     ...(analysis !== undefined ? { analysis } : {}),
@@ -270,8 +331,9 @@ export interface GitHubPullRequestPayload {
   html_url: string
   state: 'open' | 'closed'
   draft?: boolean
+  auto_merge?: unknown
   merged?: boolean
   merged_at?: string | null
-  head: { ref: string }
+  head: { ref: string; sha?: string }
   base: { ref: string }
 }

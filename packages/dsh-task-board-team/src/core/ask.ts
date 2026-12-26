@@ -87,7 +87,7 @@ export interface CreateUnifiedAskInput {
   readonly questions: readonly UnifiedAskQuestionInput[]
 }
 
-const OPTION_KINDS: readonly AskOptionKind[] = ['allow_once', 'allow_always', 'deny', 'text']
+const OPTION_KINDS = new Set<string>(['allow_once', 'allow_always', 'deny', 'text'])
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -115,7 +115,7 @@ export function createUnifiedAsk(input: CreateUnifiedAskInput): UnifiedAsk {
       .map((option: UnifiedAskOption) => ({
         label: option.label,
         ...(option.description !== undefined && option.description.trim() !== '' ? { description: option.description } : {}),
-        ...(option.kind !== undefined && OPTION_KINDS.includes(option.kind) ? { kind: option.kind } : {}),
+        ...(option.kind !== undefined && OPTION_KINDS.has(option.kind) ? { kind: option.kind } : {}),
         ...(option.checked === true ? { checked: true as const } : {}),
       }))
     const rawId = (item.id ?? '').trim()

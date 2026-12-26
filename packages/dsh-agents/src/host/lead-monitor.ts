@@ -253,8 +253,9 @@ export class LeadReportMonitor {
       else request.signal.addEventListener('abort', onAbort, { once: true })
     }
 
-    Promise.resolve().then(() => next()).then(
-      (answer) => {
+    void (async (): Promise<void> => {
+      try {
+        const answer = await next()
         finish('answered', () => {
           deferred.resolve({ answers: answer.answers.map(item => ({
             id: item.id,
@@ -262,11 +263,10 @@ export class LeadReportMonitor {
             ...(item.custom === undefined ? {} : { custom: item.custom }),
           })) })
         })
-      },
-      (error: unknown) => {
+      } catch (error) {
         finish('withdrawn', () => { deferred.reject(error) })
-      },
-    )
+      }
+    })()
 
     return deferred.promise.finally(() => {
       request.signal?.removeEventListener('abort', onAbort)
@@ -394,8 +394,9 @@ export class LeadReportMonitor {
 
   #resolveLeadSessionId(parentSessionId: string): string {
     const agents = this.#options.agents()
+    if (agents === undefined) return parentSessionId
     let current = parentSessionId
-    for (let hop = 0; hop < MAX_PARENT_HOPS && agents !== undefined; hop += 1) {
+    for (let hop = 0; hop < MAX_PARENT_HOPS; hop += 1) {
       const agent = agents.get(current)
       const parent = agent?.session.header.parentSession
       if (parent === undefined || String(parent) === '') break

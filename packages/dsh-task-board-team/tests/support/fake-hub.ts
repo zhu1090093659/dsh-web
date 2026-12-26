@@ -391,7 +391,7 @@ export class FakeHub {
       ask_version: question.askVersion,
       answer,
       responder_member_id: 'mem_reviewer',
-      ...(eventExtra ?? {}),
+      ...eventExtra,
     })
   }
 

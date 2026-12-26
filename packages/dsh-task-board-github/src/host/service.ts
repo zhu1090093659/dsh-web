@@ -30,6 +30,7 @@ import { isPromptEdited, issueSourceHash, type IssuePromptSource } from '../core
 import { workspaceIdForRepository, type WorkspaceMatchCandidate } from '../core/workspace-match.ts'
 import { IssueAnalysisError, splitModelRoute, type AnalysisRoute, type IssueAnalyzer } from './analysis.ts'
 import { GitHubApiClient, proxyClientOptions } from './client.ts'
+import { buildCiFailureFollowUpMessage, planCiFollowUp, resolvePullRequestCiProjection, summarizeChecks } from '../core/ci.ts'
 import type { ProxyConfiguration } from './proxy.ts'
 
 export interface AnalysisRequest {
@@ -102,6 +103,7 @@ export class GitHubSyncService {
   private readonly analyzer: IssueAnalyzer | undefined
   private readonly defaultModel: (() => Promise<string | undefined>) | undefined
   private readonly analyses = new Map<string, { controller: AbortController; done: Promise<void> }>()
+  private readonly ciInFlight = new Set<string>()
 
   constructor(options: GitHubSyncServiceOptions) {
     this.host = options.host
@@ -589,6 +591,7 @@ export class GitHubSyncService {
     const now = this.now()
     const errors: string[] = []
     let synced = 0
+    const checkedPullTaskIds = new Set<string>()
         // Resolve `@me` once per pass so every inclusion decision compares the same login.
     const effective = await this.effectiveConfig(config)
 
@@ -614,9 +617,11 @@ export class GitHubSyncService {
           if (existing !== undefined) {
             let updated = reconcileIssueWithTask(existing, issue, now, effective)
             if (this.metadataOf(updated)?.pullRequest !== undefined) {
+              checkedPullTaskIds.add(updated.id)
               updated = await this.checkPullRequestStatus(updated, effective)
             }
             this.applyRecord(updated, existing)
+            await this.maybeRunCiFollowUp(updated.id)
             synced += 1
           } else {
             const newTask = materializeTaskFromIssue(issue, crypto.randomUUID(), now, effective)
@@ -626,9 +631,11 @@ export class GitHubSyncService {
         } else if (existing !== undefined) {
           let updated = reconcileIssueWithTask(existing, issue, now, effective)
           if (this.metadataOf(updated)?.pullRequest !== undefined) {
+            checkedPullTaskIds.add(updated.id)
             updated = await this.checkPullRequestStatus(updated, effective)
           }
           this.applyRecord(updated, existing)
+          await this.maybeRunCiFollowUp(updated.id)
           synced += 1
         }
       }
@@ -655,6 +662,16 @@ export class GitHubSyncService {
           }
         }
       }
+
+      for (const task of this.host.tasks.list()) {
+        if (checkedPullTaskIds.has(task.id) || task.archivedAt !== undefined) continue
+        const gh = this.metadataOf(task)
+        if (gh === undefined || gh.pullRequest?.state !== 'open') continue
+        if (gh.owner.toLowerCase() !== effective.owner.toLowerCase() || gh.repository.toLowerCase() !== effective.repository.toLowerCase()) continue
+        const updated = await this.checkPullRequestStatus(task, effective)
+        this.applyRecord(updated, task)
+        await this.maybeRunCiFollowUp(task.id)
+      }
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error)
       errors.push(msg)
@@ -680,7 +697,7 @@ export class GitHubSyncService {
     if (task === undefined || metadata === undefined) {
       return { ok: false, error: 'task is not linked to GitHub' }
     }
-    if (task.status === 'done') return { ok: true, task }
+    if (task.status === 'done' && metadata.pullRequest?.state !== 'open') return { ok: true, task }
     const config = this.findRepoConfig(metadata.owner, metadata.repository)
     if (config === undefined) {
       return { ok: false, error: `repository ${metadata.owner}/${metadata.repository} is not configured` }
@@ -694,10 +711,12 @@ export class GitHubSyncService {
     try {
       const issue = await this.client.getIssue(effective.owner, effective.repository, metadata.issueNumber)
       let updated = reconcileIssueWithTask(task, issue, now, effective)
+      if (task.status === 'done') updated = { ...updated, status: 'done' }
       if (this.metadataOf(updated)?.pullRequest !== undefined) {
         updated = await this.checkPullRequestStatus(updated, effective)
       }
       this.applyRecord(updated, task)
+      await this.maybeRunCiFollowUp(task.id)
       return { ok: true, task: this.host.tasks.get(taskId) }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
@@ -918,6 +937,7 @@ export class GitHubSyncService {
       lastSyncError: undefined,
     })
 
+    await this.refreshPullRequestChecks(task.id, config)
     return pullRequest
   }
 
@@ -968,6 +988,7 @@ export class GitHubSyncService {
       lastSyncError: undefined,
     })
 
+    await this.refreshPullRequestChecks(task.id, config)
     return pullRequest
   }
 
@@ -992,6 +1013,8 @@ export class GitHubSyncService {
           ...currentPr,
           state: 'merged',
           mergedAt: Number.isFinite(mergedAt) ? mergedAt : now,
+          phase: 'settled',
+          checks: currentPr.checks ?? null,
         }
 
         const labelsToRemove = new Set([config.prPhaseLabel])
@@ -1027,6 +1050,8 @@ export class GitHubSyncService {
               remoteState: nextRemoteState,
               remoteLabels: nextLabels,
               pullRequest: updatedPr,
+              needsYou: undefined,
+              ciFollowUp: undefined,
               lastSyncedAt: now,
               lastSyncError: undefined,
             },
@@ -1034,7 +1059,7 @@ export class GitHubSyncService {
         }
       } else if (isClosed) {
                 // A pull request closed without merge must not close its issue.
-        const updatedPr: GitHubPullRequestMetadata = { ...currentPr, state: 'closed' }
+        const updatedPr: GitHubPullRequestMetadata = { ...currentPr, state: 'closed', phase: 'settled' }
         try {
           await this.client.removeIssueLabel(config.owner, config.repository, gh.issueNumber, config.prPhaseLabel)
         } catch {
@@ -1049,17 +1074,145 @@ export class GitHubSyncService {
               ...gh,
               remoteLabels: nextLabels,
               pullRequest: updatedPr,
+              needsYou: undefined,
+              ciFollowUp: undefined,
               lastSyncedAt: now,
               lastSyncError: undefined,
             },
           },
         }
       }
+      return await this.applyOpenPrCi(task, gh, currentPr, pr, now)
     } catch {
       // non-fatal on PR check
     }
 
     return task
+  }
+
+  private async applyOpenPrCi(
+    task: TaskRecord,
+    gh: GitHubTaskMetadata,
+    currentPr: GitHubPullRequestMetadata,
+    pr: Awaited<ReturnType<GitHubApiClient['getPullRequest']>>,
+    now: number,
+  ): Promise<TaskRecord> {
+    const headSha = typeof pr.head.sha === 'string' && pr.head.sha !== ''
+      ? pr.head.sha
+      : (currentPr.headSha ?? '')
+    const ref = headSha !== '' ? headSha : pr.head.ref
+    const [runs, combined] = await Promise.all([
+      this.client.listCheckRuns(gh.owner, gh.repository, ref),
+      this.client.getCombinedStatus(gh.owner, gh.repository, ref),
+    ])
+    const summary = summarizeChecks({ runs, statusState: combined.state })
+    const projection = resolvePullRequestCiProjection({
+      state: 'open',
+      ...(pr.draft === undefined && currentPr.draft === undefined ? {} : { draft: pr.draft ?? currentPr.draft }),
+      autoMerge: pr.auto_merge !== undefined && pr.auto_merge !== null,
+      checks: summary.checks,
+      ...(headSha === '' ? {} : { headSha }),
+      ...(currentPr.phase === undefined ? {} : { previousPhase: currentPr.phase }),
+      ...(gh.needsYou === undefined ? {} : { previousNeedsYou: gh.needsYou }),
+      ...(gh.ciFollowUp === undefined ? {} : { previousFollowUp: gh.ciFollowUp }),
+    })
+    const failedLabels = summary.failed.map(item => `${item.name} (${item.conclusion})`)
+    const updatedPr: GitHubPullRequestMetadata = {
+      ...currentPr,
+      state: 'open',
+      checks: summary.checks,
+      checksCompleted: summary.allCompleted,
+      ...(pr.draft === undefined ? {} : { draft: pr.draft }),
+      ...(headSha === '' ? {} : { headSha }),
+      ...(failedLabels.length === 0 ? {} : { failedChecks: failedLabels }),
+      ...(projection.phase === undefined ? {} : { phase: projection.phase }),
+    }
+    return {
+      ...task,
+      integrations: {
+        ...task.integrations,
+        github: {
+          ...gh,
+          pullRequest: updatedPr,
+          needsYou: projection.needsYou,
+          ciFollowUp: projection.ciFollowUp,
+          lastSyncedAt: now,
+          lastSyncError: undefined,
+        },
+      },
+    }
+  }
+
+  private async maybeRunCiFollowUp(taskId: string): Promise<void> {
+    const task = this.host.tasks.get(taskId)
+    const gh = this.metadataOf(task)
+    const pr = gh?.pullRequest
+    if (task === undefined || gh === undefined || pr === undefined || pr.state !== 'open') return
+    const deliver = this.host.sessions?.followUp
+    const plan = planCiFollowUp({
+      ...(pr.phase === undefined ? {} : { phase: pr.phase }),
+      checks: pr.checks ?? null,
+      allCompleted: pr.checksCompleted === true,
+      ...(pr.headSha === undefined ? {} : { headSha: pr.headSha }),
+      ...(gh.ciFollowUp === undefined ? {} : { followUp: gh.ciFollowUp }),
+      deliveryAvailable: typeof deliver === 'function',
+    })
+    if (plan.kind === 'none') return
+    if (plan.kind === 'update') {
+      this.writePayload(taskId, { ciFollowUp: plan.followUp })
+      return
+    }
+    if (this.ciInFlight.has(taskId) || deliver === undefined) return
+    this.ciInFlight.add(taskId)
+    const text = buildCiFailureFollowUpMessage({
+      prNumber: pr.number,
+      prUrl: pr.url,
+      ...(pr.headBranch === undefined ? {} : { headBranch: pr.headBranch }),
+      headSha: pr.headSha ?? '',
+      failedChecks: pr.failedChecks ?? [],
+      attempt: plan.attempt,
+    })
+    try {
+      await deliver.call(this.host.sessions, taskId, text)
+      this.writePayload(taskId, { ciFollowUp: { ...plan.followUp, lastAttemptAt: this.now() } })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      this.writePayload(taskId, {
+        ciFollowUp: {
+          ...(gh.ciFollowUp ?? { attempts: 0 }),
+          lastError: message,
+        },
+      })
+    } finally {
+      this.ciInFlight.delete(taskId)
+    }
+  }
+
+  private async refreshPullRequestChecks(taskId: string, config: ResolvedGitHubRepoConfig): Promise<void> {
+    try {
+      const current = this.host.tasks.get(taskId)
+      if (current === undefined || this.metadataOf(current)?.pullRequest === undefined) return
+      const updated = await this.checkPullRequestStatus(current, config)
+      this.applyRecord(updated, current)
+      await this.maybeRunCiFollowUp(taskId)
+    } catch {
+      // CI follow-up is best-effort and never breaks linking or synchronization.
+    }
+  }
+
+  dismissNeedsYou(taskId: string): void {
+    const task = this.host.tasks.get(taskId)
+    const gh = this.metadataOf(task)
+    if (task === undefined || gh === undefined) return
+    const headSha = gh.pullRequest?.headSha
+    const currentFollow = gh.ciFollowUp ?? { attempts: 0 }
+    this.writePayload(taskId, {
+      needsYou: undefined,
+      ciFollowUp: {
+        ...currentFollow,
+        ...(headSha === undefined ? {} : { dismissedHeadSha: headSha }),
+      },
+    })
   }
 
   listTasks(filter: { owner?: string; repository?: string; state?: 'open' | 'closed' | 'all'; hasPr?: boolean } = {}): TaskRecord[] {

@@ -2,6 +2,7 @@
 
 export const ru: Record<string, string> = {
   'card.openIssue': 'Открыть {reference} на GitHub',
+  'card.needsYou': 'Нужно решение',
   'common.cancel': 'Отмена',
   'detail.baseBranch': 'Целевая ветка (Base)',
   'detail.createPr': 'Создать PR',

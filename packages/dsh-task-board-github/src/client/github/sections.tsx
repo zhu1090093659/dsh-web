@@ -347,19 +347,25 @@ export function GitHubCardDecoration({ task }: { task: TaskRecord }) {
   const reference = `${metadata.owner}/${metadata.repository}#${String(metadata.issueNumber)}`
   const href = safeIssueHref(metadata.issueUrl)
   const label = `#${String(metadata.issueNumber)}`
-  if (href === undefined) {
-    return <span className={css.cardSchedule} data-dsh-part="github-badge" title={reference}>{label}</span>
-  }
+  const badge = href === undefined
+    ? <span className={css.cardSchedule} data-dsh-part="github-badge" title={reference}>{label}</span>
+    : (
+        <a
+          className={`${css.cardSchedule} ${css.cardLink}`}
+          data-dsh-part="github-badge"
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={t('card.openIssue', { reference })}
+        >
+          {label}
+        </a>
+      )
+  if (metadata.needsYou !== true) return badge
   return (
-    <a
-      className={`${css.cardSchedule} ${css.cardLink}`}
-      data-dsh-part="github-badge"
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      title={t('card.openIssue', { reference })}
-    >
-      {label}
-    </a>
+    <>
+      {badge}
+      <span className={css.cardSchedule} data-dsh-part="github-badge">{t('card.needsYou')}</span>
+    </>
   )
 }

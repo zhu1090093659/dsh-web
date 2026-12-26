@@ -180,6 +180,10 @@ export class FakeBoard {
     }
   }
 
+  readonly followUps: Array<{ taskId: string, text: string }> = []
+  followUpError: Error | undefined
+  supportsFollowUp = true
+
   private capabilities(entry: Admitted): TaskBoardExtensionHost {
     const id = entry.extension.id
     const subscribe = (kind: keyof TaskBoardEventFace, callback: (event: never) => void): (() => void) => {
@@ -187,7 +191,7 @@ export class FakeBoard {
       entry.subscriptions[kind].add(callback)
       return () => { entry.subscriptions[kind].delete(callback) }
     }
-    return {
+    const face: TaskBoardExtensionHost = {
       tasks: {
         list: () => [...this.records.values()],
         get: taskId => this.records.get(taskId),
@@ -216,6 +220,15 @@ export class FakeBoard {
       },
       registerTool: definition => this.registerTool(entry, definition),
     }
+    if (this.supportsFollowUp) {
+      face.sessions = {
+        followUp: async (taskId, text) => {
+          if (this.followUpError !== undefined) throw this.followUpError
+          this.followUps.push({ taskId, text })
+        },
+      }
+    }
+    return face
   }
 
   private createTask(

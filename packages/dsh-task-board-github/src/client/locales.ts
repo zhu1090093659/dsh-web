@@ -83,6 +83,7 @@ export const zh = {
   'summary.notRunning': '扩展当前未运行：打开开关后才会显示同步状态。',
 
   'card.openIssue': '在 GitHub 打开 {reference}',
+  'card.needsYou': '需要你处理',
   'detail.title': 'GitHub Issue',
   'detail.state.open': '开启',
   'detail.state.closed': '已关闭',
@@ -221,6 +222,7 @@ export const en: Record<keyof typeof zh, string> = {
   'summary.notRunning': 'The extension is not running: its sync status appears once the switch is on.',
 
   'card.openIssue': 'Open {reference} on GitHub',
+  'card.needsYou': 'Needs you',
   'detail.title': 'GitHub Issue',
   'detail.state.open': 'Open',
   'detail.state.closed': 'Closed',

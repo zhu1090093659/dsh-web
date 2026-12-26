@@ -6,6 +6,7 @@ import {
   clampDateKeyRange,
   collectModelBreakdown,
   isValidWindowRange,
+  mergeDayViews,
   MAX_WINDOW_DAYS,
   parseAutoRefreshSec,
   parseBreakdownSort,
@@ -28,8 +29,8 @@ import {
   type BreakdownSort,
   type PeriodSelection,
 } from '../src/core/period.ts'
-import { totalTokens } from '../src/core/ledger.ts'
-import { emptyTotals, type PlanWindowView, type UsageOverviewView, type UsageProviderSummary, type UsageTokenTotals, type UsageWindowView } from '../src/core/types.ts'
+import { SUMMARY_MODEL_CAP, totalTokens } from '../src/core/ledger.ts'
+import { emptyTotals, type PlanWindowView, type UsageDayView, type UsageOverviewView, type UsageProviderSummary, type UsageTokenTotals, type UsageWindowView } from '../src/core/types.ts'
 import { apply as applyClient, type UsageSectionFace } from '../src/client/index.ts'
 
 const TODAY = '2026-08-29'
@@ -377,6 +378,30 @@ afterEach(() => {
   document.querySelectorAll('[data-dsh-usage-foot-card]').forEach((node) => node.remove())
 })
 
+describe('mergeDayViews aggregation', () => {
+  it('user merging day views sums providers and models without mutating inputs and caps models deterministically', () => {
+    // Given two day views sharing a provider and model with extra model keys beyond the cap
+    const sharedModels = Array.from({ length: SUMMARY_MODEL_CAP + 2 }, (_, i) => ({ model: 'm-' + i, totals: totalsOf({ inputTokens: i + 1, calls: 1 }) }))
+    const d1: UsageDayView = { date: '2026-08-27', totals: totalsOf({ inputTokens: 10, calls: 1 }), providers: [{ provider: 'p1', totals: totalsOf({ inputTokens: 10, calls: 1 }), models: sharedModels }] }
+    const d2: UsageDayView = { date: '2026-08-28', totals: totalsOf({ inputTokens: 30, calls: 3 }), providers: [
+      { provider: 'p2', totals: totalsOf({ inputTokens: 20, calls: 2 }), models: [{ model: 'm-0', totals: totalsOf({ inputTokens: 20, calls: 2 }) }] },
+      { provider: 'p1', totals: totalsOf({ inputTokens: 10, calls: 1 }), models: [{ model: 'm-0', totals: totalsOf({ inputTokens: 10, calls: 1 }) }] },
+    ] }
+    const before = JSON.stringify([d1, d2])
+    // When merging the two day views
+    const merged = mergeDayViews([d1, d2])
+    // Then totals sum all fields, providers sort by token volume and m-0 sums across days without mutating fixtures
+    expect(merged.totals).toEqual(totalsOf({ inputTokens: 40, calls: 4 }))
+    expect(merged.providers.map((p) => p.provider)).toEqual(['p1', 'p2'])
+    expect(merged.providers[0]?.totals.inputTokens).toBe(20)
+    expect(merged.providers[0]?.models).toHaveLength(SUMMARY_MODEL_CAP)
+    expect(merged.providers[0]?.models.find((m) => m.model === 'm-0')?.totals.inputTokens).toBe(11)
+    expect(merged.providers[1]?.models[0]?.model).toBe('m-0')
+    expect(merged.providers[1]?.models[0]?.totals.inputTokens).toBe(20)
+    expect(JSON.stringify([d1, d2])).toBe(before)
+  })
+})
+
 describe('client overview window loading and async refresh', () => {
   it('user loadWindow returns server usage.window directly without extra day or Kimi status requests', async () => {
     // Given an upgraded host answering overview?from&to with a populated usage.window
@@ -405,81 +430,87 @@ describe('client overview window loading and async refresh', () => {
     }
   })
 
-  it('user loadWindow on a legacy host zero-fills missing calendar days and applies providers fallbacks', async () => {
-    // Given a legacy overview without usage.window and with a gap on 2026-08-28
+  it('user loadWindow on a legacy host merges exact per-day providers with zero-filled missing days and caches past days', async () => {
+    // Given a legacy overview without usage.window whose today totals are provided live and past days via /day
     const todayTotals = totalsOf({ inputTokens: 50, outputTokens: 10, calls: 5, cost: 0.25 })
     const firstDayTotals = totalsOf({ inputTokens: 100, outputTokens: 20, cacheReadTokens: 30, reasoningTokens: 5, calls: 2, cost: 0.5 })
-    const todayProvider = providerOf('today-p', { inputTokens: 50, calls: 5 })
-    const rangeProvider = providerOf('range-p', { inputTokens: 999, calls: 99 })
-    const allProvider = providerOf('all-p', { inputTokens: 888, calls: 88 })
-    const snapshot = clientOverview({
-      today: { date: TODAY, totals: todayTotals, providers: [todayProvider] },
-      days: [{ date: '2026-08-27', totals: firstDayTotals }, { date: TODAY, totals: todayTotals }],
-      range: { from: '2026-08-20', to: TODAY, totals: totalsOf(), providers: [rangeProvider] },
-      all: { from: '2026-08-01', to: TODAY, totals: totalsOf(), providers: [allProvider] },
-    })
-    const dayProvider = providerOf('day-p', { inputTokens: 7, calls: 1 })
-    const urls: string[] = []
+    const todayProvider = providerOf('today-p', todayTotals, [{ model: 'm-today', totals: todayTotals }])
+    const firstProvider = providerOf('p-27', firstDayTotals, [{ model: 'm-a', totals: firstDayTotals }])
+    const snapshot = clientOverview({ today: { date: TODAY, totals: todayTotals, providers: [todayProvider] } })
+    const dayMap: Record<string, UsageDayView> = {
+      '2026-08-27': { date: '2026-08-27', totals: firstDayTotals, providers: [firstProvider] },
+      '2026-08-28': { date: '2026-08-28', totals: emptyTotals(), providers: [] },
+    }
+    const dayUrls: string[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
       const url = String(input)
-      urls.push(url)
       if (url.startsWith('api/dsh-usage/day')) {
-        return jsonResponse({ ok: true, day: { date: '2026-08-28', totals: emptyTotals(), providers: [dayProvider] } })
+        dayUrls.push(url)
+        const date = new URL(url, 'http://127.0.0.1').searchParams.get('date') ?? ''
+        return jsonResponse({ ok: true, day: dayMap[date] ?? { date, totals: emptyTotals(), providers: [] } })
       }
       return jsonResponse(snapshot)
     }))
     const mounted = mountClientFace()
     try {
-      // When loading a multi-day gap range, exact range/all spans, today, and another single day
+      // When loading a gap range and today separately and then repeating the gap range
       const gap = await mounted.face.loadWindow({ from: '2026-08-27', to: TODAY })
-      const exactRange = await mounted.face.loadWindow({ from: '2026-08-20', to: TODAY })
-      const exactAll = await mounted.face.loadWindow({ from: '2026-08-01', to: TODAY })
       const todayOnly = await mounted.face.loadWindow({ from: TODAY, to: TODAY })
-      const otherDay = await mounted.face.loadWindow({ from: '2026-08-28', to: '2026-08-28' })
-      // Then daily series fill empty calendar days, sum totals via addition, and pick providers by documented precedence
+      const again = await mounted.face.loadWindow({ from: '2026-08-27', to: TODAY })
+      // Then daily and providers match exact per-day sums, zero-fill blank days, never fetch today via /day, and reuse cached past days
       expect(gap.daily.map((row) => row.date)).toEqual(['2026-08-27', '2026-08-28', TODAY])
       expect(gap.daily[1]?.totals).toEqual(emptyTotals())
       expect(gap.totals).toEqual(totalsOf({ inputTokens: 150, outputTokens: 30, cacheReadTokens: 30, reasoningTokens: 5, calls: 7, cost: 0.75 }))
-      expect(gap.providers).toEqual([rangeProvider])
-      expect(exactRange.providers).toEqual([rangeProvider])
-      expect(exactAll.providers).toEqual([allProvider])
-      expect(exactAll.daily).toHaveLength(29)
+      expect(gap.providers.map((row) => row.provider)).toEqual(['p-27', 'today-p'])
+      expect(gap.providers[0]?.models[0]?.model).toBe('m-a')
+      expect(again).toEqual(gap)
       expect(todayOnly.providers).toEqual([todayProvider])
-      expect(otherDay.providers).toEqual([dayProvider])
-      expect(urls).toContain('api/dsh-usage/day?date=2026-08-28')
-      expect(urls.filter((url) => url.includes('kimi-code'))).toEqual([])
+      expect(dayUrls.filter((u) => u.includes('date=' + TODAY))).toEqual([])
+      expect(new Set(dayUrls).size).toBe(dayUrls.length)
+      expect(dayUrls.length).toBe(2)
+      expect(dayUrls.some((u) => u.includes('date=2026-08-27'))).toBe(true)
+      expect(dayUrls.some((u) => u.includes('date=2026-08-28'))).toBe(true)
     } finally {
       mounted.dispose()
     }
   })
 
-  it('user loadWindow on a legacy host without range falls back to empty providers for cross-segment windows', async () => {
-    // Given a legacy overview that omits usage.range and usage.all
+  it('user loadWindow on a legacy host with empty past days produces empty providers and three-day calendar', async () => {
+    // Given a legacy overview whose past days have no recorded usage
     const snapshot = clientOverview()
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(snapshot)))
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+      const url = String(input)
+      if (url.startsWith('api/dsh-usage/day')) {
+        const date = new URL(url, 'http://127.0.0.1').searchParams.get('date') ?? ''
+        return jsonResponse({ ok: true, day: { date, totals: emptyTotals(), providers: [] } })
+      }
+      return jsonResponse(snapshot)
+    }))
     const mounted = mountClientFace()
     try {
-      // When requesting a multi-day window that matches neither single-day nor exact summaries
+      // When requesting a three-day custom window
       const window = await mounted.face.loadWindow({ from: '2026-08-01', to: '2026-08-03' })
-      // Then providers fall back to an empty list and daily still spans three calendar days
+      // Then providers are empty, totals are zero and daily spans three calendar days
       expect(window.providers).toEqual([])
+      expect(window.totals).toEqual(emptyTotals())
       expect(window.daily).toHaveLength(3)
     } finally {
       mounted.dispose()
     }
   })
 
-  it('user concurrent loadWindow calls with different ranges never share one single-flight response', async () => {
-    // Given a legacy host whose overview response serves any window from days plus today
-    const urls: string[] = []
+  it('user concurrent loadWindow calls with different ranges never cross-contaminate results', async () => {
+    // Given a legacy host answering overview without window and /day with fixed per-day totals
     const dayTotals = totalsOf({ inputTokens: 11, calls: 1 })
+    const snapshot = clientOverview({ today: { date: TODAY, totals: totalsOf({ inputTokens: 77, calls: 3 }), providers: [] } })
     vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
       const url = String(input)
-      urls.push(url)
-      return jsonResponse(clientOverview({
-        today: { date: TODAY, totals: emptyTotals(), providers: [] },
-        days: [{ date: '2026-08-28', totals: dayTotals }],
-      }))
+      if (url.startsWith('api/dsh-usage/day')) {
+        const date = new URL(url, 'http://127.0.0.1').searchParams.get('date') ?? ''
+        const t = date === '2026-08-28' ? dayTotals : emptyTotals()
+        return jsonResponse({ ok: true, day: { date, totals: t, providers: [] } })
+      }
+      return jsonResponse(snapshot)
     }))
     const mounted = mountClientFace()
     try {
@@ -488,12 +519,11 @@ describe('client overview window loading and async refresh', () => {
         mounted.face.loadWindow({ from: '2026-08-27', to: '2026-08-28' }),
         mounted.face.loadWindow({ from: TODAY, to: TODAY }),
       ])
-      // Then each resolves its own range from independent requests
+      // Then each resolves its own exact totals from its requested range without sharing responses
       expect([a.from, a.to]).toEqual(['2026-08-27', '2026-08-28'])
       expect(a.totals.inputTokens).toBe(11)
       expect([b.from, b.to]).toEqual([TODAY, TODAY])
-      expect(b.totals.inputTokens).toBe(0)
-      expect([...urls].sort()).toEqual(['api/dsh-usage/overview?from=2026-08-27&to=2026-08-28', 'api/dsh-usage/overview?from=2026-08-29&to=2026-08-29'])
+      expect(b.totals.inputTokens).toBe(77)
     } finally {
       mounted.dispose()
     }

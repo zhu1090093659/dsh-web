@@ -16,8 +16,8 @@ import { NS, en, zh } from './locales.ts'
 import { installUsageSection, openIntegratedUsageSettings } from './section-integration.ts'
 import { createServedEntryForm } from './settings-entry-form.ts'
 import { UsageSettingsCardController } from './usage-settings-card.ts'
-import { addTotals, emptyTotals, type UsageDayResponse, type UsageDayView, type UsageOverviewView, type UsageProviderSummary, type UsageTokenTotals, type UsageWindowView } from '../core/types.ts'
-import { calendarDateKeys, clampDateKeyRange, MAX_WINDOW_DAYS } from '../core/period.ts'
+import type { UsageDayResponse, UsageDayView, UsageOverviewView, UsageWindowView } from '../core/types.ts'
+import { calendarDateKeys, clampDateKeyRange, MAX_WINDOW_DAYS, mergeDayViews } from '../core/period.ts'
 import { singleFlight } from './visible-polling.ts'
 import { mergeKimiCodeSubscription, type KimiCodeStatusResponse } from './kimi-code.ts'
 
@@ -25,7 +25,7 @@ import { mergeKimiCodeSubscription, type KimiCodeStatusResponse } from './kimi-c
 interface UsageHttpApi {
   overview(): Promise<UsageOverviewView>
 
-  day(date: string): Promise<UsageDayView>
+  day(date: string, signal?: AbortSignal): Promise<UsageDayView>
   refresh(): Promise<UsageOverviewView>
 }
 
@@ -50,31 +50,51 @@ const requestOverview = singleFlight(async () => await withKimiCodeSubscription(
 const usageApi: UsageHttpApi = {
 
   overview: requestOverview,
-  day: async (date: string) => (await usageFetch<UsageDayResponse>('api/dsh-usage/day?date=' + encodeURIComponent(date), 'GET')).day,
+  day: async (date: string, signal?: AbortSignal) => (await usageFetch<UsageDayResponse>('api/dsh-usage/day?date=' + encodeURIComponent(date), 'GET', signal)).day,
   refresh: async () => await withKimiCodeSubscription(await usageFetch<UsageOverviewView>('api/dsh-usage/refresh', 'POST')),
+}
+
+const legacyDayCache = new Map<string, UsageDayView>()
+const LEGACY_DAY_CACHE_CAP = MAX_WINDOW_DAYS + 40
+
+async function loadLegacyDay(date: string, todayKey: string, today: UsageDayView, signal?: AbortSignal): Promise<UsageDayView> {
+  if (date === todayKey) return today
+  const cached = legacyDayCache.get(date)
+  if (cached !== undefined) return cached
+  const view = await usageApi.day(date, signal)
+  if (signal?.aborted !== true) {
+    legacyDayCache.set(date, view)
+    while (legacyDayCache.size > LEGACY_DAY_CACHE_CAP) {
+      const oldest = legacyDayCache.keys().next().value
+      if (oldest === undefined) break
+      legacyDayCache.delete(oldest)
+    }
+  }
+  return view
 }
 
 async function fallbackWindow(
   snapshot: UsageOverviewView,
   range: { from: string; to: string },
-  loadDay: (date: string) => Promise<UsageDayView>,
+  signal?: AbortSignal,
 ): Promise<UsageWindowView> {
   const todayKey = snapshot.usage.today.date
   const clamped = clampDateKeyRange(range.from, range.to, todayKey, MAX_WINDOW_DAYS)
   const dates = calendarDateKeys(clamped.from, clamped.to, MAX_WINDOW_DAYS)
-  const totalsByDate = new Map<string, UsageTokenTotals>()
-  for (const day of snapshot.usage.days) totalsByDate.set(day.date, day.totals)
-  totalsByDate.set(todayKey, snapshot.usage.today.totals)
-  const daily = dates.map((date) => ({ date, totals: addTotals(emptyTotals(), totalsByDate.get(date) ?? emptyTotals()) }))
-  const totals = emptyTotals()
-  for (const row of daily) addTotals(totals, row.totals)
-  let providers: UsageProviderSummary[]
-  if (clamped.from === clamped.to && clamped.from === todayKey) providers = snapshot.usage.today.providers
-  else if (clamped.from === clamped.to) providers = (await loadDay(clamped.from)).providers
-  else if (snapshot.usage.range !== undefined && snapshot.usage.range.from === clamped.from && snapshot.usage.range.to === clamped.to) providers = snapshot.usage.range.providers
-  else if (snapshot.usage.all !== undefined && snapshot.usage.all.from === clamped.from && snapshot.usage.all.to === clamped.to) providers = snapshot.usage.all.providers
-  else providers = snapshot.usage.range?.providers ?? []
-  return { from: clamped.from, to: clamped.to, totals, providers, daily }
+  const slots: Array<UsageDayView | undefined> = Array.from({ length: dates.length })
+  let cursor = 0
+  const worker = async (): Promise<void> => {
+    while (cursor < dates.length) {
+      const index = cursor
+      cursor += 1
+      slots[index] = await loadLegacyDay(dates[index]!, todayKey, snapshot.usage.today, signal)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(6, dates.length) }, () => worker()))
+  const dayViews = slots.filter((day): day is UsageDayView => day !== undefined)
+  const merged = mergeDayViews(dayViews)
+  const daily = dayViews.map((day) => ({ date: day.date, totals: day.totals }))
+  return { from: clamped.from, to: clamped.to, totals: merged.totals, providers: merged.providers, daily }
 }
 
 
@@ -113,6 +133,7 @@ declare module '@deepseek-ai/cordis' {
 
 
 export function apply(ctx: ClientContext): void {
+  legacyDayCache.clear()
   ctx.effect(() => {
     try {
       return ctx.locale.register(NS, { zh, en })
@@ -173,7 +194,7 @@ export function apply(ctx: ClientContext): void {
     const query = 'api/dsh-usage/overview?from=' + encodeURIComponent(range.from) + '&to=' + encodeURIComponent(range.to)
     const snapshot = await usageFetch<UsageOverviewView>(query, 'GET', signal)
     if (snapshot.usage.window !== undefined) return snapshot.usage.window
-    return fallbackWindow(snapshot, range, loadDay)
+    return fallbackWindow(snapshot, range, signal)
   }
 
 

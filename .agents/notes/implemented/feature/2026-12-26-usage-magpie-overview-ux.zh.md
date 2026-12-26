@@ -38,7 +38,7 @@ export interface UsageWindowView {
 
 宿主用 `clampDateKeyRange` 按本地日历边界钳制请求窗口：`to` 不超过今天，跨度不超过 `MAX_WINDOW_DAYS`（370 天），`usage.window.from` 与 `usage.window.to` 如实返回钳制后的起止日期，`daily` 覆盖 `from` 到 `to` 的每一个自然日，台账缺记录的日子补零 totals。只传 `from`/`to` 其中之一、日期格式非法或不是真实日历日、或 `from > to` 时，在调用服务聚合之前返回 HTTP 400 `{ ok: false, error }`。路由声明保持 `auth: 'anonymous'` 并首先执行 `isUsageAllowed` 围栏（loopback 或经 `connection.admit` 准入的连接，跨站拒绝规则保留），`GET /api/dsh-usage/day?date=YYYY-MM-DD` 也保持原有围栏与单日响应，供钻取与旧宿主单日查询使用。
 
-由于宿主侧路由与聚合改动只有在 `dsh web` 重启后才加载，而浏览器刷新会立即加载新客户端 bundle，`loadWindow` 兼容处理尚未输出 `usage.window` 的旧宿主进程响应。在这类旧宿主上，它用 `usage.days` 与 `usage.today`（受概览已有日汇总范围约束）补零生成逐日序列与窗口 totals；单段历史单日通过 `GET /api/dsh-usage/day?date=` 取精确 providers；窗口精确匹配 `today`、`range` 或 `all` 时直接复用其 `providers`；其它跨段区间在宿主重启前以 `usage.range.providers` 作为提供方行的近似回退。宿主运行更新后的半区后，`loadWindow` 对任意窗口直接使用 `usage.window`。不同区间的并发窗口加载互不共享同一份单飞响应，过期的在途轮询不能覆盖较新的选择，手动 `refreshAsync` 失败保留上一份快照并释放单飞状态。
+由于宿主侧路由与聚合改动只有在 `dsh web` 重启后才加载，而浏览器刷新会立即加载新客户端 bundle，`loadWindow` 兼容处理尚未输出 `usage.window` 的旧宿主进程响应。在这类旧宿主上，它直接取 `snapshot.usage.today` 作为今日读数，并以并发上限 6 的工作池对窗口内其余日期调用 `GET /api/dsh-usage/day?date=` 读取精确日视图，再用纯函数 `mergeDayViews` 汇总出精确窗口 totals、提供方与模型列表并按真实日历逐日填充 `daily`（空白日自然得到零 totals）。非今日日视图缓存在有界 Map（上限 370+40 条，超出按插入顺序淘汰最旧项）中避免切回历史区间重复请求，手动刷新开始时清空该缓存，调用方取消信号同时传递给 `/day` 请求使过期窗口的未完成请求中止。因此未重启宿主上的今日、7 天、30 天、全部与任意自定义区间的 KPI、提供方与模型分解及逐日柱图都与窗口实际数据精确一致。
 
 所有新增界面偏好只存放在浏览器端 localStorage 中，读取时做合法性校验并对非法值回退默认值，绝不修改宿主 Config schema 或 provider 凭据：
 
@@ -52,7 +52,7 @@ export interface UsageWindowView {
 
 ## Testing
 
-`tests/period.spec.ts` 覆盖跨月与闰日的本地日历位移、区间合法性校验与 370 天/今天钳制、预设与自定义周期解析、周期序列化往返与非法存储回退 today、自动刷新/额度布局与口径/分解排序的枚举解析、缓存命中率边界、套餐窗口时长/已流逝百分比/配速计算与重置倒计时档位、非原地修改的分解排序与跨提供方模型合并、任意区间不变量、`loadWindow` 直接读取 `usage.window` 与旧宿主补零及 provider 回退路径、不同区间请求隔离，以及单飞 `refreshAsync` 失败保留旧快照与过期响应防护。`tests/routes.spec.ts` 覆盖缺省 `from`/`to` 时概览响应不变、合法参数触发窗口聚合、部分/非法/颠倒参数直接返回 HTTP 400 且不调用服务，以及 `isUsageAllowed` 在窗口参数校验之前先行返回 403（连同既有围栏测试）。界面组件与集成测试（`tests/section-card.spec.tsx`、`tests/section-integration.spec.ts`）覆盖双页签概览与 Token 银行界面、周期工具条与月历交互、额度卡片/表格及已用/剩余切换、KPI 与趋势钻取、分解排序与展开收起上限、Token 银行日期工具行与票券行为、共享赞助横幅位置以及骨架/空态/错误态。既有测试 `tests/foot-card.spec.tsx`、`tests/foot-card-mount.spec.tsx`、`tests/voucher.spec.ts`、`tests/visible-polling.spec.tsx` 与 `tests/locales.spec.ts` 固定保留的速览卡、票券、可见性轮询与 zh/en/ru 多语言行为。
+`tests/period.spec.ts` 覆盖跨月与闰日的本地日历位移、区间合法性校验与 370 天/今天钳制、预设与自定义周期解析、周期序列化往返与非法存储回退 today、自动刷新/额度布局与口径/分解排序的枚举解析、缓存命中率边界、套餐窗口时长/已流逝百分比/配速计算与重置倒计时档位、非原地修改的分解排序与跨提供方模型合并、任意区间不变量、`loadWindow` 直接读取 `usage.window`、`mergeDayViews` 纯聚合与旧宿主逐日 `/day` 补零精确回退及有界缓存与取消传递路径、不同区间请求隔离，以及单飞 `refreshAsync` 失败保留旧快照与过期响应防护。`tests/routes.spec.ts` 覆盖缺省 `from`/`to` 时概览响应不变、合法参数触发窗口聚合、部分/非法/颠倒参数直接返回 HTTP 400 且不调用服务，以及 `isUsageAllowed` 在窗口参数校验之前先行返回 403（连同既有围栏测试）。界面组件与集成测试（`tests/section-card.spec.tsx`、`tests/section-integration.spec.ts`）覆盖双页签概览与 Token 银行界面、周期工具条与月历交互、额度卡片/表格及已用/剩余切换、KPI 与趋势钻取、分解排序与展开收起上限、Token 银行日期工具行与票券行为、共享赞助横幅位置以及骨架/空态/错误态。既有测试 `tests/foot-card.spec.tsx`、`tests/foot-card-mount.spec.tsx`、`tests/voucher.spec.ts`、`tests/visible-polling.spec.tsx` 与 `tests/locales.spec.ts` 固定保留的速览卡、票券、可见性轮询与 zh/en/ru 多语言行为。
 
 ## Alternatives considered
 

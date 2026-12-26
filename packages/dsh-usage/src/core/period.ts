@@ -1,5 +1,5 @@
-import { isLedgerDateKey, localDateKey, totalTokens } from './ledger.ts'
-import { addTotals, emptyTotals, type PlanWindowView, type UsageProviderSummary, type UsageTokenTotals } from './types.ts'
+import { isLedgerDateKey, localDateKey, SUMMARY_MODEL_CAP, totalTokens } from './ledger.ts'
+import { addTotals, emptyTotals, type PlanWindowView, type UsageDayView, type UsageProviderSummary, type UsageTokenTotals } from './types.ts'
 
 export const MAX_WINDOW_DAYS = 370
 export const USAGE_PERIOD_STORAGE_KEY = 'dsh-usage.period'
@@ -191,6 +191,36 @@ function breakdownMetric(totals: UsageTokenTotals, sort: BreakdownSort): number 
   return totalTokens(totals)
 }
 
+export function mergeDayViews(days: readonly UsageDayView[]): { totals: UsageTokenTotals; providers: UsageProviderSummary[] } {
+  const totals = emptyTotals()
+  const merged = new Map<string, { totals: UsageTokenTotals; models: Map<string, UsageTokenTotals> }>()
+  for (const day of days) {
+    addTotals(totals, day.totals)
+    for (const row of day.providers) {
+      let bucket = merged.get(row.provider)
+      if (bucket === undefined) {
+        bucket = { totals: emptyTotals(), models: new Map() }
+        merged.set(row.provider, bucket)
+      }
+      addTotals(bucket.totals, row.totals)
+      for (const modelRow of row.models) {
+        const modelTotals = bucket.models.get(modelRow.model) ?? emptyTotals()
+        addTotals(modelTotals, modelRow.totals)
+        bucket.models.set(modelRow.model, modelTotals)
+      }
+    }
+  }
+  const providers: UsageProviderSummary[] = [...merged.entries()].map(([provider, bucket]) => ({
+    provider,
+    totals: bucket.totals,
+    models: [...bucket.models.entries()]
+      .map(([model, modelTotals]) => ({ model, totals: modelTotals }))
+      .sort((a, b) => totalTokens(b.totals) - totalTokens(a.totals))
+      .slice(0, SUMMARY_MODEL_CAP),
+  }))
+  providers.sort((a, b) => totalTokens(b.totals) - totalTokens(a.totals) || a.provider.localeCompare(b.provider))
+  return { totals, providers }
+}
 export function sortProvidersForBreakdown(
   providers: readonly UsageProviderSummary[],
   sort: BreakdownSort,

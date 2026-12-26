@@ -58,7 +58,7 @@ and insert into `cordis.patch.yml` (or use the bundle patch):
       name: '@linxin666/dsh-usage'
 ```
 
-Restart `dsh web` for the host half; the client half applies on refresh. Period window aggregation on the Overview tab (`usage.window` returned by `/api/dsh-usage/overview` for `from` and `to`) is part of the host half and takes effect after restarting `dsh web`, while refreshing the browser loads the updated client interface. A full family install opens `Settings -> Web Extensions -> Usage` on the Overview tab; a standalone install keeps `Settings -> Usage Statistics`.
+Restart `dsh web` for the host half; the client half applies on refresh. Period window aggregation on the Overview tab (`usage.window` returned by `/api/dsh-usage/overview` for `from` and `to`) is part of the host half and takes effect after restarting `dsh web`, while refreshing the browser loads the updated client interface. Before the old host process is restarted, the client automatically aggregates exact window totals and provider/model breakdowns through per-day `/api/dsh-usage/day` reads so data stays consistent without waiting for a restart. A full family install opens `Settings -> Web Extensions -> Usage` on the Overview tab; a standalone install keeps `Settings -> Usage Statistics`.
 
 ## Security model
 

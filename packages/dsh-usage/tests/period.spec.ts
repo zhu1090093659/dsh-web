@@ -212,6 +212,7 @@ describe('usage quota pace countdown and breakdown helpers', () => {
     expect(resetCountdown({ key: '5h', resetsAt: iso(DAY_MS) }, NOW_MS)).toEqual({ unit: 'days', value: 1 })
     expect(resetCountdown({ key: '5h', resetsAt: iso(3.2 * HOUR_MS) }, NOW_MS)).toEqual({ unit: 'hours', value: 3 })
     expect(resetCountdown({ key: '5h', resetsAt: iso(30_000) }, NOW_MS)).toEqual({ unit: 'minutes', value: 1 })
+    expect(resetCountdown({ key: '5h', resetsAt: iso(HOUR_MS - 20_000) }, NOW_MS)).toEqual({ unit: 'hours', value: 1 })
   })
 
   it('user breakdown sorting and model merging never mutate inputs and aggregate across providers', () => {
@@ -592,4 +593,3 @@ describe('client overview window loading and async refresh', () => {
     }
   })
 })
-

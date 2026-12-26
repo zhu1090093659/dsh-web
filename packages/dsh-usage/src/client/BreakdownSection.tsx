@@ -62,11 +62,11 @@ function ShareNumbers(props: { totals: UsageTokenTotals; grandTotal: number; dis
           {totals.cost > 0 && <span className={styles.costInline}>{formatSpend(totals.cost, display)}</span>}
         </div>
         <div className={styles.breakdownSubRight}>
-          <span className={styles.nowrap}>{`${t('usage.tokens.input')} ${formatTokens(totals.inputTokens)}`}</span>
-          <span className={styles.nowrap}>{`· ${t('usage.tokens.output')} ${formatTokens(totals.outputTokens)}`}</span>
+          <span className={styles.nowrap}>{`${t('usage.tokens.input')} ${formatTokens(totals.inputTokens)} ·`}</span>
+          <span className={styles.nowrap}>{`${t('usage.tokens.output')} ${formatTokens(totals.outputTokens)}${rate !== undefined ? ' ·' : ''}`}</span>
           {rate !== undefined && (
             <span className={lowHit ? styles.nowrapWarn : styles.nowrap}>
-              {`· ${t('usage.kpi.cacheHit', { p: formatPct(rate * 100) })}`}
+              {t('usage.kpi.cacheHit', { p: formatPct(rate * 100) })}
             </span>
           )}
         </div>
@@ -130,8 +130,8 @@ export function ProvidersBreakdown(props: {
                         {isCurrent && <span className={styles.currentBadge}>{t('usage.current')}</span>}
                       </div>
                       <div className={styles.breakdownSub}>
-                        <span className={styles.nowrap}>{t('usage.calls', { n: formatCount(row.totals.calls) })}</span>
-                        {grandTotal > 0 && <span className={styles.nowrap}>{`· ${t('usage.breakdown.share', { p: formatPct((totalTokens(row.totals) / grandTotal) * 100) })}`}</span>}
+                        <span className={styles.nowrap}>{t('usage.calls', { n: formatCount(row.totals.calls) }) + (grandTotal > 0 ? ' ·' : '')}</span>
+                        {grandTotal > 0 && <span className={styles.nowrap}>{t('usage.breakdown.share', { p: formatPct((totalTokens(row.totals) / grandTotal) * 100) })}</span>}
                       </div>
                     </div>
                     <ShareNumbers totals={row.totals} grandTotal={grandTotal} display={display} current={isCurrent} />
@@ -192,8 +192,8 @@ export function ModelsBreakdown(props: {
                         <span className={styles.modelName} title={row.model}>{row.model}</span>
                       </div>
                       <div className={styles.breakdownSub} title={names.join(' / ')}>
-                        <span className={styles.ellipsis}>{sourceText}</span>
-                        <span className={styles.nowrap}>{`· ${t('usage.calls', { n: formatCount(row.totals.calls) })}`}</span>
+                        <span className={styles.ellipsis}>{sourceText + ' ·'}</span>
+                        <span className={styles.nowrap}>{t('usage.calls', { n: formatCount(row.totals.calls) })}</span>
                       </div>
                     </div>
                     <ShareNumbers totals={row.totals} grandTotal={grandTotal} display={display} />

@@ -17,6 +17,7 @@ export function RangeCalendar(props: RangeCalendarProps): ReactNode {
   const { todayKey, range, triggerRef, onSelectRange, onClose } = props
   const [monthKey, setMonthKey] = useState(() => todayKey.slice(0, 7))
   const [draftStart, setDraftStart] = useState<string | undefined>(undefined)
+  const draftStartRef = useRef<string | undefined>(undefined)
   const dialogRef = useRef<HTMLDivElement | null>(null)
 
   const onCloseRef = useRef(onClose)
@@ -25,9 +26,7 @@ export function RangeCalendar(props: RangeCalendarProps): ReactNode {
   useEffect(() => {
     const node = dialogRef.current
     if (node !== null) {
-      const preferred = node.querySelector<HTMLButtonElement>(`[data-date="${range.from}"]:not(:disabled)`)
-      const fallback = node.querySelector<HTMLButtonElement>('button:not(:disabled)')
-      ;(preferred ?? fallback)?.focus()
+      node.focus()
     }
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return
@@ -48,7 +47,7 @@ export function RangeCalendar(props: RangeCalendarProps): ReactNode {
       document.removeEventListener('keydown', onKeyDown, true)
       document.removeEventListener('pointerdown', onPointerDown)
     }
-  }, [range.from, triggerRef])
+  }, [triggerRef])
 
   const commit = (next: { from: string; to: string }): void => {
     onSelectRange(next)
@@ -58,12 +57,15 @@ export function RangeCalendar(props: RangeCalendarProps): ReactNode {
 
   const pickDay = (date: string): void => {
     if (date > todayKey) return
-    if (draftStart === undefined) {
+    const start = draftStartRef.current
+    if (start === undefined) {
+      draftStartRef.current = date
       setDraftStart(date)
       return
     }
-    const from = date < draftStart ? date : draftStart
-    const to = date < draftStart ? draftStart : date
+    const from = date < start ? date : start
+    const to = date < start ? start : date
+    draftStartRef.current = undefined
     commit({ from, to })
   }
 
@@ -74,7 +76,7 @@ export function RangeCalendar(props: RangeCalendarProps): ReactNode {
   const anchorEnd = draftStart ?? range.to
 
   return (
-    <div ref={dialogRef} className={styles.calendarPopover} role="dialog" aria-label={t('usage.period.pickDays')}>
+    <div ref={dialogRef} tabIndex={-1} className={styles.calendarPopover} role="dialog" aria-label={t('usage.period.pickDays')}>
       <div className={styles.calQuickRow}>
         <button type="button" className={styles.calQuickBtn} onClick={() => commit(quickRange('yesterday', todayKey))}>{t('usage.period.yesterday')}</button>
         <button type="button" className={styles.calQuickBtn} onClick={() => commit(quickRange('month', todayKey))}>{t('usage.period.month')}</button>

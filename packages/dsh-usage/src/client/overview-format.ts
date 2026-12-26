@@ -23,7 +23,7 @@ export function clampPct(value: number): number {
 
 export function pctNumber(value: number): string {
   const rounded1 = Math.round(clampPct(value) * 10) / 10
-  if (rounded1 < 10 && !Number.isInteger(rounded1)) return rounded1.toFixed(1)
+  if (rounded1 > 0 && rounded1 < 100 && (rounded1 < 10 || rounded1 > 90) && !Number.isInteger(rounded1)) return rounded1.toFixed(1)
   return String(Math.round(clampPct(value)))
 }
 

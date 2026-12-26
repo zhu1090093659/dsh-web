@@ -243,6 +243,40 @@ describe('overview loading and error resilience', () => {
 
 describe('RangeCalendar interactions', () => {
 
+  it('user picks two calendar days back-to-back before re-render and commits sorted range', async () => {
+    // Given June 15 clock and an open calendar moved to May 2026
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2026, 5, 15, 12, 0, 0).getTime())
+    const calls: Array<{ from: string; to: string }> = []
+    const loadWindow = async (range: { from: string; to: string }): Promise<UsageWindowView> => { calls.push(range); return makeWindow(range) }
+    render(<UsageSectionCard {...cardProps(overview([]), { loadWindow })} />)
+    await flush()
+    fireEvent.click(screen.getByRole('button', { name: '自定义' }))
+    const dialog = screen.getByRole('dialog', { name: '选择日期范围' })
+    fireEvent.click(within(dialog).getByRole('button', { name: '上个月' }))
+    const day10 = within(dialog).getByRole('button', { name: '2026-05-10' }) as HTMLButtonElement
+    const day05 = within(dialog).getByRole('button', { name: '2026-05-05' }) as HTMLButtonElement
+    // When both day buttons are clicked synchronously inside one act batch
+    act(() => {
+      day10.click()
+      day05.click()
+    })
+    // Then the ordered closed range commits and closes the dialog without dropping the first click
+    await flush()
+    expect(calls.at(-1)).toEqual({ from: '2026-05-05', to: '2026-05-10' })
+    expect(screen.queryByRole('dialog', { name: '选择日期范围' })).toBeNull()
+  })
+
+  it('user sees remaining percentage precise near full quota instead of rounding to 100%', () => {
+    // Given a plan window with 0.3% used
+    const p = provider({ provider: 'kimi-coding', displayName: 'Kimi', credential: 'api-key', planSupported: true, plan: { windows: [{ key: '5h', percent: 0.3 }], updatedAt: 1 } })
+    render(<UsageSectionCard {...cardProps(overview([p]))} />)
+    // When switching the quota display to remaining
+    fireEvent.click(within(screen.getByRole('group', { name: '已用 / 剩余' })).getByRole('button', { name: '剩余' }))
+    // Then the remaining label reads 99.7% rather than rounding up to 100%
+    expect(screen.getByText('剩余 99.7%').textContent).toBe('剩余 99.7%')
+  })
+
   it('user opens the calendar dialog with month bounds and future dates disabled', async () => {
     // Given fixed local clock on June 15 2026
     vi.useFakeTimers()

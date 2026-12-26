@@ -1001,6 +1001,10 @@
 }
 
 /* Calendar popover */
+.calendarPopover:focus {
+  outline: none;
+}
+
 .calendarPopover {
   position: absolute;
   left: 0;

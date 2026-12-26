@@ -181,7 +181,8 @@ export function resetCountdown(
   if (diffMs <= 0) return { unit: 'due', value: 0 }
   if (diffMs >= DAY_MS) return { unit: 'days', value: Math.max(1, Math.floor(diffMs / DAY_MS)) }
   if (diffMs >= HOUR_MS) return { unit: 'hours', value: Math.max(1, Math.floor(diffMs / HOUR_MS)) }
-  return { unit: 'minutes', value: Math.max(1, Math.ceil(diffMs / MINUTE_MS)) }
+  const minutes = Math.ceil(diffMs / MINUTE_MS)
+  return minutes >= 60 ? { unit: 'hours', value: 1 } : { unit: 'minutes', value: Math.max(1, minutes) }
 }
 
 function breakdownMetric(totals: UsageTokenTotals, sort: BreakdownSort): number {

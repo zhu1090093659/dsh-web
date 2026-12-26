@@ -14,6 +14,7 @@ import {
   GITMODULES,
   REPO_ROOT,
   cacheDir,
+  download,
   fetchInput,
   githubSlug,
   loadLockfile,
@@ -354,4 +355,139 @@ test('tarballUrl addresses the codeload tarball for the pinned commit', () => {
     tarballUrl('owner/dsh-skins', SHA),
     `https://codeload.github.com/owner/dsh-skins/tar.gz/${SHA}`,
   )
+})
+
+test('download retries transient network and HTTP 5xx failures then writes the complete file', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'market-download-retry-'))
+  const dest = join(dir, 'source.tgz')
+  try {
+    let calls = 0
+    const fetchImpl = async () => {
+      calls += 1
+      if (calls === 1) throw new TypeError('socket hang up')
+      if (calls === 2) return new Response('bad gateway', { status: 503 })
+      return new Response('complete-tarball-bytes', { status: 200 })
+    }
+    const warnings = []
+    await download('https://codeload.github.com/owner/repo/tar.gz/x', dest, {
+      fetchImpl,
+      retryDelayMs: 0,
+      log: { warn: (msg) => warnings.push(msg) },
+    })
+    assert.equal(calls, 3)
+    assert.equal(readFileSync(dest, 'utf8'), 'complete-tarball-bytes')
+    assert.equal(warnings.length, 2)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('download does not retry permanent HTTP 404 responses and removes partial files', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'market-download-404-'))
+  const dest = join(dir, 'source.tgz')
+  try {
+    let calls = 0
+    const fetchImpl = async () => {
+      calls += 1
+      return new Response('not found', { status: 404 })
+    }
+    await assert.rejects(
+      download('https://codeload.github.com/owner/missing/tar.gz/x', dest, { fetchImpl, retries: 3, retryDelayMs: 0 }),
+      /HTTP 404/,
+    )
+    assert.equal(calls, 1)
+    assert.equal(existsSync(dest), false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('download times out a stalled response header wait and fails cleanly after exhausting retries', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'market-download-timeout-'))
+  const dest = join(dir, 'source.tgz')
+  try {
+    let calls = 0
+    const hangingFetch = (_url, init) => {
+      calls += 1
+      return new Promise((_, reject) => {
+        init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true })
+      })
+    }
+    await assert.rejects(
+      download('https://codeload.github.com/owner/repo/tar.gz/x', dest, {
+        fetchImpl: hangingFetch,
+        timeoutMs: 25,
+        retries: 1,
+        retryDelayMs: 0,
+      }),
+      /timed out after 25ms/,
+    )
+    assert.equal(calls, 2)
+    assert.equal(existsSync(dest), false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('download times out a response body that stalls mid-stream', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'market-download-body-stall-'))
+  const dest = join(dir, 'source.tgz')
+  try {
+    const fetchImpl = async () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('partial'))
+      },
+    }), { status: 200 })
+    await assert.rejects(
+      download('https://codeload.github.com/owner/repo/tar.gz/x', dest, {
+        fetchImpl,
+        timeoutMs: 30,
+        retries: 0,
+      }),
+      /timed out after 30ms/,
+    )
+    assert.equal(existsSync(dest), false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('fetchInput retries a failed tarball request and unpacks the pinned content directory', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'market-fetch-tarball-'))
+  const cache = join(root, 'cache')
+  try {
+    const packRoot = join(root, 'pack')
+    const content = join(packRoot, `dsh-skins-${SHA}`, 'skins')
+    mkdirSync(content, { recursive: true })
+    writeFileSync(join(content, 'skin.json'), '{"id":"after-retry"}\n')
+    const archive = join(root, 'fixture.tgz')
+    const tar = spawnSync('tar', ['-czf', archive, '-C', packRoot, `dsh-skins-${SHA}`], { encoding: 'utf8' })
+    assert.equal(tar.status, 0, tar.stderr)
+    const archiveBytes = new Uint8Array(readFileSync(archive))
+
+    let calls = 0
+    const fetchImpl = async (url, init) => {
+      calls += 1
+      assert.ok(init.signal instanceof AbortSignal)
+      if (calls === 1) return new Response('upstream error', { status: 502 })
+      return new Response(archiveBytes, { status: 200 })
+    }
+    await fetchInput({
+      name: 'skins',
+      submodule: SUBMODULE,
+      path: 'skins',
+      target: 'skins',
+      sha: SHA,
+      expected: SHA,
+      repo: 'zhu1090093659/dsh-skins',
+      worktree: null,
+      dir: join(cache, 'skins'),
+    }, cache, { fetchImpl, retryDelayMs: 0 })
+
+    assert.equal(calls, 2)
+    assert.equal(readFileSync(join(cache, 'skins', 'skin.json'), 'utf8'), '{"id":"after-retry"}\n')
+    assert.equal(readStamp(cache, 'skins'), SHA)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

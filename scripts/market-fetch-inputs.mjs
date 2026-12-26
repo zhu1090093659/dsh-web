@@ -29,6 +29,9 @@
  *
  * Environment:
  *   MARKET_INPUTS_DIR   cache directory (default: <repo>/.market-inputs)
+ *   MARKET_FETCH_TIMEOUT_MS
+ *                     per-attempt stall timeout for tarball download in ms
+ *                     (default 45000; reset on response headers and body bytes)
  *
  * Exit code is non-zero on any failure: a missing or stale input must never
  * let the market build silently ship a partial catalogue.
@@ -37,7 +40,7 @@ import { cpSync, createWriteStream, existsSync, mkdirSync, readFileSync, readdir
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
-import { Readable } from 'node:stream'
+import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { TAR_LOCAL } from './tar-args.cjs'
 
@@ -250,10 +253,81 @@ export function tarballUrl(repo, sha) {
   return `https://codeload.github.com/${repo}/tar.gz/${sha}`
 }
 
-async function download(url, dest) {
-  const res = await fetch(url)
-  if (!res.ok) throw new Error(`${url} failed: HTTP ${res.status}`)
-  await pipeline(Readable.fromWeb(res.body), createWriteStream(dest))
+export const DEFAULT_FETCH_TIMEOUT_MS = 45_000
+export const DEFAULT_FETCH_RETRIES = 2
+const DEFAULT_RETRY_DELAY_MS = 1_000
+
+class HttpStatusError extends Error {
+  constructor(url, status) {
+    super(`${url} failed: HTTP ${status}`)
+    this.status = status
+  }
+}
+
+function isRetryableDownloadError(error) {
+  if (error !== null && typeof error === 'object' && typeof error.status === 'number') {
+    return error.status === 429 || error.status >= 500
+  }
+  return true
+}
+
+async function downloadOnce(url, dest, { timeoutMs, fetchImpl }) {
+  const controller = new AbortController()
+  let timedOut = false
+  const armTimer = () => setTimeout(() => {
+    timedOut = true
+    controller.abort(new Error(`download stalled for ${timeoutMs}ms`))
+  }, timeoutMs)
+  let timer = armTimer()
+  const bumpTimer = () => {
+    clearTimeout(timer)
+    timer = armTimer()
+  }
+  try {
+    const res = await fetchImpl(url, { signal: controller.signal })
+    bumpTimer()
+    if (!res.ok) {
+      if (res.body !== null) res.body.cancel().catch(() => {})
+      throw new HttpStatusError(url, res.status)
+    }
+    if (res.body === null) throw new Error(`${url} returned an empty response body`)
+    const progress = new Transform({
+      transform(chunk, _encoding, callback) {
+        bumpTimer()
+        callback(null, chunk)
+      },
+    })
+    await pipeline(Readable.fromWeb(res.body), progress, createWriteStream(dest), { signal: controller.signal })
+  } catch (error) {
+    controller.abort()
+    if (timedOut) throw new Error(`download timed out after ${timeoutMs}ms (no progress): ${url}`, { cause: error })
+    throw error
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export async function download(url, dest, options = {}) {
+  const {
+    timeoutMs = DEFAULT_FETCH_TIMEOUT_MS,
+    retries = DEFAULT_FETCH_RETRIES,
+    retryDelayMs = DEFAULT_RETRY_DELAY_MS,
+    fetchImpl = fetch,
+    log,
+  } = options
+  const maxAttempts = Math.max(1, retries + 1)
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      await downloadOnce(url, dest, { timeoutMs, fetchImpl })
+      return
+    } catch (error) {
+      rmSync(dest, { force: true })
+      if (attempt >= maxAttempts || !isRetryableDownloadError(error)) throw error
+      const waitMs = retryDelayMs * (2 ** (attempt - 1))
+      log?.warn?.(`[market-inputs] download attempt ${attempt}/${maxAttempts} failed (${error.message}); retrying in ${waitMs}ms`)
+      if (waitMs > 0) await new Promise(resolve => setTimeout(resolve, waitMs))
+    }
+  }
 }
 
 function isSafeManifestRel(value) {
@@ -293,7 +367,7 @@ function materializeDeduplicatedLicenses(repoRoot, inputPath, destDir) {
  * tree that sits on the pinned commit, or download that commit as a tarball and
  * unpack the same directory from it.
  */
-export async function fetchInput(input, cache) {
+export async function fetchInput(input, cache, options = {}) {
   const work = join(cache, `.work-${input.target}`)
   const tarball = join(work, 'source.tgz')
   rmSync(work, { recursive: true, force: true })
@@ -307,7 +381,7 @@ export async function fetchInput(input, cache) {
       for (let i = 0; i < depth; i += 1) repoRoot = dirname(repoRoot)
       materializeDeduplicatedLicenses(repoRoot, input.path, input.dir)
     } else {
-      await download(tarballUrl(input.repo, input.sha), tarball)
+      await download(tarballUrl(input.repo, input.sha), tarball, options)
       const untar = spawnSync('tar', [...TAR_LOCAL, '-xzf', tarball, '-C', work], { stdio: 'inherit' })
       if (untar.status !== 0) throw new Error(`tar failed for ${input.repo}@${input.sha.slice(0, 9)}`)
       const repoName = input.repo.split('/').pop()
@@ -329,7 +403,7 @@ export async function fetchInput(input, cache) {
   }
 }
 
-export async function fetchAll(plan, cache, { force = false, log = console } = {}) {
+export async function fetchAll(plan, cache, { force = false, log = console, ...fetchOptions } = {}) {
   const fetched = []
   for (const input of plan) {
     if (input.state === 'ok' && !force) {
@@ -340,7 +414,7 @@ export async function fetchAll(plan, cache, { force = false, log = console } = {
       ? `${input.repo}@${input.sha.slice(0, 9)}`
       : `${input.submodule}@${input.expected.slice(0, 9)}`
     log.log(`[market-inputs] ${input.name}: fetching ${from}`)
-    await fetchInput(input, cache)
+    await fetchInput(input, cache, { log, ...fetchOptions })
     log.log(`[market-inputs] ${input.name}: unpacked into ${input.dir}`)
     fetched.push(input.name)
   }
@@ -402,7 +476,9 @@ async function main() {
   }
 
   try {
-    await fetchAll(plan, cache, { force })
+    const rawTimeout = Number(process.env.MARKET_FETCH_TIMEOUT_MS)
+    const timeoutMs = Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : DEFAULT_FETCH_TIMEOUT_MS
+    await fetchAll(plan, cache, { force, timeoutMs })
   } catch (error) {
     console.error(`market-fetch-inputs: ${error.message}`)
     process.exit(1)

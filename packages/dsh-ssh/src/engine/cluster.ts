@@ -77,6 +77,7 @@ export async function cluster(engine: PoolEngine, options: ClusterOptions): Prom
           stderr: result.stderr,
           durationMs: result.durationMs,
           ...(result.error !== undefined ? { error: result.error } : {}),
+          ...(result.truncated === true ? { truncated: true } : {}),
         })
       } catch (error) {
         results.push({ alias: entry.alias, ok: false, error: error instanceof Error ? error.message : String(error) })

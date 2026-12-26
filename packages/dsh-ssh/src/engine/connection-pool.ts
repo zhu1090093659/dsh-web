@@ -671,6 +671,7 @@ export async function execCommand(engine: PoolEngine, alias: string, command: st
               stderr: stderr.text,
               durationMs: Date.now() - started,
               error: timedOut ? 'command timed out after ' + budget + ' ms' : undefined,
+              ...(stdout.truncated || stderr.truncated ? { truncated: true } : {}),
             })
           }
           timer = setTimeout(() => {
@@ -705,6 +706,7 @@ export async function execCommand(engine: PoolEngine, alias: string, command: st
               stdout: stdout.text,
               stderr: stderr.text,
               durationMs: Date.now() - started,
+              ...(stdout.truncated || stderr.truncated ? { truncated: true } : {}),
             })
           })
           stream.on('error', (streamError: Error) => {

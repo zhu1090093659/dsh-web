@@ -215,10 +215,15 @@ export function ValueField(props: FieldProps & {
     else apply.revert()
     event.currentTarget.blur()
   }
+  const { range } = props
+  const baseInputClass = props.invalid ? css.inputInvalid : css.input
+  const inputClass = props.numeric === true && range === undefined
+    ? `${baseInputClass} ${css.inputNumeric}`
+    : baseInputClass
   const input = (
     <input
       id={props.id}
-      className={props.invalid ? css.inputInvalid : css.input}
+      className={inputClass}
       type="text"
       {...props.numeric === true ? { inputMode: 'numeric' as const } : {}}
       {...props.invalid ? { 'aria-invalid': true } : {}}
@@ -237,7 +242,6 @@ export function ValueField(props: FieldProps & {
       }}
     />
   )
-  const { range } = props
   const typed = Number(props.text)
   return (
     <div className={css.field}>
@@ -445,7 +449,7 @@ export function SelectField(props: {
         onClick={onTriggerClick}
         onKeyDown={onKeyDown}
       >
-        <span className={css.selectLabel}>{label}</span>
+        <span className={css.selectLabel} title={label}>{label}</span>
         <svg
           width="14"
           height="14"
@@ -524,6 +528,16 @@ export function SegmentField(props: {
 
 export type FieldPresentation = 'select' | 'segment'
 
+/** Four options or wide labels take a full row under the label rather than wrapping inside one pill track. */
+export function shouldStackSegmentOptions(options: ReadonlyArray<{ label: string }>): boolean {
+  if (options.length > 3) return true
+  let units = 0
+  for (const option of options) {
+    for (const ch of option.label) units += (ch.codePointAt(0) ?? 0) > 0x2e7f ? 2 : 1
+  }
+  return units > 24
+}
+
 export function BooleanField(props: FieldProps & {
   inheritLabel: string
   onLabel: string
@@ -532,8 +546,14 @@ export function BooleanField(props: FieldProps & {
   presentation?: FieldPresentation
 }) {
   const segmented = props.presentation !== 'select'
+  const options = [
+    { value: '', label: props.inheritLabel },
+    { value: 'true', label: props.onLabel },
+    { value: 'false', label: props.offLabel },
+  ]
+  const stacked = segmented && shouldStackSegmentOptions(options)
   return (
-    <div className={css.field}>
+    <div className={stacked ? `${css.field} ${css.fieldWide}` : css.field}>
       <div className={css.head}>
         {segmented
           ? <span className={css.label}>{props.label}</span>
@@ -559,11 +579,7 @@ export function BooleanField(props: FieldProps & {
           <SegmentField
             id={props.id}
             label={props.label}
-            options={[
-              { value: '', label: props.inheritLabel },
-              { value: 'true', label: props.onLabel },
-              { value: 'false', label: props.offLabel },
-            ]}
+            options={options}
             value={props.text}
             disabled={props.disabled}
             invalid={props.invalid}
@@ -573,11 +589,7 @@ export function BooleanField(props: FieldProps & {
         : (
           <SelectField
             id={props.id}
-            options={[
-              { value: '', label: props.inheritLabel },
-              { value: 'true', label: props.onLabel },
-              { value: 'false', label: props.offLabel },
-            ]}
+            options={options}
             value={props.text}
             disabled={props.disabled}
             invalid={props.invalid}
@@ -597,8 +609,9 @@ export function ChoiceField(props: FieldProps & {
 }) {
   const segmented = props.presentation === 'segment'
   const options = [{ value: '', label: props.inheritLabel }, ...props.choices]
+  const stacked = segmented && shouldStackSegmentOptions(options)
   return (
-    <div className={css.field}>
+    <div className={stacked ? `${css.field} ${css.fieldWide}` : css.field}>
       <div className={css.head}>
         {segmented
           ? <span className={css.label}>{props.label}</span>

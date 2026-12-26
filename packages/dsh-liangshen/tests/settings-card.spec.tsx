@@ -20,6 +20,7 @@ import {
 } from '../src/client/LiangShenSettingsCard.tsx'
 import { numberField, type FieldState } from '../src/client/settings-form.ts'
 import type { PredictionModelCatalogSnapshot } from '../src/client/prediction.ts'
+import cardCss from '../src/client/settings-card.module.css'
 
 afterEach(() => { cleanup() })
 
@@ -719,5 +720,25 @@ describe('predictionHistoryReference settings card', () => {
     expect(view.edit.mock.calls).toEqual([
       ['predictionHistoryReference', 'true'],
     ])
+  })
+
+  it('user sees wide timing choices stacked on one full-width track and model routes in a titled select', () => {
+    // Given: a card with Chinese labels, descendant timing and a stored prediction model
+    renderCard(baseState({
+      predictionTiming: { text: 'agents', overridden: true, invalid: false },
+      predictionModel: { text: 'kimi-code/k3.2-flash', overridden: true, invalid: false },
+    }), key => zh[key as keyof typeof zh] ?? key, {
+      catalog: { status: 'ready', partial: false, models: [{ provider: 'kimi-code', model: 'k3.2-flash', label: 'K3.2 Flash' }] },
+    })
+    // When: reading the timing row, a boolean row and the model select layout classes
+    const timingGroup = document.getElementById('settings-liangshen-prediction-timing') as HTMLElement
+    const autoPlanGroup = document.getElementById('settings-liangshen-auto-plan-entry') as HTMLElement
+    const modelSelect = document.getElementById('settings-liangshen-prediction-model') as HTMLSelectElement
+    // Then: timing uses the wide full-row layout while booleans stay compact and the select exposes its full route
+    expect(timingGroup.parentElement?.classList.contains(cardCss.fieldWide)).toBe(true)
+    expect(autoPlanGroup.parentElement?.classList.contains(cardCss.fieldWide)).toBe(false)
+    expect(timingGroup.querySelectorAll('button')).toHaveLength(4)
+    expect(modelSelect.title).toBe('kimi-code/k3.2-flash')
+    expect(timingGroup.parentElement?.classList.contains(cardCss.field)).toBe(true)
   })
 })

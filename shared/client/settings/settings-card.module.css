@@ -16,12 +16,12 @@
 }
 
 .card:hover {
-  border-color: var(--dsw-alias-label-dimmed);
+  border-color: color-mix(in srgb, var(--dsw-alias-label-primary) 20%, transparent);
 }
 
 .cardOpen {
   background: var(--dsw-alias-bg-layer-2);
-  border-color: var(--dsw-alias-label-dimmed);
+  border-color: color-mix(in srgb, var(--dsw-alias-label-primary) 20%, transparent);
 }
 
 .cardNested {
@@ -163,7 +163,7 @@
   container: settings-card / inline-size;
   border-top: 1px solid var(--dsw-alias-border-l2);
   margin: 0 var(--settings-card-body-inset);
-  padding-bottom: 8px;
+  padding-bottom: 4px;
 }
 
 .readOnly {
@@ -189,27 +189,27 @@
   overflow-wrap: anywhere;
 }
 
-/*
- * Reading order stays label, control, hint while the grid places the control, so external fields can reuse the row classes.
- */
+/* Label and control share one centered line; the hint spans below so it never squeezes the label. */
 .field {
   display: grid;
-  /* Capping the control track lets long localized segments wrap instead of collapsing the text column. */
-  grid-template-columns: minmax(0, 1fr) fit-content(50%);
+  grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas:
     "head control"
-    "hint control";
+    "hint hint";
   align-items: center;
-  gap: 4px 24px;
-  padding: 16px 0;
+  column-gap: 20px;
+  row-gap: 6px;
+  padding: 14px 0;
 }
 
 .field > .head {
   grid-area: head;
+  min-width: 0;
 }
 
 .field > :is(.hint, .invalid) {
   grid-area: hint;
+  min-width: 0;
 }
 
 .field > :not(.head, .hint, .invalid) {
@@ -222,36 +222,61 @@
   border-top: 1px solid var(--dsw-alias-border-l2);
 }
 
+/* Wide segment sets stack under the label on one unwrapped full-width track. */
+.fieldWide {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "head"
+    "control"
+    "hint";
+  row-gap: 8px;
+}
+
+.fieldWide > :not(.head, .hint, .invalid) {
+  justify-self: stretch;
+  width: 100%;
+}
+
+.fieldWide .segmentGroup {
+  display: flex;
+  width: 100%;
+}
+
+.fieldWide .segment {
+  flex: 1 1 auto;
+  padding: 3px 10px;
+}
+
 .head {
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
   display: flex;
 }
 
 .label {
   min-width: 0;
   color: var(--dsw-alias-label-primary);
-  flex: 1;
+  flex: 0 1 auto;
   font-size: 14px;
-  font-weight: 400;
-  line-height: 22px;
+  font-weight: 500;
+  line-height: 20px;
 }
 
 .badges {
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  flex: none;
   display: inline-flex;
 }
 
 .badge {
   white-space: nowrap;
-  background: var(--dsw-alias-bg-module-platform);
   color: var(--dsw-alias-label-secondary);
-  border-radius: 999px;
-  padding: 1px 8px;
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 17px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 20px;
 }
 
 .reset {
@@ -260,13 +285,17 @@
   cursor: pointer;
   background: transparent;
   border: none;
+  border-radius: 4px;
   padding: 0;
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 20px;
+  white-space: nowrap;
 }
 
 .reset:hover:not(:disabled) {
   color: var(--dsw-alias-label-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .reset:disabled {
@@ -278,54 +307,58 @@
   outline-offset: 2px;
 }
 
-/*
- * The track uses low-alpha ink because layer tokens resolve to the panel fill under dark themes and skins.
- * It wraps so localized labels remain complete in narrow cards.
- */
+/* Track fill mirrors official SegmentedControl so the raised thumb reads above it in both themes. */
 .segmentGroup {
+  box-sizing: border-box;
   position: relative;
   display: inline-flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
+  max-width: 100%;
   gap: 2px;
-  padding: 2px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dsw-alias-label-primary) 5%, transparent);
+  padding: 3px;
+  border-radius: 10px;
+  corner-shape: round;
+  background: var(--dsw-alias-interactive-bg-hover, color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent));
 }
 
 .segment {
+  box-sizing: border-box;
   appearance: none;
   margin: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   padding: 3px 12px;
   border: 0;
   border-radius: 7px;
+  corner-shape: round;
   background: transparent;
   color: var(--dsw-alias-label-secondary);
   font: inherit;
   font-size: 13px;
   font-weight: 500;
-  line-height: 18px;
+  line-height: 20px;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition: color 120ms ease;
 }
 
 .segment:hover:not(:disabled):not([data-active]) {
   color: var(--dsw-alias-label-primary);
 }
 
-/* White alpha lifts the highlight under dark themes where a layer fill resolves to the track itself. */
 .segmentGroup:not([data-pill]) > .segment[data-active],
 .segmentGroup[data-pill]::before {
-  background: var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-layer-3));
-  box-shadow: 0 1px 2px rgb(20 20 19 / 8%);
+  background: var(--dsw-alias-bg-layer-1, #fff);
+  box-shadow: var(--dsw-elevation-soft, 0 0 0 0.5px rgb(0 0 0 / 14%), 0 2px 6px rgb(0 0 0 / 8%));
 }
 
+/* Dark tracks already carry a white-alpha hover fill, so the thumb lifts toward label-primary. */
 :global(body[data-ds-dark-theme]) .segmentGroup:not([data-pill]) > .segment[data-active],
 :global(body[data-ds-dark-theme]) .segmentGroup[data-pill]::before {
-  background: rgb(255 255 255 / 14%);
-  box-shadow: none;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 20%, var(--dsw-alias-bg-layer-2));
+  box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--dsw-alias-label-primary) 22%, transparent);
 }
 
 .segment[data-active] {
@@ -334,6 +367,7 @@
 
 /* Reduced motion keeps this short glide because it communicates which option became active. */
 .segmentGroup[data-pill]::before {
+  box-sizing: border-box;
   content: "";
   position: absolute;
   left: 0;
@@ -341,6 +375,7 @@
   width: var(--segment-pill-w, 0px);
   height: var(--segment-pill-h, 0px);
   border-radius: 7px;
+  corner-shape: round;
   transform: translate(var(--segment-pill-x, 0px), var(--segment-pill-y, 0px));
   pointer-events: none;
   transition: transform 240ms cubic-bezier(0.22, 0.61, 0.36, 1),
@@ -380,6 +415,11 @@
   line-height: 1.5;
 }
 
+.input:hover:not(:disabled),
+.select:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--dsw-alias-label-primary) 26%, transparent);
+}
+
 .input:focus-visible,
 .select:focus-visible {
   border-color: var(--dsw-alias-brand-primary);
@@ -415,6 +455,14 @@
   width: 220px;
 }
 
+.field > :is(.select, .selectWrap) {
+  width: 248px;
+}
+
+.field > :is(.input, .inputInvalid).inputNumeric {
+  width: 140px;
+}
+
 .rangeAnchor > :is(.input, .inputInvalid) {
   box-sizing: border-box;
   width: 100%;
@@ -426,8 +474,8 @@
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
       "head"
-      "hint"
-      "control";
+      "control"
+      "hint";
     row-gap: 8px;
   }
 
@@ -438,6 +486,19 @@
   .field > :is(.input, .inputInvalid, .select, .selectWrap, .rangeAnchor) {
     justify-self: stretch;
     width: auto;
+  }
+
+  .field > :is(.input, .inputInvalid).inputNumeric {
+    width: auto;
+  }
+
+  .field .segmentGroup {
+    display: flex;
+    width: 100%;
+  }
+
+  .field .segment {
+    flex: 1 1 auto;
   }
 }
 

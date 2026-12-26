@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-26-settings-card-field-chrome-and-segment-pills.md: 7b2c5c09c6a30fe5e8f0dc704cbe4bd46f8007a9
+2026-12-26-settings-card-field-chrome-and-segment-pills.zh.md: dea9d03889a3479a1b3a371fe98366a6ccf2c036

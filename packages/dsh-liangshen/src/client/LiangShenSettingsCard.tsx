@@ -211,6 +211,7 @@ function PredictionModelField(props: PredictionModelFieldProps) {
       <select
         id={props.id}
         className={cardCss.select}
+        title={text === '' ? props.inheritLabel : text}
         value={text}
         disabled={props.disabled}
         aria-invalid={props.invalid || undefined}
@@ -350,6 +351,7 @@ export function LiangShenSettingsCard(props: LiangShenSettingsCardProps) {
         label={t('settings.idleReclaimSteps')}
         hint={t('settings.idleReclaimStepsHint')}
         placeholder="0"
+        numeric
         {...fieldProps}
         invalidLabel={t('settings.idleReclaimStepsInvalid')}
         {...state.idleReclaimSteps}

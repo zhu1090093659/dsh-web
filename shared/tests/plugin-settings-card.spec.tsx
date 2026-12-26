@@ -6,8 +6,10 @@ import {
   ChoiceField,
   PluginSettingsCard,
   ValueField,
+  shouldStackSegmentOptions,
   type FieldProps,
 } from '../client/settings/PluginSettingsCard.tsx'
+import css from '../client/settings/settings-card.module.css'
 import type { CardShell } from '../client/settings/settings-form.ts'
 
 // React requires this flag for synchronous act() flushing in this test environment.
@@ -315,5 +317,73 @@ describe('plugin settings card chrome', () => {
     renderCard({ state: { failed: true } })
 
     expect(screen.getByRole('status').textContent).toBe(copy['settings.saveFailed'])
+  })
+
+  it('wide timing segments take a full-width row while three short segments stay beside the label', () => {
+    const { container } = renderCard({
+      children: (
+        <>
+          <ChoiceField
+            {...row({ id: 'settings-timing', label: 'Timing' })}
+            inheritLabel="Inherit"
+            presentation="segment"
+            choices={[
+              { value: 'turn', label: 'Every turn' },
+              { value: 'agents', label: 'All sub-agents done' },
+              { value: 'manual', label: 'Manual' },
+            ]}
+          />
+          <BooleanField
+            {...row({ id: 'settings-flag', label: 'Flag' })}
+            inheritLabel="Inherit"
+            onLabel="On"
+            offLabel="Off"
+          />
+        </>
+      ),
+    })
+
+    const timing = container.querySelector('[role="group"][aria-label="Timing"]') as HTMLElement
+    const flag = container.querySelector('[role="group"][aria-label="Flag"]') as HTMLElement
+    expect(timing.parentElement?.classList.contains(css.fieldWide)).toBe(true)
+    expect(timing.querySelectorAll('button')).toHaveLength(4)
+    expect(flag.parentElement?.classList.contains(css.fieldWide)).toBe(false)
+    expect(shouldStackSegmentOptions([{ label: '继承' }, { label: '开' }, { label: '关' }])).toBe(false)
+    expect(shouldStackSegmentOptions([{ label: 'a' }, { label: 'b' }, { label: 'c' }, { label: 'd' }])).toBe(true)
+    expect(shouldStackSegmentOptions([{ label: '跟随会话默认模型' }, { label: '使用自定义专用模型' }, { label: '继承' }])).toBe(true)
+  })
+
+  it('plain numeric inputs take the compact width while slider-backed and text inputs keep the wide field width', () => {
+    const { container } = renderCard({
+      children: (
+        <>
+          <ValueField {...row({ id: 'plain-number', text: '0' })} numeric />
+          <ValueField {...row({ id: 'slider-number', text: '5' })} numeric range={{ min: 0, max: 10, step: 1 }} />
+          <ValueField {...row({ id: 'pattern', text: 'browser_*' })} />
+        </>
+      ),
+    })
+
+    const plain = container.querySelector('#plain-number') as HTMLInputElement
+    const slider = container.querySelector('#slider-number') as HTMLInputElement
+    const pattern = container.querySelector('#pattern') as HTMLInputElement
+    expect(plain.classList.contains(css.inputNumeric)).toBe(true)
+    expect(slider.classList.contains(css.inputNumeric)).toBe(false)
+    expect(pattern.classList.contains(css.inputNumeric)).toBe(false)
+  })
+
+  it('a select trigger exposes its full option label on hover for truncated routes', () => {
+    const longLabel = 'K3.2 Flash (kimi-code/k3.2-flash)'
+    renderCard({
+      children: (
+        <ChoiceField
+          {...row({ text: 'k3', label: 'Model' })}
+          inheritLabel="Inherit"
+          choices={[{ value: 'k3', label: longLabel }]}
+        />
+      ),
+    })
+
+    expect(screen.getByTitle(longLabel).textContent).toBe(longLabel)
   })
 })

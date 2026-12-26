@@ -1,5 +1,7 @@
 /** Keep transport here; reconnect policy belongs to the service because it knows lease state. */
 
+import { HUB_PROTOCOL_HEADER, HUB_PROTOCOL_VERSION } from '../core/hub-protocol.ts'
+
 export interface SocketLike {
   send(data: string): void
   close(): void
@@ -18,12 +20,12 @@ export function teamSocketUrl(hubUrl: string, teamId: string, sinceSeq: number):
   const socketBase = base.replace(/^http(s?):\/\//i, 'ws$1://')
   const path = '/api/v1/teams/' + encodeURIComponent(teamId) + '/ws'
   const query = '?since_seq=' + String(Math.max(0, Math.floor(sinceSeq)))
-    + '&protocol_version=' + encodeURIComponent('1.0.0')
+    + '&protocol_version=' + encodeURIComponent(HUB_PROTOCOL_VERSION)
   return socketBase + path + query
 }
 
 export function teamSocketHeaders(token: string): Record<string, string> {
-  return { Authorization: 'Bearer ' + token, 'X-Team-Hub-Protocol-Version': '1.0.0' }
+  return { Authorization: 'Bearer ' + token, [HUB_PROTOCOL_HEADER]: HUB_PROTOCOL_VERSION }
 }
 
 /** The Host runtime accepts upgrade headers through the constructor's init argument. */

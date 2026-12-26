@@ -146,34 +146,38 @@ export function PredictionTurnTail(props: PredictionTurnTailProps) {
       data-testid="liangshen-prediction-turn-tail"
       role="group"
       aria-label={prediction.text('prediction.ariaLabel')}
+      aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+Enter Escape"
+      onKeyDown={(event) => {
+        if ((event.key === 'Escape' || event.code === 'Escape') && !event.nativeEvent.isComposing && !event.altKey && !event.ctrlKey && !event.metaKey) {
+          event.preventDefault()
+          event.stopPropagation()
+          prediction.dismiss()
+        }
+      }}
     >
       <div className={css.bar}>
-        <div
-          className={css.keys}
-          data-dsh-part="prediction-hint"
-          aria-label={prediction.text('prediction.hint')}
-          title={prediction.text('prediction.hint')}
-        >
-          <kbd className={css.kbd}>Alt+Up/Down</kbd>
-          <kbd className={css.kbd}>Alt+Enter</kbd>
+        <div className={css.heading} data-dsh-part="prediction-hint" title={prediction.text('prediction.hint')}>
+          <svg className={css.headingIcon} width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false">
+            <path d="M8 1.8L9.4 5.6L13.2 7L9.4 8.4L8 12.2L6.6 8.4L2.8 7L6.6 5.6L8 1.8Z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+            <path d="M12.8 10.6L13.3 12L14.7 12.5L13.3 13L12.8 14.4L12.3 13L10.9 12.5L12.3 12L12.8 10.6Z" stroke="currentColor" strokeWidth="0.9" strokeLinejoin="round" />
+          </svg>
+          <span className={css.headingText}>{prediction.text('prediction.headerTitle')}</span>
         </div>
         <button
           type="button"
           className={css.dismiss}
-          tabIndex={-1}
           aria-label={prediction.text('prediction.dismiss')}
-          title={prediction.text('prediction.dismiss')}
+          aria-keyshortcuts="Escape"
+          title={prediction.text('prediction.dismiss') + ' (Esc)'}
           onMouseDown={keepFocus}
           onClick={() => { prediction.dismiss() }}
         >
-          <svg className={css.dismissIcon} width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true" focusable="false">
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true" focusable="false">
             <path d="M3 3L9 9M9 3L3 9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
           </svg>
-          <kbd className={css.escKbd} aria-hidden="true">Esc</kbd>
         </button>
       </div>
-      <div className={css.list}
-      >
+      <div className={css.list}>
         {snapshot.candidates.map((candidate, index) => {
           const active = index === snapshot.activeIndex
           return (
@@ -184,14 +188,18 @@ export function PredictionTurnTail(props: PredictionTurnTailProps) {
               data-dsh-part="prediction-item"
               data-active={active ? 'true' : 'false'}
               data-index={index}
-              tabIndex={-1}
               aria-label={prediction.text('prediction.optionLabel', { index: index + 1 }) + ': ' + candidate}
+              aria-keyshortcuts="Alt+Enter"
+              title={candidate + '\n' + prediction.text('prediction.hint')}
               onMouseDown={keepFocus}
               onMouseEnter={() => { prediction.selectIndex(index) }}
+              onFocus={() => { prediction.selectIndex(index) }}
               onClick={() => { prediction.adopt(index, { turn: turnNumber, seq }) }}
             >
-              <span className={css.index} aria-hidden="true">{index + 1}</span>
               <span className={css.text}>{candidate}</span>
+              <svg className={css.sendIcon} width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false">
+                <path d="M3.5 8H12M8.5 4.5L12 8L8.5 11.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
             </button>
           )
         })}

@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-25-liangshen-prediction-persistence.md: a8dd84ad3f1b206a798bca24aa04429965f02901
+2026-12-25-liangshen-prediction-persistence.zh.md: 39fbab5ffef60455e74e3fe60eab2cc49565582d

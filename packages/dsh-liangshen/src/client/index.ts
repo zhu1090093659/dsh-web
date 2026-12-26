@@ -134,6 +134,7 @@ export function apply(ctx: ClientContext): void {
     }
   }, {
     subscribeConfig: listener => settingsForm?.subscribe(listener) ?? (() => {}),
+    isConfigReady: () => settingsForm?.getSnapshot().status === 'ready',
   })
 
   installEnhancementClient(ctx, () => ({

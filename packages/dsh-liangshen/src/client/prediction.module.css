@@ -2,17 +2,17 @@
   box-sizing: border-box;
   width: 100%;
   max-width: 100%;
+  min-width: 0;
   margin-top: 4px;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 4px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-md);
-  background: var(--dsw-specific-menu);
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--dsw-alias-label-primary);
   font-size: var(--dsh-content-font-size-secondary, 13px);
-  line-height: 18px;
+  line-height: 20px;
 }
 
 .bar {
@@ -21,29 +21,32 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 22px;
-  padding: 0 2px;
+  min-height: 28px;
+  padding: 0 4px;
 }
 
-.keys {
+.heading {
   min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  overflow: hidden;
-}
-
-.kbd {
   display: inline-flex;
   align-items: center;
-  padding: 0 4px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-sm);
-  background: var(--dsw-alias-bg-layer-2, var(--dsw-specific-menu));
+  gap: 6px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.headingIcon {
+  width: 14px;
+  height: 14px;
+  flex: none;
   color: var(--dsw-alias-label-tertiary);
-  font-family: inherit;
-  font-size: 10px;
-  line-height: 16px;
+}
+
+.headingText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -51,65 +54,54 @@
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
   border: 0;
   border-radius: var(--dsw-radius-sm);
   background: transparent;
   color: var(--dsw-alias-label-tertiary);
-  font: inherit;
-  padding: 1px 4px;
+  padding: 4px;
   cursor: pointer;
 }
 
-.dismiss:hover,
+.dismiss:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
 .dismiss:focus-visible {
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
-  outline: none;
-}
-
-.dismiss:focus-visible {
-  box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l2);
-}
-
-.dismissIcon {
-  width: 12px;
-  height: 12px;
-  flex: none;
-}
-
-.escKbd {
-  padding: 0 3px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-sm);
-  color: var(--dsw-alias-label-tertiary);
-  font-family: inherit;
-  font-size: 10px;
-  line-height: 14px;
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 1px;
 }
 
 .list {
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 
 .item,
 .itemActive {
   box-sizing: border-box;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
   width: 100%;
+  min-width: 0;
+  min-height: 44px;
   border: 0;
-  border-radius: var(--dsw-radius-sm);
+  border-radius: var(--dsw-radius-md);
   background: transparent;
   color: var(--dsw-alias-label-primary);
   font: inherit;
   font-size: var(--dsh-content-font-size-secondary, 13px);
-  line-height: 18px;
+  line-height: 20px;
   text-align: left;
-  padding: 4px 6px;
+  padding: 8px 10px;
   cursor: pointer;
 }
 
@@ -119,22 +111,13 @@
 
 .itemActive {
   background: var(--dsw-alias-interactive-bg-hover);
-  box-shadow: inset 2px 0 0 var(--dsw-alias-state-business-primary);
 }
 
-.index {
-  flex: none;
-  min-width: 14px;
-  padding-top: 1px;
-  color: var(--dsw-alias-label-tertiary);
-  font-variant-numeric: tabular-nums;
-  font-size: 11px;
-  line-height: 16px;
-}
-
-.itemActive .index {
-  color: var(--dsw-alias-state-business-primary);
-  font-weight: 600;
+.item:focus-visible,
+.itemActive:focus-visible {
+  background: var(--dsw-alias-interactive-bg-hover);
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 1px;
 }
 
 .text {
@@ -145,5 +128,33 @@
   -webkit-line-clamp: 2;
   overflow: hidden;
   overflow-wrap: anywhere;
+  word-break: break-word;
   white-space: normal;
+}
+
+.sendIcon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.itemActive .sendIcon {
+  color: var(--dsw-alias-state-business-primary);
+}
+
+@media (max-width: 480px) {
+  .root {
+    margin-top: 2px;
+  }
+
+  .bar {
+    padding: 0 2px;
+  }
+
+  .item,
+  .itemActive {
+    min-height: 44px;
+    padding: 8px;
+  }
 }

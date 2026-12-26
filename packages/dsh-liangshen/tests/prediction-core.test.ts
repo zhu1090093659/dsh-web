@@ -284,6 +284,34 @@ describe('core prediction protocol and parsing', () => {
     expect(enhancementCss).toMatch(/\.text\s*\{[^}]*max-height:\s*200px[^}]*overflow:\s*auto[^}]*\}/)
   })
 
+  it('user prediction CSS removes panel chrome numbers kbd and blue bars while keeping 44px targets two-line wrap and 390px layout', () => {
+    // Given: the shipped prediction CSS module source
+    const cssText = readFileSync('src/client/prediction.module.css', 'utf8')
+    const rootBlock = /\.root\s*\{[^}]*\}/.exec(cssText)?.[0] ?? ''
+    const itemBlock = /\.item,\s*\.itemActive\s*\{[^}]*\}/.exec(cssText)?.[0] ?? ''
+    const activeBlock = /\.itemActive\s*\{\s*background:[^}]*\}/.exec(cssText)?.[0] ?? ''
+    // When: chrome, item target, active state, clamp, focus and narrow viewport rules are checked
+    // Then: root has no border/menu background/shadow, items are borderless >=44px rounded targets, no blue bar shadow, focus-visible and 390px media query exist
+    expect(rootBlock).toContain('border: 0')
+    expect(rootBlock).toContain('background: transparent')
+    expect(rootBlock).not.toContain('box-shadow')
+    expect(itemBlock).toContain('min-height: 44px')
+    expect(itemBlock).toContain('border: 0')
+    expect(itemBlock).toContain('border-radius: var(--dsw-radius-md)')
+    expect(activeBlock).toContain('background: var(--dsw-alias-interactive-bg-hover)')
+    expect(activeBlock).not.toContain('box-shadow')
+    expect(cssText).toContain('.item:focus-visible')
+    expect(cssText).toContain('.dismiss:focus-visible')
+    expect(cssText).not.toContain('.index')
+    expect(cssText).not.toContain('.kbd')
+    expect(cssText).not.toContain('.escKbd')
+    expect(cssText).not.toContain('inset 2px')
+    expect(cssText).toContain('-webkit-line-clamp: 2')
+    expect(cssText).toContain('overflow-wrap: anywhere')
+    const mobileBlock = /@media \(max-width:\s*480px\)[\s\S]*$/.exec(cssText)?.[0] ?? ''
+    expect(mobileBlock).toContain('min-height: 44px')
+  })
+
   it('user derives model route max length from provider plus slash plus model caps for 320 and 321 boundaries', () => {
     // Given: maximum-length provider and model ids and component overflows
     const providerMax = 'p'.repeat(PREDICTION_MODEL_PROVIDER_MAX_CHARS)

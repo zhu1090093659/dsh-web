@@ -7,6 +7,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { LIANGSHEN_PRESET_ID } from '../core/lever.ts'
 import { PredictionTurnTail as PredictionTurnTailComponent } from './predictionOverlay.tsx'
+import { PredictionStorageStore, type StorageLike } from './prediction-storage.ts'
 import { en, zh, type LiangShenKey } from './locales.ts'
 import {
   PREDICTION_CLIENT_ROUTE,
@@ -284,6 +285,8 @@ interface SessionTrack {
   generation: number
   lastRequestedSignature: string | undefined
   dismissedSignature: string | undefined
+  configKey: string
+  configHydrated: boolean
   sending: boolean
   readonly observers: Set<string>
   inflight: InflightRequest | undefined
@@ -299,6 +302,9 @@ export interface PredictionClientOptions {
   readonly registerSlots?: (controller: PredictionClientController) => () => void
   readonly subscribeConfig?: (listener: () => void) => () => void
   readonly isLiangShenSession?: (sessionId: string) => boolean
+  readonly storage?: StorageLike | null
+  readonly now?: () => number
+  readonly isConfigReady?: () => boolean
 }
 
 interface ConfigFormLike {
@@ -368,6 +374,10 @@ export function isPredictionShortcutTargetAllowed(target?: unknown, activeElemen
   return elementTreeAllowsPredictionKey(target) && elementTreeAllowsPredictionKey(active)
 }
 
+function configKeyOf(config: ResolvedPredictionConfig): string {
+  return [config.promptPrediction ? '1' : '0', String(config.predictionCandidates), config.predictionModel].join('|')
+}
+
 export function defaultKeyGuards(): PredictionKeyGuards {
   if (typeof document === 'undefined') return {}
   try {
@@ -401,6 +411,8 @@ export class PredictionClientController {
   private readonly timeoutMs: number
   private readonly keyGuards: () => PredictionKeyGuards
   private readonly sessionEligible: (sessionId: string) => boolean
+  private readonly persistence: PredictionStorageStore
+  private readonly configReady: () => boolean
 
   constructor(
     private readonly ctx: Context,
@@ -412,6 +424,11 @@ export class PredictionClientController {
       ? options.timeoutMs
       : PREDICTION_CLIENT_TIMEOUT_MS
     this.keyGuards = options.keyGuards ?? defaultKeyGuards
+    this.configReady = options.isConfigReady ?? (() => true)
+    this.persistence = new PredictionStorageStore({
+      ...(options.storage !== undefined ? { storage: options.storage } : {}),
+      ...(options.now !== undefined ? { now: options.now } : {}),
+    })
     this.sessionEligible = options.isLiangShenSession ?? ((sessionId: string): boolean => {
       const sessions = readService<{
         projectionValues?(id: string): { agentPreset?: unknown } | undefined
@@ -522,6 +539,8 @@ export class PredictionClientController {
         generation: 0,
         lastRequestedSignature: undefined,
         dismissedSignature: undefined,
+        configKey: this.configReady() ? configKeyOf(this.safeConfig()) : '',
+        configHydrated: this.configReady(),
         sending: false,
         observers: new Set(),
         inflight: undefined,
@@ -556,25 +575,49 @@ export class PredictionClientController {
     inflight.controller.abort()
   }
 
+  private effectiveRouteFor(track: SessionTrack, config: ResolvedPredictionConfig): string {
+    return config.predictionModel !== '' ? config.predictionModel : track.sessionModel
+  }
+
   private anchorSignature(track: SessionTrack, config: ResolvedPredictionConfig): string {
     if (track.latestTurn === undefined || track.latestTurnSeq === undefined) return ''
-    const route = config.predictionModel !== '' ? config.predictionModel : track.sessionModel
-    return [config.promptPrediction ? '1' : '0', String(config.predictionCandidates), route, String(track.latestTurn), String(track.latestTurnSeq)].join('|')
+    return [config.promptPrediction ? '1' : '0', String(config.predictionCandidates), this.effectiveRouteFor(track, config), String(track.latestTurn), String(track.latestTurnSeq)].join('|')
   }
 
   observe(facts: PredictionInputFacts, actions: PredictionInputActionsLike, observerId?: string): void {
     if (this.closed || typeof facts.sessionId !== 'string' || facts.sessionId === '') return
     const track = this.trackFor(facts, actions, observerId)
+    const config = this.safeConfig()
     if (facts.sessionModel !== undefined) track.sessionModel = facts.sessionModel
+    if (config.predictionModel === '' && track.sessionModel === '') {
+      const stored = this.persistence.read(facts.sessionId)
+      if (stored !== undefined && stored.effectiveRoute !== '') track.sessionModel = stored.effectiveRoute
+    }
     if (isCompletedReplyTail(facts) && (track.latestTurn === undefined || facts.turn >= track.latestTurn)) {
       track.latestTurn = facts.turn
       track.latestTurnSeq = facts.seq
       track.anchorReady = true
     }
-    this.evaluateTrack(track, this.safeConfig())
+    this.evaluateTrack(track, config)
   }
 
   private evaluateTrack(track: SessionTrack, config: ResolvedPredictionConfig): void {
+    if (!this.configReady()) {
+      track.generation += 1
+      this.abortInflight(track)
+      this.hideFor(track.sessionId)
+      return
+    }
+    const nextConfigKey = configKeyOf(config)
+    if (!track.configHydrated) {
+      track.configHydrated = true
+      track.configKey = nextConfigKey
+    } else if (track.configKey !== nextConfigKey) {
+      this.persistence.clear(track.sessionId)
+      track.configKey = nextConfigKey
+      track.lastRequestedSignature = undefined
+    }
+
     if (!config.promptPrediction || !this.canPredict(track.sessionId, track.latest.agentPreset)) {
       track.generation += 1
       this.abortInflight(track)
@@ -606,6 +649,47 @@ export class PredictionClientController {
     }
 
     if (!draftReady || !track.anchorReady || signature === '') return
+
+    const stored = this.persistence.read(track.sessionId)
+    if (stored !== undefined) {
+      const matches = stored.turn === track.latestTurn
+        && stored.seq === track.latestTurnSeq
+        && stored.signature === signature
+        && stored.effectiveRoute === this.effectiveRouteFor(track, config)
+      if (matches) {
+        if (!stored.visible || stored.dismissed || stored.consumed) {
+          track.dismissedSignature = stored.signature
+          track.lastRequestedSignature = stored.signature
+          this.hideFor(track.sessionId)
+          return
+        }
+        if (track.dismissedSignature !== signature) {
+          let restoreSpan: TokenSpanLike
+          try {
+            restoreSpan = track.actions.captureInsertion()
+          } catch {
+            return
+          }
+          if (restoreSpan.draftRev !== track.latest.draftRev) return
+          track.lastRequestedSignature = stored.signature
+          this.publish({
+            sessionId: track.sessionId,
+            candidates: [...stored.candidates],
+            activeIndex: 0,
+            visible: true,
+            draftRev: restoreSpan.draftRev,
+            turn: stored.turn,
+            seq: stored.seq,
+            generation: track.generation,
+            signature: stored.signature,
+          })
+          return
+        }
+      } else {
+        this.persistence.clear(track.sessionId)
+      }
+    }
+
     if (track.lastRequestedSignature === signature || track.dismissedSignature === signature) return
     const current = this.store.getSnapshot()
     if (current.sessionId === track.sessionId && current.visible && current.signature === signature) return
@@ -702,6 +786,17 @@ export class PredictionClientController {
     } catch {
       return
     }
+    this.persistence.save({
+      sessionId: track.sessionId,
+      turn,
+      seq,
+      signature,
+      effectiveRoute: this.effectiveRouteFor(track, configNow),
+      candidates: [...candidates],
+      visible: true,
+      dismissed: false,
+      consumed: false,
+    })
     this.publish({
       sessionId: track.sessionId,
       candidates: [...candidates],
@@ -722,6 +817,17 @@ export class PredictionClientController {
     if (track !== undefined) {
       track.dismissedSignature = current.signature
       track.generation += 1
+      this.persistence.save({
+        sessionId: current.sessionId,
+        turn: current.turn,
+        seq: current.seq,
+        signature: current.signature,
+        effectiveRoute: this.effectiveRouteFor(track, this.safeConfig()),
+        candidates: [...current.candidates],
+        visible: false,
+        dismissed: true,
+        consumed: false,
+      })
     }
     this.publish(EMPTY_SNAPSHOT)
     return true
@@ -743,7 +849,7 @@ export class PredictionClientController {
 
   /** Explicit activation inserts through revision-guarded InputActions and submits once; never auto-sends on arrival. */
   adopt(index?: number, expected?: PredictionTurnRef): boolean {
-    if (this.closed || !this.safeConfig().promptPrediction) {
+    if (this.closed || !this.configReady() || !this.safeConfig().promptPrediction) {
       this.publish(EMPTY_SNAPSHOT)
       return false
     }
@@ -790,7 +896,12 @@ export class PredictionClientController {
 
     track.sending = true
     try {
-      const applied = track.actions.insertText(text, { start: span.start, end: span.end, draftRev: span.draftRev }) === true
+      let applied = false
+      try {
+        applied = track.actions.insertText(text, { start: span.start, end: span.end, draftRev: span.draftRev }) === true
+      } catch {
+        applied = false
+      }
       if (!applied) {
         this.hideFor(current.sessionId)
         return false
@@ -798,11 +909,24 @@ export class PredictionClientController {
       track.dismissedSignature = current.signature
       track.generation += 1
       this.publish(EMPTY_SNAPSHOT)
-      track.actions.submit?.()
+      try {
+        track.actions.submit?.()
+      } catch {
+        track.dismissedSignature = undefined
+        return false
+      }
+      this.persistence.save({
+        sessionId: current.sessionId,
+        turn: current.turn,
+        seq: current.seq,
+        signature: current.signature,
+        effectiveRoute: this.effectiveRouteFor(track, this.safeConfig()),
+        candidates: [...current.candidates],
+        visible: false,
+        dismissed: false,
+        consumed: true,
+      })
       return true
-    } catch {
-      this.hideFor(current.sessionId)
-      return false
     } finally {
       track.sending = false
     }

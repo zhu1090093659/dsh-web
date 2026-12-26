@@ -26,6 +26,7 @@ afterEach(() => {
     act(() => { root.unmount() })
   }
   for (const cleanup of cleanups.splice(0)) cleanup()
+  try { window.localStorage.clear() } catch {}
   document.body.replaceChildren()
 })
 
@@ -255,39 +256,95 @@ describe('liangshen prediction turn tail component', () => {
     expect(countDocks(view.container)).toBe(0)
   })
 
-  it('user sees compact kbd hints, icon dismiss with Esc hint, two-line item classes and active state, and dismiss icon sends nothing', async () => {
+  it('user sees lightweight header icon and title, borderless arrow items without numbers or kbd, and icon dismiss sends nothing', async () => {
     // Given: three candidates visible on turn 1
     const { controller, fake } = await makeReadyController()
     await primeTurn(controller, fake, { turn: 1, seq: 10 })
     const view = mountTurns(() => [makeProps(controller, fake.actions, { turn: 1, seq: 10 })])
-    // When: the turn-tail menu renders and user clicks its icon dismiss button
+    // When: the turn-tail suggestions render and user clicks the icon close button
     const dock = view.container.querySelector('[data-testid="liangshen-prediction-turn-tail"]') as HTMLElement
-    const hint = dock.querySelector('[data-dsh-part="prediction-hint"]') as HTMLElement
-    const kbds = Array.from(hint.querySelectorAll('kbd')).map(node => node.textContent)
+    const heading = dock.querySelector('[data-dsh-part="prediction-hint"]') as HTMLElement
     const dismiss = dock.querySelector('button[aria-label="' + zh['prediction.dismiss'] + '"]') as HTMLButtonElement
     const items = Array.from(dock.querySelectorAll('button[data-dsh-part="prediction-item"]')) as HTMLButtonElement[]
-    const dismissHasIcon = dismiss.querySelector('svg[aria-hidden="true"]') !== null
-    const dismissKbdText = dismiss.querySelector('kbd')?.textContent
+    const allKbdCount = dock.querySelectorAll('kbd').length
     const activeClasses = items.map(item => ({ cls: item.className, active: item.getAttribute('data-active') }))
     act(() => {
       dismiss.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    // Then: header shows only compact kbd chips, dismiss is an icon button with Esc hint, items use two-line text class and active style
+    // Then: no kbd/number badges; header has icon and 下一步建议 with tooltip; close and candidates have arrows, tabindex 0 and aria-keyshortcuts
     expect(dock.getAttribute('data-dsh-plugin')).toBe('liangshen')
     expect(dock.getAttribute('data-dsh-part')).toBe('prediction-dock')
-    expect(kbds).toEqual(['Alt+Up/Down', 'Alt+Enter'])
-    expect(hint.textContent).not.toContain('点击填入草稿')
-    expect(dismissHasIcon).toBe(true)
-    expect(dismissKbdText).toBe('Esc')
+    expect(dock.getAttribute('aria-keyshortcuts')).toBe('Alt+ArrowUp Alt+ArrowDown Alt+Enter Escape')
+    expect(allKbdCount).toBe(0)
+    expect(heading.textContent).toBe('下一步建议')
+    expect(heading.querySelector('svg[aria-hidden="true"]') !== null).toBe(true)
+    expect(heading.title).toContain('Alt+Enter')
+    expect(dismiss.querySelector('svg[aria-hidden="true"]') !== null).toBe(true)
+    expect(dismiss.tabIndex).toBe(0)
+    expect(dismiss.getAttribute('aria-keyshortcuts')).toBe('Escape')
+    expect(dismiss.title).toContain('Esc')
     expect(items).toHaveLength(3)
+    expect(items.map(item => item.textContent)).toEqual(['补充单元测试', '运行测试验证', '总结本次改动'])
+    expect(items.every(item => item.tabIndex === 0)).toBe(true)
+    expect(items.every(item => item.getAttribute('aria-keyshortcuts') === 'Alt+Enter')).toBe(true)
+    expect(items.every(item => item.title.includes('Alt+Enter'))).toBe(true)
+    expect(items.every(item => item.querySelector('svg.' + css.sendIcon + '[aria-hidden="true"]') !== null)).toBe(true)
     expect(activeClasses.map(entry => entry.active)).toEqual(['true', 'false', 'false'])
     expect(activeClasses[0]?.cls).toBe(css.itemActive)
     expect(activeClasses[1]?.cls).toBe(css.item)
     expect(items[0]?.querySelector('.' + css.text)?.className).toBe(css.text)
-    expect(items[0]?.getAttribute('aria-label')).toContain(zh['prediction.optionLabel'].replace('{index}', '1'))
     expect(countDocks(view.container)).toBe(0)
     expect(fake.insertCalls).toEqual([])
     expect(fake.submitCalls).toEqual([])
+  })
+
+  it('user candidates and close button are Tab-focusable, native Enter click sends once without window double fire, and menu Escape dismisses', async () => {
+    // Given: visible candidates and a real window capture key listener with default guards
+    const { controller, fake } = await makeReadyController()
+    await primeTurn(controller, fake, { turn: 1, seq: 10 })
+    cleanups.push(defaultAddKeyListener(event => { controller.handleKey(event) }))
+    const view = mountTurns(() => [makeProps(controller, fake.actions, { turn: 1, seq: 10 })])
+    const buttons = view.container.querySelectorAll('button[data-dsh-part="prediction-item"]')
+    const second = buttons[1] as HTMLButtonElement
+    // When: candidate receives focus (as after Tab) and then native Enter activation click runs after an un-prevented keydown
+    act(() => { second.focus() })
+    const focusedElement = document.activeElement
+    const activeAfterFocus = view.container.querySelector('[data-active="true"]')?.getAttribute('data-index')
+    const enterKey = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true })
+    act(() => { second.dispatchEvent(enterKey) })
+    // Native button activation on Enter produces click only because keydown was not prevented
+    if (!enterKey.defaultPrevented) {
+      act(() => { second.click() })
+    }
+    const submitsAfterNativeEnter = fake.submitCalls.length
+    // Second Enter on the now-detached button cannot send again
+    const secondEnter = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true })
+    act(() => { second.dispatchEvent(secondEnter) })
+    // When: fresh candidates render, focus close button, and press Escape inside menu
+    const revNow = fake.state.draftRev
+    await primeTurn(controller, fake, { turn: 2, seq: 20, draftRev: revNow })
+    const nextProps = makeProps(controller, fake.actions, { turn: 2, seq: 20, draftRev: revNow })
+    const container2 = document.createElement('div')
+    document.body.append(container2)
+    const root2 = createRoot(container2)
+    roots.push(root2)
+    act(() => { root2.render(<PredictionTurnTail {...nextProps} />) })
+    const closeButton = container2.querySelector('button[aria-label="' + zh['prediction.dismiss'] + '"]') as HTMLButtonElement
+    act(() => { closeButton.focus() })
+    const escOnClose = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true })
+    act(() => { closeButton.dispatchEvent(escOnClose) })
+    // Then: Tab focus reached candidate and updated active item; native Enter path sent once; Esc on menu close button dismissed without sending
+    expect(focusedElement).toBe(second)
+    expect(activeAfterFocus).toBe('1')
+    expect(enterKey.defaultPrevented).toBe(false)
+    expect(submitsAfterNativeEnter).toBe(1)
+    expect(fake.submitCalls).toEqual(['运行测试验证'])
+    expect(fake.insertCalls).toEqual(['运行测试验证'])
+    expect(secondEnter.defaultPrevented).toBe(false)
+    expect(closeButton.tabIndex).toBe(0)
+    expect(escOnClose.defaultPrevented).toBe(true)
+    expect(container2.querySelectorAll('[data-testid="liangshen-prediction-turn-tail"]')).toHaveLength(0)
+    expect(fake.submitCalls).toEqual(['运行测试验证'])
   })
 
   it('user clicking a candidate sends it once via public InputActions without setDraft, and late repeat click cannot resend', async () => {

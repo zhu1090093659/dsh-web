@@ -1,6 +1,9 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  PREDICTION_STORAGE_KEY,
+} from '../src/client/prediction-storage.ts'
+import {
   PREDICTION_CLIENT_ROUTE,
   PREDICTION_CLIENT_TIMEOUT_MS,
   PREDICTION_MODEL_CLIENT_ROUTE,
@@ -24,6 +27,7 @@ interface FakeEditorState {
   attachmentIds: string[]
   chipTokens: string[]
   insertForceFalse: boolean
+  submitForceThrow: boolean
 }
 
 function makeFakeActions(initial: Partial<FakeEditorState> = {}) {
@@ -34,6 +38,7 @@ function makeFakeActions(initial: Partial<FakeEditorState> = {}) {
     attachmentIds: ['file-1'],
     chipTokens: [],
     insertForceFalse: false,
+    submitForceThrow: false,
     ...initial,
   }
   const insertCalls: { text: string; span: TokenSpanLike }[] = []
@@ -60,6 +65,7 @@ function makeFakeActions(initial: Partial<FakeEditorState> = {}) {
       state.chipTokens = []
     },
     submit(): void {
+      if (state.submitForceThrow) throw new Error('submit failed synchronously')
       submitCalls.push(state.draft)
       state.draft = ''
       state.draftRev += 1
@@ -170,6 +176,29 @@ function keyEvent(
 afterEach(() => {
   vi.useRealTimers()
 })
+
+function makeMemoryStorage(initial?: string) {
+  const map = new Map<string, string>()
+  if (initial !== undefined) map.set(PREDICTION_STORAGE_KEY, initial)
+  const storage = {
+    getItem: (key: string) => (map.has(key) ? map.get(key)! : null),
+    setItem: (key: string, value: string) => { map.set(key, String(value)) },
+    removeItem: (key: string) => { map.delete(key) },
+  }
+  return { storage, map }
+}
+
+async function observePersisted(h: ReturnType<typeof makeHarness>, fake: ReturnType<typeof makeFakeActions>, overrides: Partial<PredictionInputFacts> = {}, observerId = 'obs-persist'): Promise<void> {
+  h.controller.observe(facts({ draftRev: fake.state.draftRev, ...overrides }), fake.actions, observerId)
+  await flushMicrotasks()
+}
+
+function diskRecordOf(backing: ReturnType<typeof makeMemoryStorage>, sessionId: string) {
+  const raw = backing.map.get(PREDICTION_STORAGE_KEY)
+  if (raw === undefined) return undefined
+  const parsed = JSON.parse(raw) as { entries?: Record<string, { candidates?: string[]; visible?: boolean; dismissed?: boolean; consumed?: boolean; signature?: string; effectiveRoute?: string; turn?: number; seq?: number }> }
+  return parsed.entries?.[sessionId]
+}
 
 describe('liangshen client prediction controller', () => {
   it('user requests for latest completed turn only, deduplicates per turn and seq, and never auto-sends on response', async () => {
@@ -1078,5 +1107,342 @@ describe('liangshen client prediction controller', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('user controller rebuild with same storage and unchanged config restores exact candidates with zero POST and live draftRev', async () => {
+    // Given: first controller generated and persisted candidates for turn 2 seq 20 at draftRev 7
+    const backing = makeMemoryStorage()
+    const original = ['补充单元测试', '运行测试验证', '总结本次改动']
+    const h1 = makeHarness({ extraOptions: { storage: backing.storage } })
+    const fake1 = makeFakeActions({ draftRev: 7 })
+    await observePersisted(h1, fake1, { turn: 2, seq: 20 })
+    const storedVisible = diskRecordOf(backing, 's1')
+    h1.controller.dispose()
+    // When: a brand-new controller over the same storage receives current empty draft at a newer live draftRev 19
+    const h2 = makeHarness({ extraOptions: { storage: backing.storage } })
+    const fake2 = makeFakeActions({ draftRev: 19 })
+    await observePersisted(h2, fake2, { turn: 2, seq: 20 })
+    // Then: exact original candidates restored, snapshot uses draftRev 19 (not 7), and zero POST requests were sent
+    expect(storedVisible?.visible).toBe(true)
+    expect(storedVisible?.candidates).toEqual(original)
+    expect(h2.fetchCalls).toHaveLength(0)
+    expect(h2.controller.getSnapshot().visible).toBe(true)
+    expect(h2.controller.getSnapshot().candidates).toEqual(original)
+    expect(h2.controller.getSnapshot().draftRev).toBe(19)
+    expect(h2.controller.getSnapshot().turn).toBe(2)
+    expect(h2.controller.getSnapshot().seq).toBe(20)
+    h2.controller.dispose()
+  })
+
+  it('user dismiss tombstone persists across controller rebuild without resurrection or POST on the same signature', async () => {
+    // Given: visible candidates persisted and then dismissed
+    const backing = makeMemoryStorage()
+    const h1 = makeHarness({ extraOptions: { storage: backing.storage } })
+    const fake1 = makeFakeActions()
+    await observePersisted(h1, fake1, { turn: 1, seq: 10 })
+    const dismissedOk = h1.controller.dismiss()
+    h1.controller.dispose()
+    const tombstone = diskRecordOf(backing, 's1')
+    // When: a rebuilt controller over the same storage observes the same turn and config
+    const h2 = makeHarness({ extraOptions: { storage: backing.storage } })
+    const fake2 = makeFakeActions()
+    await observePersisted(h2, fake2, { turn: 1, seq: 10 })
+    h2.controller.refreshConfig()
+    await flushMicrotasks()
+    const adoptAfterDismiss = h2.controller.adopt(0)
+    // Then: tombstone stays dismissed with no visible candidates, zero POST, and no send
+    expect(dismissedOk).toBe(true)
+    expect(tombstone).toMatchObject({ visible: false, dismissed: true, consumed: false })
+    expect(h2.fetchCalls).toHaveLength(0)
+    expect(h2.controller.getSnapshot().visible).toBe(false)
+    expect(adoptAfterDismiss).toBe(false)
+    expect(fake2.submitCalls).toEqual([])
+    h2.controller.dispose()
+  })
+
+  it('user consumed tombstone after adopt blocks reload resurrection while failed insertText never writes consumed', async () => {
+    // Given: one controller that adopts and one whose insertText refuses
+    const goodStore = makeMemoryStorage()
+    const hGood = makeHarness({ extraOptions: { storage: goodStore.storage } })
+    const fakeGood = makeFakeActions()
+    await observePersisted(hGood, fakeGood, { turn: 1, seq: 10 })
+    const adoptOk = hGood.controller.adopt(1, { turn: 1, seq: 10 })
+    const consumedDisk = diskRecordOf(goodStore, 's1')
+    hGood.controller.dispose()
+
+    const hReload = makeHarness({ extraOptions: { storage: goodStore.storage } })
+    const fakeReload = makeFakeActions()
+    await observePersisted(hReload, fakeReload, { turn: 1, seq: 10 })
+
+    const failStore = makeMemoryStorage()
+    const hFail = makeHarness({ extraOptions: { storage: failStore.storage } })
+    const fakeFail = makeFakeActions({ insertForceFalse: true })
+    await observePersisted(hFail, fakeFail, { turn: 1, seq: 10 })
+    const failedAdopt = hFail.controller.adopt(0, { turn: 1, seq: 10 })
+    const afterFailDisk = diskRecordOf(failStore, 's1')
+    hFail.controller.dispose()
+    // When: reload after failed insert observes again
+    const hFailReload = makeHarness({ extraOptions: { storage: failStore.storage } })
+    const fakeFailReload = makeFakeActions()
+    await observePersisted(hFailReload, fakeFailReload, { turn: 1, seq: 10 })
+    // Then: successful adopt wrote consumed tombstone blocking reload, while failed insert kept visible record and reload restores it without POST
+    expect(adoptOk).toBe(true)
+    expect(consumedDisk).toMatchObject({ visible: false, dismissed: false, consumed: true })
+    expect(hReload.fetchCalls).toHaveLength(0)
+    expect(hReload.controller.getSnapshot().visible).toBe(false)
+    expect(fakeReload.submitCalls).toEqual([])
+    expect(fakeReload.insertCalls).toEqual([])
+    expect(failedAdopt).toBe(false)
+    expect(afterFailDisk).toMatchObject({ visible: true, dismissed: false, consumed: false })
+    expect(hFailReload.fetchCalls).toHaveLength(0)
+    expect(hFailReload.controller.getSnapshot().visible).toBe(true)
+    hReload.controller.dispose()
+    hFailReload.controller.dispose()
+  })
+
+  it('user non-empty draft after reload keeps stored record hidden and restores after draft clears with new draftRev and no POST', async () => {
+    // Given: stored visible candidates from a prior controller
+    const backing = makeMemoryStorage()
+    const h1 = makeHarness({ extraOptions: { storage: backing.storage } })
+    const fake1 = makeFakeActions({ draftRev: 5 })
+    await observePersisted(h1, fake1, { turn: 1, seq: 10 })
+    h1.controller.dispose()
+    // When: rebuilt controller first sees a non-empty draft then draft cleared at draftRev 41
+    const h2 = makeHarness({ extraOptions: { storage: backing.storage } })
+    const fake2 = makeFakeActions({ draft: '临时输入', draftRev: 40 })
+    await observePersisted(h2, fake2, { turn: 1, seq: 10, draft: '临时输入', draftRev: 40 })
+    h2.controller.observe(facts({ turn: 1, seq: 10, draft: '临时输入', draftRev: 40 }), fake2.actions, 'obs-s1-1')
+    const hiddenWithDraft = h2.controller.getSnapshot().visible
+    const keptOnDisk = diskRecordOf(backing, 's1')
+    fake2.state.draft = ''
+    fake2.state.draftRev = 41
+    h2.controller.observe(facts({ turn: 1, seq: 10, draft: '', draftRev: 41 }), fake2.actions, 'obs-s1-1')
+    await flushMicrotasks()
+    // Then: hidden while non-empty, kept on disk, restored with draftRev 41 and zero POST after clearing
+    expect(hiddenWithDraft).toBe(false)
+    expect(keptOnDisk?.visible).toBe(true)
+    expect(h2.controller.getSnapshot().visible).toBe(true)
+    expect(h2.controller.getSnapshot().draftRev).toBe(41)
+    expect(h2.controller.getSnapshot().candidates).toEqual(['补充单元测试', '运行测试验证', '总结本次改动'])
+    expect(h2.fetchCalls).toHaveLength(0)
+    h2.controller.dispose()
+  })
+
+  it('user initial config refresh does not clear storage while real candidate count model and toggle changes refetch', async () => {
+    // Given: a stored record produced with predictionCandidates 3 and follow model sess/m1
+    const backing = makeMemoryStorage()
+    const h1 = makeHarness({ extraOptions: { storage: backing.storage } })
+    const fake1 = makeFakeActions()
+    h1.controller.observe(facts({ turn: 1, seq: 10, sessionModel: 'sess/m1' }), fake1.actions, 'obs-init')
+    await flushMicrotasks()
+    h1.controller.dispose()
+    // When: fresh controller calls refreshConfig before observe with unchanged config, then observes
+    const hSame = makeHarness({ extraOptions: { storage: backing.storage } })
+    hSame.controller.refreshConfig()
+    const hSameFake = makeFakeActions()
+    hSame.controller.observe(facts({ turn: 1, seq: 10, sessionModel: 'sess/m1' }), hSameFake.actions, 'obs-same')
+    await flushMicrotasks()
+
+    // Given/When: another fresh controller where candidate count differs before reload
+    const hCount = makeHarness({ config: { promptPrediction: true, predictionCandidates: 1 }, extraOptions: { storage: backing.storage } })
+    const hCountFake = makeFakeActions()
+    await observePersisted(hCount, hCountFake, { turn: 1, seq: 10, sessionModel: 'sess/m1' })
+    await flushMicrotasks()
+    hSame.controller.dispose()
+    hCount.controller.dispose()
+
+    // When: a fresh controller starts enabled then user toggles promptPrediction off then on in-session
+    const toggleStore = makeMemoryStorage()
+    let cfg: HarnessConfig = { promptPrediction: true, predictionCandidates: 3 }
+    let postCount = 0
+    const tController = new PredictionClientController(
+      { locale: { getLocale: () => ({ active: 'zh' }) } } as unknown as Context,
+      () => cfg,
+      {
+        storage: toggleStore.storage,
+        isLiangShenSession: () => true,
+        addKeyListener: () => () => {},
+        fetchImpl: (() => { postCount += 1; return Promise.resolve(okResponse(['甲指令', '乙指令', '丙指令'])) }) as unknown as typeof fetch,
+      },
+    )
+    const tFake = makeFakeActions()
+    tController.observe(facts({ turn: 1, seq: 10 }), tFake.actions, 't')
+    await flushMicrotasks()
+    cfg = { promptPrediction: false, predictionCandidates: 3 }
+    tController.refreshConfig()
+    cfg = { promptPrediction: true, predictionCandidates: 3 }
+    tController.refreshConfig()
+    await flushMicrotasks()
+    const visibleAfterToggle = tController.getSnapshot().visible
+    tController.dispose()
+
+    // Then: unchanged config reload restored with fetch 0; changed candidate count refetched once with limit 1 and stored new signature; off->on refetched once
+    expect(hSame.fetchCalls).toHaveLength(0)
+    expect(hSameFake.state.draft).toBe('')
+    expect(hCount.fetchCalls).toHaveLength(1)
+    expect(hCount.fetchCalls[0]?.body.limit).toBe(1)
+    expect(diskRecordOf(backing, 's1')?.signature).toContain('1|1|sess/m1|1|10')
+    expect(postCount).toBe(2)
+    expect(visibleAfterToggle).toBe(true)
+  })
+
+  it('user follow-session before projection uses persisted effectiveRoute with no empty-route POST and refetches if real model differs', async () => {
+    // Given: stored candidates generated under follow route p/model-a
+    const backing = makeMemoryStorage()
+    const h1 = makeHarness({ extraOptions: { storage: backing.storage } })
+    const fake1 = makeFakeActions()
+    h1.controller.observe(facts({ turn: 1, seq: 10, sessionModel: 'p/model-a' }), fake1.actions, 'obs-1')
+    await flushMicrotasks()
+    h1.controller.dispose()
+    // When: rebuilt controller observes before projection arrives (sessionModel undefined), then same route arrives, then different route arrives
+    const h2 = makeHarness({ extraOptions: { storage: backing.storage } })
+    const fake2 = makeFakeActions()
+    h2.controller.observe(facts({ turn: 1, seq: 10, sessionModel: undefined }), fake2.actions, 'obs-1')
+    await flushMicrotasks()
+    const restoredBeforeProjection = h2.controller.getSnapshot().visible
+    const callsBeforeProjection = h2.fetchCalls.length
+    h2.controller.observe(facts({ turn: 1, seq: 10, sessionModel: 'p/model-a' }), fake2.actions, 'obs-1')
+    await flushMicrotasks()
+    const callsAfterSameProjection = h2.fetchCalls.length
+    h2.respond(() => Promise.resolve(okResponse(['模型 B 的新建议'])))
+    h2.controller.observe(facts({ turn: 1, seq: 10, sessionModel: 'p/model-b' }), fake2.actions, 'obs-1')
+    await flushMicrotasks()
+    // Then: persisted route matched without any POST; same projection caused no refetch; differing real model caused exactly one new POST and new candidates
+    expect(restoredBeforeProjection).toBe(true)
+    expect(callsBeforeProjection).toBe(0)
+    expect(callsAfterSameProjection).toBe(0)
+    expect(h2.fetchCalls).toHaveLength(1)
+    expect(h2.controller.getSnapshot().candidates).toEqual(['模型 B 的新建议'])
+    expect(diskRecordOf(backing, 's1')?.effectiveRoute).toBe('p/model-b')
+    h2.controller.dispose()
+  })
+
+  it('user new turn never restores old persisted turn and corrupt or oversized localStorage still allows fresh generation', async () => {
+    // Given: stored record for turn 1 and two broken storage preloads
+    const backing = makeMemoryStorage()
+    const h1 = makeHarness({ extraOptions: { storage: backing.storage } })
+    await showLatest(h1, makeFakeActions(), 1, 10)
+    h1.controller.dispose()
+    const corruptStore = makeMemoryStorage('{corrupt-json')
+    const hugeStore = makeMemoryStorage('x'.repeat(600 * 1024))
+    // When: fresh controllers observe for the newer turn and for corrupted or oversized storage
+    const hNewTurn = makeHarness({ extraOptions: { storage: backing.storage } })
+    await observePersisted(hNewTurn, makeFakeActions(), { turn: 2, seq: 20 })
+    const hCorrupt = makeHarness({ extraOptions: { storage: corruptStore.storage } })
+    await observePersisted(hCorrupt, makeFakeActions(), { turn: 1, seq: 10 })
+    const hHuge = makeHarness({ extraOptions: { storage: hugeStore.storage } })
+    await observePersisted(hHuge, makeFakeActions(), { turn: 1, seq: 10 })
+    // Then: new turn did not show old record and fetched once; corrupt/oversized storage degraded safely and overwrote with valid records
+    expect(hNewTurn.fetchCalls).toHaveLength(1)
+    expect(hNewTurn.controller.getSnapshot().turn).toBe(2)
+    expect(diskRecordOf(backing, 's1')?.turn).toBe(2)
+    expect(hCorrupt.fetchCalls).toHaveLength(1)
+    expect(hCorrupt.controller.getSnapshot().visible).toBe(true)
+    expect(diskRecordOf(corruptStore, 's1')?.visible).toBe(true)
+    expect(hHuge.fetchCalls).toHaveLength(1)
+    expect(hHuge.controller.getSnapshot().visible).toBe(true)
+    expect(diskRecordOf(hugeStore, 's1')?.visible).toBe(true)
+    hNewTurn.controller.dispose()
+    hCorrupt.controller.dispose()
+    hHuge.controller.dispose()
+  })
+
+  it('user pre-ready settings never clear storage or fetch and first ready refresh restores before real off on refetches', async () => {
+    // Given: stored visible candidates from an enabled session and a rebuilt controller whose settings form is not yet ready (promptPrediction false)
+    const backing = makeMemoryStorage()
+    const h1 = makeHarness({ extraOptions: { storage: backing.storage } })
+    const fake1 = makeFakeActions()
+    await observePersisted(h1, fake1, { turn: 1, seq: 10, sessionModel: 'sess/m1' })
+    h1.controller.dispose()
+    let ready = false
+    const h2 = makeHarness({
+      config: { promptPrediction: false, predictionCandidates: 3 },
+      extraOptions: { storage: backing.storage, isConfigReady: () => ready },
+    })
+    const fake2 = makeFakeActions()
+    // When: observe and refreshConfig run before settings ready with sessionModel still undefined, then settings become ready true
+    h2.controller.observe(facts({ turn: 1, seq: 10, sessionModel: undefined }), fake2.actions, 'pre-ready')
+    h2.controller.refreshConfig()
+    await flushMicrotasks()
+    const callsWhileUnready = h2.fetchCalls.length
+    const visibleWhileUnready = h2.controller.getSnapshot().visible
+    const recordStillOnDisk = diskRecordOf(backing, 's1')
+    ready = true
+    h2.setConfig({ promptPrediction: true, predictionCandidates: 3 })
+    h2.controller.refreshConfig()
+    await flushMicrotasks()
+    const callsAfterFirstReady = h2.fetchCalls.length
+    const visibleAfterFirstReady = h2.controller.getSnapshot().visible
+    const candidatesAfterFirstReady = h2.controller.getSnapshot().candidates
+    // When: user now genuinely toggles promptPrediction off then on inside the hydrated controller
+    h2.setConfig({ promptPrediction: false, predictionCandidates: 3 })
+    h2.controller.refreshConfig()
+    const hiddenAfterRealOff = h2.controller.getSnapshot().visible
+    h2.setConfig({ promptPrediction: true, predictionCandidates: 3 })
+    h2.controller.refreshConfig()
+    await flushMicrotasks()
+    // Then: unready phase kept storage and sent nothing; first ready restored with fetch 0; real off/on fetched exactly one new POST
+    expect(callsWhileUnready).toBe(0)
+    expect(visibleWhileUnready).toBe(false)
+    expect(recordStillOnDisk?.visible).toBe(true)
+    expect(callsAfterFirstReady).toBe(0)
+    expect(visibleAfterFirstReady).toBe(true)
+    expect(candidatesAfterFirstReady).toEqual(['补充单元测试', '运行测试验证', '总结本次改动'])
+    expect(hiddenAfterRealOff).toBe(false)
+    expect(h2.fetchCalls).toHaveLength(1)
+    expect(h2.controller.getSnapshot().visible).toBe(true)
+    h2.controller.dispose()
+  })
+
+  it('user submit throwing after insertText writes no consumed tombstone and reload restores with zero POST while reentry stays blocked', async () => {
+    // Given: visible stored candidates whose submit throws synchronously after insertText
+    const backing = makeMemoryStorage()
+    const h1 = makeHarness({ extraOptions: { storage: backing.storage } })
+    const fake1 = makeFakeActions()
+    await observePersisted(h1, fake1, { turn: 1, seq: 10 })
+    fake1.state.submitForceThrow = true
+    // When: adopt runs with a throwing submit
+    const adoptResult = h1.controller.adopt(0, { turn: 1, seq: 10 })
+    const diskAfterThrow = diskRecordOf(backing, 's1')
+    h1.controller.dispose()
+    // When: a rebuilt controller observes the same session with same storage
+    const h2 = makeHarness({ extraOptions: { storage: backing.storage } })
+    const fake2 = makeFakeActions()
+    await observePersisted(h2, fake2, { turn: 1, seq: 10 })
+    // Also check reentrant adopt inside submit is still blocked synchronously without extra submit
+    let reentrantResult: boolean | undefined
+    const backingRe = makeMemoryStorage()
+    const fakeRe = makeFakeActions()
+    const h3 = new PredictionClientController(
+      { locale: { getLocale: () => ({ active: 'zh' }) } } as unknown as Context,
+      () => ({ promptPrediction: true, predictionCandidates: 3 }),
+      {
+        storage: backingRe.storage,
+        isLiangShenSession: () => true,
+        addKeyListener: () => () => {},
+        fetchImpl: (() => Promise.resolve(okResponse(['重入防护测试指令', '第二条候选指令']))) as unknown as typeof fetch,
+      },
+    )
+    h3.observe(facts({ turn: 1, seq: 10 }), fakeRe.actions, 're')
+    await flushMicrotasks()
+    const baseSubmit = fakeRe.actions.submit!.bind(fakeRe.actions)
+    fakeRe.actions.submit = () => {
+      baseSubmit()
+      reentrantResult = h3.adopt(1)
+    }
+    const outerResult = h3.adopt(0)
+    h3.dispose()
+    // Then: throwing submit returned false, left visible non-consumed disk record, reload restored fetch=0; reentrant adopt blocked during submit
+    expect(adoptResult).toBe(false)
+    expect(fake1.insertCalls).toHaveLength(1)
+    expect(fake1.submitCalls).toEqual([])
+    expect(diskAfterThrow).toMatchObject({ visible: true, dismissed: false, consumed: false })
+    expect(h2.fetchCalls).toHaveLength(0)
+    expect(h2.controller.getSnapshot().visible).toBe(true)
+    expect(h2.controller.getSnapshot().candidates).toEqual(['补充单元测试', '运行测试验证', '总结本次改动'])
+    expect(outerResult).toBe(true)
+    expect(reentrantResult).toBe(false)
+    expect(fakeRe.submitCalls).toHaveLength(1)
+    h2.controller.dispose()
   })
 })

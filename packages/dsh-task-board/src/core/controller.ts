@@ -1,3 +1,4 @@
+import { normalizeParallel } from './board-rules.ts'
 import type { TaskStore } from './store.ts'
 import { hasOpenExecution, withStatus, type NewTaskInput, type TaskRecord, type TaskStatus } from './tasks.ts'
 import type { TaskAttachment, TaskAttachmentKind } from './attachment.ts'
@@ -31,6 +32,8 @@ export interface TaskBoardTransport {
   subscribe(listener: (event?: TaskBoardEventPayload) => void): () => void
   parseDraft?(request: TaskBoardParseRequest, signal?: AbortSignal): Promise<TaskBoardParseDraft>
   uploadAttachment?(file: File, kind: TaskAttachmentKind): Promise<TaskAttachment>
+  uploadStagedAttachment?(file: File, kind: TaskAttachmentKind): Promise<{ stagedId?: string; attachment: TaskAttachment }>
+  gatherSessions?(): Promise<{ added: number; taskIds: string[] }>
 }
 
 export interface SessionsControllerFace {
@@ -90,7 +93,7 @@ export interface ExecutionOptionsSnapshot {
   models?: readonly ExecutionModelOption[]
 }
 
-export type HostMirror = Pick<TaskBoardSnapshot, 'revision' | 'extensionsRevision' | 'scheduler' | 'power' | 'sessionDefaultPermission' | 'maxSubtaskDepth' | 'cardDefaults' | 'extensions' | 'attachmentLimits'>
+export type HostMirror = Pick<TaskBoardSnapshot, 'revision' | 'extensionsRevision' | 'scheduler' | 'power' | 'sessionDefaultPermission' | 'maxSubtaskDepth' | 'cardDefaults' | 'extensions' | 'attachmentLimits' | 'parallel'>
 
 export interface ComposeTaskDraft {
   readonly title?: string
@@ -338,10 +341,11 @@ export class BoardController {
     return task
   }
 
-  async createTaskConfirmed(input: NewTaskInput): Promise<TaskRecord | undefined> {
-    if (this.deps.transport === undefined) return this.createTask(input)
+  async createTaskConfirmed(input: NewTaskInput & { attach?: string[] }): Promise<TaskRecord | undefined> {
+    const { attach: _attach, ...cleanInput } = input
+    if (this.deps.transport === undefined) return this.createTask(cleanInput)
     const id = this.uuid()
-    const preview = applyCreateTask(this.tasks, input, this.now(), id, this.mirrorDepth(), undefined, this.hostState?.cardDefaults).task
+    const preview = applyCreateTask(this.tasks, cleanInput, this.now(), id, this.mirrorDepth(), undefined, this.hostState?.cardDefaults).task
     if (preview === undefined) return undefined
     return await this.commitRemote({ kind: 'create', id, input }, id)
       ? this.tasks.find(task => task.id === id)
@@ -349,11 +353,12 @@ export class BoardController {
   }
 
   /** Host confirmation decides the result; the legacy path applies synchronously. */
-  async updateTask(id: string, patch: TaskUpdatePatch): Promise<boolean> {
+  async updateTask(id: string, patch: TaskUpdatePatch & { attach?: string[] }): Promise<boolean> {
     if (this.deps.transport !== undefined) {
       return await this.commitRemote({ kind: 'update', taskId: id, patch }, id)
     }
-    this.tasks = [...applyUpdateTask(this.tasks, id, patch, this.now())]
+    const { attach: _attach, ...cleanPatch } = patch
+    this.tasks = [...applyUpdateTask(this.tasks, id, cleanPatch, this.now())]
     this.persistAndNotify()
     return true
   }
@@ -389,6 +394,36 @@ export class BoardController {
     const upload = transport?.uploadAttachment
     if (transport === undefined || upload === undefined) return undefined
     return await upload.call(transport, file, kind)
+  }
+
+  async uploadStagedAttachment(file: File, kind: TaskAttachmentKind): Promise<{ stagedId?: string; attachment: TaskAttachment } | undefined> {
+    const transport = this.deps.transport
+    if (transport === undefined) return undefined
+    if (typeof transport.uploadStagedAttachment === 'function') {
+      return await transport.uploadStagedAttachment.call(transport, file, kind)
+    }
+    const attachment = await this.uploadAttachment(file, kind)
+    return attachment === undefined ? undefined : { attachment }
+  }
+
+  async setParallel(parallel: number): Promise<boolean> {
+    const normalized = normalizeParallel(parallel)
+    if (this.deps.transport !== undefined) {
+      return await this.commitRemote({ kind: 'set-parallel', parallel: normalized })
+    }
+    return false
+  }
+
+  async gatherSessions(): Promise<boolean> {
+    const transport = this.deps.transport
+    if (transport === undefined || typeof transport.gatherSessions !== 'function') return false
+    try {
+      await transport.gatherSessions.call(transport)
+      return await this.refreshRemote()
+    } catch (error) {
+      await this.refreshRemote(messageOf(error))
+      return false
+    }
   }
 
   moveTask(id: string, status: TaskStatus): void {
@@ -655,6 +690,7 @@ export class BoardController {
       ...(cardDefaults === undefined ? {} : { cardDefaults }),
       ...(extensions === undefined ? {} : { extensions }),
       ...(attachmentLimits === undefined ? {} : { attachmentLimits }),
+      ...(snapshot.parallel === undefined ? {} : { parallel: snapshot.parallel }),
     }
   }
 

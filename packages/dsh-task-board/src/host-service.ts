@@ -15,21 +15,27 @@ import { projectSnapshotForWire } from './core/wire-projection.ts'
 import type { CardDefaults } from './core/card-defaults.ts'
 import { TaskBoardExtensionRegistry, type TaskBoardExtensionLogger } from './host/extension-registry.ts'
 import type { TaskBoardExtension, TaskBoardLaunchTrigger } from './core/extension.ts'
-import { isTaskPermission, normalizeTargetId, type ExecutionOutcome, type ExecutionSummary, type ScheduleMode, type TaskRecord, type TaskStatus } from './core/tasks.ts'
+import { hasOpenExecution, isTaskPermission, normalizeTargetId, type ExecutionOutcome, type ExecutionSummary, type ScheduleMode, type TaskRecord, type TaskStatus } from './core/tasks.ts'
 import type { ModelCatalogView } from './core/model-catalog.ts'
 import type { TaskPermission } from './core/handover.ts'
 import type { TaskAttachment } from './core/attachment.ts'
 import {
+  TaskBoardAttachmentError,
   publishedAttachmentLimits,
   verifyAttachments,
   type ModelInfoResolver,
   type TaskBoardAttachmentStore,
 } from './host/attachments.ts'
+import { BOARD_PARALLEL_MAX, BOARD_REVIEW_HOLD_MS, normalizeParallel, planParallelTopUp } from './core/board-rules.ts'
+import { AttachmentStagingRegistry } from './host/attachment-staging.ts'
+import { SharedBoardCoordinator } from './host/shared-board-store.ts'
+import { heldSessionIds, planGatherSessions, type GatherSessionCandidate } from './core/gather.ts'
 
 const POLL_FAILURE_MAX_BACKOFF_MS = 60_000
 const RECOVERY_TOLERANCE_MS = 60_000
 const MAX_TIMER_DELAY_MS = 2_147_483_647
 const UNREADABLE_SETTLE_POLLS = 24
+const SHARED_BOARD_SYNC_MS = 5_000
 
 const ABANDONED_LAUNCH_REASON = 'host stopped before this execution started'
 
@@ -100,6 +106,7 @@ const ACTION_KINDS: Readonly<Record<TaskBoardAction['kind'], true>> = {
   settle: true,
   'record-external-outcome': true,
   'set-schedule': true,
+  'set-parallel': true,
   run: true,
   rerun: true,
   rework: true,
@@ -113,6 +120,12 @@ const ACTION_KINDS: Readonly<Record<TaskBoardAction['kind'], true>> = {
 function attachmentsOfAction(action: Exclude<TaskBoardAction, { kind: 'extension-action' }>): TaskAttachment[] | undefined {
   if (action.kind === 'create') return action.input.attachments
   if (action.kind === 'update') return action.patch.attachments ?? undefined
+  return undefined
+}
+
+function attachIdsOfAction(action: Exclude<TaskBoardAction, { kind: 'extension-action' }>): string[] | undefined {
+  if (action.kind === 'create') return action.input.attach
+  if (action.kind === 'update') return action.patch.attach
   return undefined
 }
 
@@ -138,6 +151,12 @@ export class TaskBoardHostService {
   private preventIdleSleep = false
   private readonly modelCatalog: () => Promise<ModelCatalogView | undefined>
   private readonly timers: HostTimerFace
+  private readonly reviewHoldMs: number
+  private readonly stagingRegistry: AttachmentStagingRegistry
+  private sharedCoordinator?: SharedBoardCoordinator
+  private sharedTimer: (() => void) | undefined
+  private readonly reviewHolds = new Map<string, { dueAt: number; sessionId?: string; reply?: string; timer?: () => void }>()
+  private autoFilling = false
   private readonly cardDefaults: () => CardDefaults
   private readonly parentDispatchPreset: () => string
   private readonly runLaunchWidth: () => number
@@ -170,6 +189,9 @@ export class TaskBoardHostService {
     /** Only a positive legacy fingerprint refuses forced liangshen dispatcher runs. */
     legacyAgentTeams?: () => boolean
     extensionLogger?: TaskBoardExtensionLogger
+    reviewHoldMs?: number
+    staging?: AttachmentStagingRegistry
+    sharedBoardProjectDir?: string
   } = {}) {
     this.ledger = options.ledger ?? new HostTaskLedger(undefined, undefined, {
       sessionDefaultPermission: options.sessionDefaultPermission,
@@ -186,6 +208,8 @@ export class TaskBoardHostService {
     })
     this.workspaceRegistry = options.workspaceRegistry
     this.timers = options.timers ?? PROCESS_TIMERS
+    this.reviewHoldMs = options.reviewHoldMs ?? BOARD_REVIEW_HOLD_MS
+    this.stagingRegistry = options.staging ?? new AttachmentStagingRegistry({ now: options.now })
     this.power = options.power ?? new PowerInhibitor()
     this.now = options.now ?? Date.now
     this.cardDefaults = options.cardDefaults ?? (() => ({}))
@@ -216,6 +240,12 @@ export class TaskBoardHostService {
       this.syncPowerReasons()
       this.emit()
     })
+    if (options.sharedBoardProjectDir !== undefined && options.sharedBoardProjectDir.trim() !== '') {
+      this.sharedCoordinator = new SharedBoardCoordinator(options.sharedBoardProjectDir.trim(), {
+        now: this.now,
+        warn: (message) => { safeConsoleWarn(message) },
+      })
+    }
     this.power.subscribe(() => {
       // updateReasons emits on every poll tick even when nothing changed;
       // gate on the actual snapshot so the 5 s heartbeat does not push an
@@ -237,6 +267,24 @@ export class TaskBoardHostService {
     // schedule the Board should have served while running is then armed
     // normally by the timer below.
     this.recoverSchedule()
+    if (this.sharedCoordinator !== undefined && this.sharedTimer === undefined) {
+      this.sharedTimer = this.timers.interval(() => { this.syncSharedBoard() }, SHARED_BOARD_SYNC_MS)
+      this.syncSharedBoard()
+    }
+  }
+
+  syncSharedBoard(): void {
+    if (this.sharedCoordinator === undefined || this.disposed) return
+    try {
+      const before = this.statusMap()
+      this.sharedCoordinator.sync(
+        () => this.ledger.allTasks(),
+        merged => this.ledger.applySharedMerge(merged),
+      )
+      this.emitStatusChanges(before)
+    } catch (error) {
+      safeConsoleError('[dsh-task-board] shared board sync failed', error)
+    }
   }
 
   setConfiguration(active: boolean, preventIdleSleep: boolean, sessionPollSeconds?: number): void {
@@ -269,6 +317,10 @@ export class TaskBoardHostService {
       // A disabled board holds no timer: its schedules must not fire while the
       // master switch is off.
       this.clearScheduleTimer()
+      this.sharedTimer?.()
+      this.sharedTimer = undefined
+    } else if (active && this.sharedCoordinator !== undefined && this.sharedTimer === undefined) {
+      this.sharedTimer = this.timers.interval(() => { this.syncSharedBoard() }, SHARED_BOARD_SYNC_MS)
     }
     this.emit()
   }
@@ -281,9 +333,10 @@ export class TaskBoardHostService {
     return projectSnapshotForWire({
       schemaVersion: TASK_BOARD_SCHEMA_VERSION,
       revision: state.revision,
-      tasks: state.tasks,
+      tasks: this.visibleSharedTasks(state.tasks),
       scheduler: state.scheduler,
       power: this.power.snapshot(),
+      ...(this.ledger.parallel > 0 ? { parallel: this.ledger.parallel } : {}),
       sessionDefaultPermission: this.ledger.sessionDefaultPermission,
       maxSubtaskDepth: this.ledger.maxSubtaskDepth,
       ...(cardDefaults === undefined ? {} : { cardDefaults }),
@@ -373,21 +426,68 @@ export class TaskBoardHostService {
   }
 
   /** Verifies client-asserted attachment metadata against storage before ledger commit. */
+  stageAttachment(attachment: TaskAttachment): { stagedId: string; attachment: TaskAttachment } {
+    const ticket = this.stagingRegistry.stage(attachment)
+    return { stagedId: ticket.stagedId, attachment: ticket.attachment }
+  }
+
   async applyVerified(requestId: string, action: TaskBoardAction, initiator?: string): Promise<TaskBoardSnapshot> {
     if (!this.active) throw new Error('task board is disabled')
-    // A provider action never carries attachments: it is routed through the
-    // registry exactly like every other extension call.
     if (action.kind === 'extension-action') return await this.apply(requestId, action, initiator)
-    await this.verifyActionAttachments(action)
-    return projectSnapshotForWire(this.applyBoardAction(requestId, action, initiator, true))
+    if (action.kind !== 'create' && action.kind !== 'update') {
+      await this.verifyActionAttachments(action)
+      return projectSnapshotForWire(this.applyBoardAction(requestId, action, initiator, true))
+    }
+    const attach = attachIdsOfAction(action)
+    const directAttachments = attachmentsOfAction(action)
+    if (attach === undefined || attach.length === 0) {
+      await this.verifyActionAttachments(action)
+      return projectSnapshotForWire(this.applyBoardAction(requestId, action, initiator, true))
+    }
+    const taskId = action.kind === 'create' ? action.id : action.taskId
+    const baseAttachments = directAttachments
+      ?? (action.kind === 'update' ? (this.ledger.getTask(action.taskId)?.attachments ?? []) : [])
+    const pre = this.stagingRegistry.planClaim({ taskId, attach, baseAttachments })
+    if (!pre.ok) throw new TaskBoardAttachmentError(pre.code, pre.error)
+    if (pre.attachments.length > 0) await this.verifyAttachmentList(pre.attachments)
+    // No await between final plan, ledger commit and markClaimed: the claim is atomic.
+    const finalPlan = this.stagingRegistry.planClaim({ taskId, attach, baseAttachments })
+    if (!finalPlan.ok) throw new TaskBoardAttachmentError(finalPlan.code, finalPlan.error)
+    const current = action.kind === 'update' ? (this.ledger.getTask(action.taskId)?.attachments ?? []) : []
+    const sameAsCurrent = current.length === finalPlan.attachments.length
+      && current.every((item, index) => item.attachmentId === finalPlan.attachments[index]?.attachmentId)
+    const resolved = this.withResolvedAttachments(action, finalPlan.attachments, directAttachments !== undefined || !sameAsCurrent)
+    const snapshot = this.applyBoardAction(requestId, resolved, initiator, true)
+    this.stagingRegistry.markClaimed(taskId, finalPlan.claimedIds)
+    return projectSnapshotForWire(snapshot)
+  }
+
+  private withResolvedAttachments(
+    action: Exclude<TaskBoardAction, { kind: 'extension-action' }>,
+    attachments: readonly TaskAttachment[],
+    includeList: boolean,
+  ): Exclude<TaskBoardAction, { kind: 'extension-action' }> {
+    if (action.kind === 'create') {
+      const { attach: _attach, ...input } = action.input
+      return { ...action, input: includeList && attachments.length > 0 ? { ...input, attachments: [...attachments] } : input }
+    }
+    if (action.kind === 'update') {
+      const { attach: _attach, ...patch } = action.patch
+      return { ...action, patch: includeList ? { ...patch, attachments: attachments.length > 0 ? [...attachments] : null } : patch }
+    }
+    return action
+  }
+
+  private async verifyAttachmentList(attachments: readonly TaskAttachment[]): Promise<void> {
+    const store = this.attachmentStore()
+    if (store === undefined) throw new Error('this deployment serves no attachment storage')
+    await verifyAttachments(store, attachments)
   }
 
   private async verifyActionAttachments(action: Exclude<TaskBoardAction, { kind: 'extension-action' }>): Promise<void> {
     const attachments = attachmentsOfAction(action)
     if (attachments === undefined || attachments.length === 0) return
-    const store = this.attachmentStore()
-    if (store === undefined) throw new Error('this deployment serves no attachment storage')
-    await verifyAttachments(store, attachments)
+    await this.verifyAttachmentList(attachments)
   }
 
   apply(requestId: string, action: Extract<TaskBoardAction, { kind: 'extension-action' }>, initiator?: string, trigger?: TaskBoardLaunchTrigger): Promise<TaskBoardSnapshot>
@@ -427,8 +527,14 @@ export class TaskBoardHostService {
     // in-process capability face, the agent tools and the legacy import never
     // carry them, and an action that does is refused here rather than
     // committed without the storage proof.
-    if (!attachmentVerified && attachmentsOfAction(action) !== undefined) {
+    if (!attachmentVerified && (attachmentsOfAction(action) !== undefined || attachIdsOfAction(action) !== undefined)) {
       throw new Error('attachments must be applied through the verified attachment action route')
+    }
+    if (attachIdsOfAction(action) !== undefined) {
+      throw new Error('attach claims must be resolved through the verified attachment action route')
+    }
+    if ('taskId' in action && (action.kind === 'run' || action.kind === 'rerun' || action.kind === 'rework' || action.kind === 'move' || action.kind === 'archive' || action.kind === 'delete')) {
+      this.cancelReviewHold(action.taskId)
     }
     const before = this.statusMap()
     if (action.kind === 'run' || action.kind === 'rerun' || action.kind === 'rework') this.assertSpendCap()
@@ -441,12 +547,18 @@ export class TaskBoardHostService {
     // the pending fire exactly as it was.
     if (SCHEDULE_WRITE_ACTIONS.has(action.kind)) this.refreshSchedule()
     this.emitStatusChanges(before, initiator)
-    if (action.kind === 'delete') this.extensions.emitTaskDeleted({ taskId: action.taskId })
+    if (action.kind === 'delete') {
+      this.stagingRegistry.releaseCard(action.taskId)
+      this.extensions.emitTaskDeleted({ taskId: action.taskId })
+    }
+    if (!this.autoFilling) this.autoFillParallel()
+    const state = this.ledger.state()
     return {
       schemaVersion: TASK_BOARD_SCHEMA_VERSION,
-      revision: result.state.revision,
-      tasks: result.state.tasks,
-      scheduler: result.state.scheduler,
+      revision: state.revision,
+      tasks: this.visibleSharedTasks(state.tasks),
+      scheduler: state.scheduler,
+      ...(this.ledger.parallel > 0 ? { parallel: this.ledger.parallel } : {}),
       power: this.power.snapshot(),
     }
   }
@@ -494,6 +606,10 @@ export class TaskBoardHostService {
     this.disposed = true
     this.queueResumeInFlight.clear()
     this.queueResumeAttempted.clear()
+    for (const hold of this.reviewHolds.values()) hold.timer?.()
+    this.reviewHolds.clear()
+    this.sharedTimer?.()
+    this.sharedTimer = undefined
     // Launches still waiting for a slot can never start now: settle them so
     // their cards leave the running column here, instead of waiting for the
     // next Host start's interrupted-start recovery. Launches already in flight
@@ -551,8 +667,11 @@ export class TaskBoardHostService {
         }),
         ...(schedule === undefined ? {} : { schedule }),
         ...(rework === undefined ? {} : { rework }),
+        boardContext: {
+          siblings: this.ledger.allTasks().filter(item => item.archivedAt === undefined),
+        },
       }
-      const promptContext = Object.keys(contextParts).length === 0 ? undefined : contextParts
+      const promptContext = contextParts
       // Freeze one catalog per run group before prompting any member so queued
       // launches cannot observe different capabilities.
       const { catalog } = await (freezeCatalog ?? (() => this.readRunCatalog()))()
@@ -644,7 +763,11 @@ export class TaskBoardHostService {
       armedSchedules: current.armedSchedules,
       sessionStateKnown: true,
     })
-    await this.reconcileExecutions(running.items, current.openExecutions)
+    const stateCache = new Map<string, Promise<{ known: boolean; running?: boolean; blocked?: boolean }>>()
+    await this.reconcileExecutions(running.items, current.openExecutions, stateCache)
+    await this.reconcileTrackedSessions(running.items, stateCache)
+    await this.checkReviewHolds(stateCache)
+    this.autoFillParallel()
     return true
   }
 
@@ -713,6 +836,7 @@ export class TaskBoardHostService {
   private async reconcileExecutions(
     sessions: readonly SessionSummary[],
     executions: readonly OpenExecutionReference[],
+    stateCache: Map<string, Promise<{ known: boolean; running?: boolean; blocked?: boolean }>> = new Map(),
   ): Promise<void> {
     for (const execution of executions) {
       if (execution.sessionId === undefined) continue
@@ -726,7 +850,20 @@ export class TaskBoardHostService {
         if (result.outcome !== 'pending') {
           this.queueResumeAttempted.delete(execution.executionId)
           this.unreadablePolls.delete(execution.executionId)
-          this.settleAndNotify(execution.taskId, execution.executionId, result.outcome, 'error' in result ? result.error : undefined, result.summary)
+          if (result.outcome === 'blocked') {
+            this.cancelReviewHold(execution.taskId)
+            const reasonText = 'agent turn ended blocked; waiting for user input'
+            if (this.ledger.settleChatBlocked(execution.taskId, execution.executionId, reasonText, result.summary)) {
+              this.extensions.emitExecutionSettled({
+                taskId: execution.taskId,
+                executionId: execution.executionId,
+                outcome: 'cancelled',
+                error: reasonText,
+              })
+            }
+          } else {
+            this.settleAndNotify(execution.taskId, execution.executionId, result.outcome, 'error' in result ? result.error : undefined, result.summary, this.active)
+          }
           continue
         }
         if (result.unreadable === true) {
@@ -734,6 +871,13 @@ export class TaskBoardHostService {
           continue
         }
         this.unreadablePolls.delete(execution.executionId)
+        const flags = await this.readSessionFlagsCached(execution.sessionId, stateCache)
+        if (flags.known && flags.blocked === true) {
+          this.cancelReviewHold(execution.taskId)
+          this.ledger.setTaskNeedsYou(execution.taskId, true)
+          continue
+        }
+        if (flags.known) this.ledger.setTaskNeedsYou(execution.taskId, false)
         await this.reconcileStalledQueue(execution, sessions, summary)
       } catch {
         // A transient inspection or queue-resume failure never settles a running execution.
@@ -794,7 +938,7 @@ export class TaskBoardHostService {
   }
 
   /** Counts unreadable idle-session history and fails the execution after the bounded streak. */
-  private settleAndNotify(taskId: string, executionId: string, outcome: ExecutionOutcome, error?: string, summary?: ExecutionSummary): void {
+  private settleAndNotify(taskId: string, executionId: string, outcome: ExecutionOutcome, error?: string, summary?: ExecutionSummary, automaticChat = false): void {
     const before = this.ledger.getTask(taskId)
     if (before?.executions.find(entry => entry.id === executionId)?.endedAt !== undefined) {
       this.ledger.settle(taskId, executionId, outcome, error, summary)
@@ -802,6 +946,22 @@ export class TaskBoardHostService {
     }
     // Compare the whole board because one settlement can also write inherited descendant verdicts.
     const statuses = this.statusMap()
+    if (automaticChat) {
+      this.ledger.settleChatStop(taskId, executionId, outcome, error, summary)
+      this.emitStatusChanges(statuses)
+      const after = this.ledger.getTask(taskId)
+      const execution = after?.executions.find(entry => entry.id === executionId)
+      if (outcome !== 'failed' && after !== undefined && after.status === 'running' && !hasOpenExecution(after) && !this.disposed) {
+        this.armReviewHold(taskId, execution?.sessionId, summary?.text)
+      }
+      this.extensions.emitExecutionSettled({
+        taskId,
+        executionId,
+        outcome,
+        ...(error === undefined ? {} : { error }),
+      })
+      return
+    }
     this.ledger.settle(taskId, executionId, outcome, error, summary)
     this.emitStatusChanges(statuses)
     this.extensions.emitExecutionSettled({
@@ -810,6 +970,206 @@ export class TaskBoardHostService {
       outcome,
       ...(error === undefined ? {} : { error }),
     })
+  }
+
+  private readSessionFlagsCached(
+    sessionId: string,
+    cache: Map<string, Promise<{ known: boolean; running?: boolean; blocked?: boolean }>>,
+  ): Promise<{ known: boolean; running?: boolean; blocked?: boolean }> {
+    const hit = cache.get(sessionId)
+    if (hit !== undefined) return hit
+    const pending = this.runner.readSessionState(sessionId)
+    cache.set(sessionId, pending)
+    return pending
+  }
+
+  private cancelReviewHold(taskId: string): void {
+    const hold = this.reviewHolds.get(taskId)
+    if (hold?.timer !== undefined) hold.timer()
+    this.reviewHolds.delete(taskId)
+  }
+
+  private armReviewHold(taskId: string, sessionId: string | undefined, reply?: string): void {
+    this.cancelReviewHold(taskId)
+    const entry: { dueAt: number; sessionId?: string; reply?: string; timer?: () => void } = {
+      dueAt: this.now() + this.reviewHoldMs,
+      ...(sessionId === undefined ? {} : { sessionId }),
+      ...(reply === undefined ? {} : { reply }),
+    }
+    entry.timer = this.timers.timeout(() => {
+      entry.timer = undefined
+      void this.flushReviewHold(taskId)
+    }, this.reviewHoldMs)
+    this.reviewHolds.set(taskId, entry)
+  }
+
+  async flushReviewHold(
+    taskId: string,
+    stateCache: Map<string, Promise<{ known: boolean; running?: boolean; blocked?: boolean }>> = new Map(),
+  ): Promise<void> {
+    const hold = this.reviewHolds.get(taskId)
+    if (hold === undefined) return
+    if (this.now() < hold.dueAt) {
+      if (hold.timer !== undefined) return
+      hold.timer = this.timers.timeout(() => {
+        hold.timer = undefined
+        void this.flushReviewHold(taskId)
+      }, Math.max(1, hold.dueAt - this.now()))
+      return
+    }
+    hold.timer?.()
+    hold.timer = undefined
+    const task = this.ledger.getTask(taskId)
+    if (task === undefined || task.archivedAt !== undefined || task.status !== 'running' || hasOpenExecution(task)) {
+      this.reviewHolds.delete(taskId)
+      return
+    }
+    let stillStopped = true
+    let blockedNow = false
+    let knownNow = true
+    if (hold.sessionId !== undefined) {
+      const flags = await this.readSessionFlagsCached(hold.sessionId, stateCache)
+      if (flags.known) {
+        stillStopped = flags.running !== true && flags.blocked !== true
+        blockedNow = flags.blocked === true
+      } else {
+        const roster = await this.runner.listRunning()
+        if (roster.known) {
+          const summary = roster.items.find(item => item.sessionId === hold.sessionId)
+          stillStopped = summary === undefined || summary.running !== true
+        } else {
+          knownNow = false
+        }
+      }
+    }
+    const current = this.ledger.getTask(taskId)
+    if (current === undefined || current.archivedAt !== undefined || current.status !== 'running' || hasOpenExecution(current)) {
+      this.reviewHolds.delete(taskId)
+      return
+    }
+    if (!knownNow) return
+    if (!stillStopped) {
+      this.reviewHolds.delete(taskId)
+      this.ledger.setTaskNeedsYou(taskId, blockedNow)
+      return
+    }
+    this.reviewHolds.delete(taskId)
+    const reply = hold.reply ?? (hold.sessionId === undefined ? undefined : await this.runner.readSessionLastReply(hold.sessionId))
+    const latest = this.ledger.getTask(taskId)
+    if (latest === undefined || latest.status !== 'running' || hasOpenExecution(latest) || latest.archivedAt !== undefined) return
+    const statuses = this.statusMap()
+    if (this.ledger.applyReviewMove(taskId, reply)) {
+      this.emitStatusChanges(statuses)
+      this.autoFillParallel()
+    }
+  }
+
+  private async checkReviewHolds(
+    stateCache: Map<string, Promise<{ known: boolean; running?: boolean; blocked?: boolean }>>,
+  ): Promise<void> {
+    for (const taskId of [...this.reviewHolds.keys()]) {
+      await this.flushReviewHold(taskId, stateCache)
+    }
+  }
+
+  private async reconcileTrackedSessions(
+    sessions: readonly SessionSummary[],
+    stateCache: Map<string, Promise<{ known: boolean; running?: boolean; blocked?: boolean }>>,
+  ): Promise<void> {
+    const tracked = this.ledger.allTasks().filter(task => task.trackedSessionId !== undefined
+      && task.archivedAt === undefined
+      && !hasOpenExecution(task)
+      && (task.status === 'running' || task.status === 'review')
+      && !this.reviewHolds.has(task.id))
+    if (tracked.length === 0) return
+    const statuses = this.statusMap()
+    for (const task of tracked) {
+      const sessionId = task.trackedSessionId as string
+      const summary = sessions.find(item => item.sessionId === sessionId)
+      if (summary === undefined) {
+        if (task.needsYou === true) this.ledger.setTaskNeedsYou(task.id, false)
+        continue
+      }
+      const flags = await this.readSessionFlagsCached(sessionId, stateCache)
+      const working = flags.known ? flags.running === true : summary.running
+      const blocked = flags.known ? flags.blocked === true : false
+      if (working || blocked) {
+        this.ledger.moveTrackedToDoing(task.id, blocked)
+      } else if (task.status === 'running' && task.tracked === true) {
+        this.armReviewHold(task.id, sessionId, undefined)
+      } else if (task.needsYou === true) {
+        this.ledger.setTaskNeedsYou(task.id, false)
+      }
+    }
+    this.emitStatusChanges(statuses)
+  }
+
+  async gatherSessions(): Promise<{ added: number; taskIds: string[] }> {
+    if (!this.active) throw new Error('task board is disabled')
+    if (this.disposed) throw new Error('task board is disposed')
+    const roster = await this.runner.listRunning()
+    if (!roster.known) throw new Error('session roster is unavailable')
+    const held = heldSessionIds(this.ledger.allTasks())
+    const candidates: GatherSessionCandidate[] = []
+    for (const summary of roster.items) {
+      const sessionId = String(summary.sessionId)
+      if (held.has(sessionId) || summary.blank === true || summary.parentSessionId !== undefined) continue
+      const state = await this.runner.readSessionState(sessionId)
+      const blocked = state.known ? state.blocked === true : false
+      const running = state.known ? state.running === true : summary.running
+      const lastReply = running || blocked ? undefined : await this.runner.readSessionLastReply(sessionId)
+      const rawTitle = (summary.projections?.values as { title?: unknown } | undefined)?.title
+      candidates.push({
+        sessionId,
+        ...(typeof rawTitle === 'string' && rawTitle.trim() !== '' ? { title: rawTitle } : {}),
+        ...(summary.cwd === undefined ? {} : { cwd: summary.cwd }),
+        running,
+        ...(blocked ? { blocked: true } : {}),
+        blank: summary.blank,
+        ...(summary.parentSessionId === undefined ? {} : { parentSessionId: String(summary.parentSessionId) }),
+        ...(lastReply === undefined ? {} : { lastReply }),
+      })
+    }
+    const plan = planGatherSessions(candidates, this.ledger.allTasks())
+    const created = this.ledger.createGatheredTasks(plan)
+    this.autoFillParallel()
+    return { added: created.length, taskIds: created.map(task => task.id) }
+  }
+
+  autoFillParallel(): void {
+    if (!this.active || this.disposed || this.autoFilling) return
+    const parallel = this.ledger.parallel
+    if (parallel <= 0) return
+    this.autoFilling = true
+    try {
+      const maxSteps = parallel + this.ledger.allTasks().length
+      for (let step = 0; step < maxSteps; step += 1) {
+        if (this.spendCapBlocksLaunch()) return
+        const next = planParallelTopUp(this.ledger.allTasks(), parallel)
+        if (next.length === 0) return
+        const taskId = next[0] as string
+        try {
+          this.applyBoardAction(crypto.randomUUID(), { kind: 'run', taskId }, undefined, false, 'manual')
+        } catch (error) {
+          this.ledger.setTaskError(taskId, error instanceof Error ? error.message : String(error))
+        }
+      }
+    } finally {
+      this.autoFilling = false
+    }
+  }
+
+  private spendCapBlocksLaunch(): boolean {
+    const cap = this.spendBudgetTokens()
+    if (!(cap > 0)) return false
+    const used = this.spendUsedToday(this.now())
+    return used !== undefined && spendCapReached(used, cap)
+  }
+
+  private visibleSharedTasks(tasks: readonly TaskRecord[]): TaskRecord[] {
+    if (this.sharedCoordinator === undefined) return [...tasks]
+    const hidden = this.sharedCoordinator.hiddenTaskIds()
+    return hidden.size === 0 ? [...tasks] : tasks.filter(task => !hidden.has(task.id))
   }
 
   private noteUnreadableInspection(execution: OpenExecutionReference, reason: string | undefined): void {

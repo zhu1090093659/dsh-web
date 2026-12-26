@@ -414,6 +414,7 @@ export function settleExecution(
   now: number,
   error: string | undefined,
   summary?: ExecutionSummary,
+  columnOverride?: TaskStatus,
 ): TaskRecord {
   const index = task.executions.findIndex(execution => execution.id === executionId)
   if (index === -1) return task
@@ -430,7 +431,7 @@ export function settleExecution(
   }
   const executions = [...task.executions]
   executions[index] = settled
-  return { ...task, status: settledStatus(task, outcome), updatedAt: now, executions }
+  return { ...task, status: columnOverride ?? settledStatus(task, outcome), updatedAt: now, executions }
 }
 
 export function executionLabel(execution: ExecutionRecord): string {

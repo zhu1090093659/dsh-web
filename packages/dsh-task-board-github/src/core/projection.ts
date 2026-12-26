@@ -35,19 +35,20 @@ export function computeLabelWriteBack(
 ): { labelsToAdd: string[]; labelsToRemove: string[] } {
   const currentSet = new Set(currentLabels)
   const allStateLabels = new Set(Object.values(config.stateLabels))
-  const targetStateLabel = config.stateLabels[targetStatus]
+  const targetStateLabel = targetStatus === 'review' ? undefined : config.stateLabels[targetStatus]
 
   const labelsToRemove: string[] = []
   const labelsToAdd: string[] = []
 
-  for (const label of currentLabels) {
-    if (allStateLabels.has(label) && label !== targetStateLabel) {
-      labelsToRemove.push(label)
+  if (targetStateLabel !== undefined) {
+    for (const label of currentLabels) {
+      if (allStateLabels.has(label) && label !== targetStateLabel) {
+        labelsToRemove.push(label)
+      }
     }
-  }
-
-  if (!currentSet.has(targetStateLabel)) {
-    labelsToAdd.push(targetStateLabel)
+    if (!currentSet.has(targetStateLabel)) {
+      labelsToAdd.push(targetStateLabel)
+    }
   }
 
   if (prActive) {

@@ -217,6 +217,9 @@ function TaskCardInner({
           {excerpt !== '' && <span className={css.cardExcerpt} data-dsh-part="card-excerpt">{excerpt}</span>}
           <span className={css.cardMeta}>
             {decoration}
+            {task.needsYou === true && (
+              <span className={css.cardSchedule} data-needs-you="true">{t('card.needsYou')}</span>
+            )}
             {isSubtask && (
               <span className={css.cardSubtask} data-dsh-part="subtask-badge">{t('card.subtask')}</span>
             )}

@@ -903,6 +903,13 @@ export function TaskDetail({ controller, task, phase = 'open' }: { controller: B
                 prompt={current.prompt !== '' ? current.prompt : current.title}
               />
 
+              {current.lastReply !== undefined && current.lastReply !== '' && (
+                <section className={css.detailSection} data-last-reply="">
+                  <h4>{t('detail.lastReply')}</h4>
+                  <ClampedMarkdown source={current.lastReply} />
+                </section>
+              )}
+
               {current.tags !== undefined && current.tags.length > 0 && (
                 <section className={css.detailSection} data-dsh-part="tags">
                   <h4>{t('new.tags')}</h4>

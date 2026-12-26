@@ -125,6 +125,8 @@ export interface TaskBoardHostTransport {
   subscribe(listener: (event?: TaskBoardEventPayload) => void): () => void
   parseDraft(request: TaskBoardParseRequest, signal?: AbortSignal): Promise<TaskBoardParseDraft>
   uploadAttachment?(file: File, kind: TaskAttachmentKind): Promise<TaskAttachment>
+  uploadStagedAttachment?(file: File, kind: TaskAttachmentKind): Promise<{ stagedId?: string; attachment: TaskAttachment }>
+  gatherSessions?(): Promise<{ added: number; taskIds: string[] }>
 }
 
 export function attachmentImageUrl(attachmentId: string): string {
@@ -227,6 +229,10 @@ export class HttpTaskBoardHostTransport implements TaskBoardHostTransport {
   }
 
   async uploadAttachment(file: File, kind: TaskAttachmentKind): Promise<TaskAttachment> {
+    return (await this.uploadStagedAttachment(file, kind)).attachment
+  }
+
+  async uploadStagedAttachment(file: File, kind: TaskAttachmentKind): Promise<{ stagedId?: string; attachment: TaskAttachment }> {
     const controller = new AbortController()
     const timer = globalThis.setTimeout(() => { controller.abort() }, UPLOAD_TIMEOUT_MS)
     try {
@@ -244,9 +250,13 @@ export class HttpTaskBoardHostTransport implements TaskBoardHostTransport {
       } catch {
         parsed = undefined
       }
-      const record = parsed as { ok?: unknown; attachment?: unknown; error?: unknown } | undefined
+      const record = parsed as { ok?: unknown; stagedId?: unknown; attachment?: unknown; error?: unknown } | undefined
       if (response.ok) {
-        if (record !== undefined && isTaskAttachment(record.attachment)) return record.attachment
+        if (record !== undefined && isTaskAttachment(record.attachment)) {
+          return typeof record.stagedId === 'string' && record.stagedId !== ''
+            ? { stagedId: record.stagedId, attachment: record.attachment }
+            : { attachment: record.attachment }
+        }
         throw new HostApiError('unexpected', t('board.hostError.unexpected', { status: String(response.status) }), response.status)
       }
       const detail = typeof record?.error === 'string' && record.error !== '' ? record.error : String(response.status)
@@ -255,6 +265,22 @@ export class HttpTaskBoardHostTransport implements TaskBoardHostTransport {
       if (error instanceof HostApiError) throw error
       if (controller.signal.aborted) throw new HostApiError('timeout', t('board.hostError.timeout', { seconds: String(UPLOAD_TIMEOUT_MS / 1000) }))
       throw new HostApiError('unreachable', t('board.hostError.unreachable'))
+    } finally {
+      globalThis.clearTimeout(timer)
+    }
+  }
+
+  async gatherSessions(): Promise<{ added: number; taskIds: string[] }> {
+    const controller = new AbortController()
+    const timer = globalThis.setTimeout(() => { controller.abort() }, UPLOAD_TIMEOUT_MS)
+    try {
+      const response = await fetch(`${CLIENT_API_PREFIX}/gather`, { method: 'POST', signal: controller.signal })
+      const parsed = await response.json() as { ok?: unknown; added?: unknown; taskIds?: unknown; error?: unknown } | null
+      if (!response.ok || parsed === null || parsed.ok !== true || typeof parsed.added !== 'number' || !Array.isArray(parsed.taskIds)) {
+        const detail = typeof parsed?.error === 'string' ? parsed.error : String(response.status)
+        throw new HostApiError('rejected', detail, response.status)
+      }
+      return { added: parsed.added, taskIds: parsed.taskIds.filter((id): id is string => typeof id === 'string') }
     } finally {
       globalThis.clearTimeout(timer)
     }

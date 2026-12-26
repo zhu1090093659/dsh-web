@@ -188,6 +188,10 @@ export function TaskBoard({ controller, renderDirectoryDialog }: {
   }, [])
   const openTask = useCallback((id: string): void => { controller.openTask(id) }, [controller])
   const openSession = useCallback((sessionId: string): void => { controller.openSession(sessionId) }, [controller])
+  const parallelAutoRun = snapshot.host?.parallel ?? 0
+  const lastParallel = useRef(5)
+  if (parallelAutoRun > 0) lastParallel.current = parallelAutoRun
+
   const toggleCompact = useCallback((status: TaskStatus): void => {
     setCompactColumns(current => {
       const next = current.includes(status) ? current.filter(entry => entry !== status) : [...current, status]
@@ -353,6 +357,40 @@ export function TaskBoard({ controller, renderDirectoryDialog }: {
               onClick={() => { setHideSubtasks(value => !value) }}
             >
               {hidingSubtasks ? t('board.showSubtasks') : t('board.hideSubtasks')}
+            </button>
+          )}
+          {!archiveView && (
+            <span className={css.projectFilter} data-parallel-control="">
+              <button
+                type="button"
+                className={css.ghostButton}
+                data-active={parallelAutoRun > 0 ? 'true' : undefined}
+                aria-pressed={parallelAutoRun > 0}
+                onClick={() => { void controller.setParallel(parallelAutoRun > 0 ? 0 : lastParallel.current) }}
+              >
+                {parallelAutoRun > 0 ? t('board.parallel') + ' · ' + String(parallelAutoRun) : t('board.parallel')}
+              </button>
+              {parallelAutoRun > 0 && (
+                <select
+                  className={css.select}
+                  aria-label={t('board.parallel')}
+                  value={parallelAutoRun}
+                  onChange={event => { void controller.setParallel(Number(event.target.value)) }}
+                >
+                  {Array.from({ length: 20 }, (_, i) => i + 1).map(n => (
+                    <option key={n} value={n}>{n}</option>
+                  ))}
+                </select>
+              )}
+            </span>
+          )}
+          {!archiveView && (
+            <button
+              type="button"
+              className={css.ghostButton}
+              onClick={() => { void controller.gatherSessions() }}
+            >
+              {t('board.gather')}
             </button>
           )}
           <button

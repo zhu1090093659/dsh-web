@@ -8,6 +8,7 @@ import { TaskBoardHostService } from '../src/host-service.ts'
 import { TaskBoardExtensionError, TaskBoardExtensionRegistry } from '../src/host/extension-registry.ts'
 import { PowerInhibitor } from '../src/power-inhibitor.ts'
 import { startExecution, type TaskPermission, type TaskRecord } from '../src/core/tasks.ts'
+import { splitBoardContext } from '../src/core/board-rules.ts'
 import {
   TASK_BOARD_API_VERSION,
   TASK_BOARD_MESSAGE_MAX_LENGTH,
@@ -547,7 +548,7 @@ describe('rework of an executed card', () => {
     expect(failed.executions.at(-1)?.error).toContain('session roster')
     expect(creates).toHaveLength(1)
     expect(prompts).toHaveLength(1)
-    expect(prompts[0].text).toBe('do the work')
+    expect(splitBoardContext(prompts[0].text).body).toBe('do the work')
     host.dispose()
   })
 

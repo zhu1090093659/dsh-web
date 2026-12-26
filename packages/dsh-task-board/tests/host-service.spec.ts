@@ -1,3 +1,4 @@
+import { splitBoardContext } from '../src/core/board-rules.ts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -178,7 +179,7 @@ describe('single-session runs', () => {
 
     // Then the run is the card's own plain execution: no forced preset and no
     expect(creates[0].agentPreset).toBeUndefined()
-    expect(prompts[0].text).toBe('do it')
+    expect(splitBoardContext(prompts[0].text).body).toBe('do it')
     service.dispose()
   })
 

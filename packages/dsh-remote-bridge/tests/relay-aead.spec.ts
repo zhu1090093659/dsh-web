@@ -328,19 +328,23 @@ function carrierRig(options: { required: boolean; auth?: { deviceId: string } })
         drain,
         flushOut,
         waitForInner: async (count: number): Promise<void> => {
-          for (let round = 0; round < 4000 && inner.length < count; round += 1) {
+          const deadline = Date.now() + 10_000
+          while (inner.length < count && Date.now() < deadline) {
             drain()
             await new Promise<void>(resolve => { setImmediate(resolve) })
           }
           drain()
+          if (inner.length < count) throw new Error(`relay-aead: timed out waiting for ${String(count)} inner frames, got ${String(inner.length)}`)
         },
         waitForReply: async (id: number): Promise<void> => {
           const hasReply = (): boolean => inner.some(text => (JSON.parse(text) as { id?: number }).id === id)
-          for (let round = 0; round < 4000 && !hasReply(); round += 1) {
+          const deadline = Date.now() + 10_000
+          while (!hasReply() && Date.now() < deadline) {
             drain()
             await new Promise<void>(resolve => { setImmediate(resolve) })
           }
           drain()
+          if (!hasReply()) throw new Error(`relay-aead: timed out waiting for reply id ${String(id)}`)
         },
       }
     },
@@ -350,13 +354,15 @@ function carrierRig(options: { required: boolean; auth?: { deviceId: string } })
 async function establishClient(rig: CarrierRig, secret: string): Promise<ClientHandle> {
   const handle = rig.attachClient(secret)
   handle.client.start()
-  for (let round = 0; round < 400 && !handle.client.ready; round += 1) {
+  const deadline = Date.now() + 10_000
+  while (!handle.client.ready && Date.now() < deadline) {
     handle.flushOut()
     handle.drain()
     await new Promise<void>(resolve => { setImmediate(resolve) })
   }
   handle.flushOut()
   handle.drain()
+  if (!handle.client.ready) throw new Error('relay-aead: timed out waiting for AEAD client ready')
   return handle
 }
 

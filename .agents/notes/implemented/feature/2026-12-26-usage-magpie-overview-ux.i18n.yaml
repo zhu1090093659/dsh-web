@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-26-usage-magpie-overview-ux.md: c5dbdaf679c88516e41e1cc89f8d4a56fcc9a4dd
+2026-12-26-usage-magpie-overview-ux.zh.md: d1c242bb846d2cae15cda46cf79bb89887ecc2da

@@ -2,6 +2,8 @@
 
 Status: implemented
 
+Partially superseded (2026-12-26): on the overview page, the standalone day `select` picker and its card-level switching are superseded by the period toolbar and calendar range picker; single-day drill-down is handled by clicking a trend bar or choosing a same-day custom range. Token Bank keeps a recorded-day picker (now in a labelled toolbar row), and `usage.availableDays` plus `GET /api/dsh-usage/day?date=` remain in service — see [the Magpie-inspired Usage overview](2026-12-26-usage-magpie-overview-ux.md).
+
 ## Problem
 
 The usage ledger has been persistent since [the plugin's first release](../feature/2026-08-29-usage-statistics-plugin.md): every fold lands in `$DSH_HOME/dsh-usage/usage-ledger.json` under its local day, and retention keeps `retainDays` of them (180 by default). What the browser could reach, however, was only today (`usage.today`), the last 30 days aggregated (`usage.range`) and the whole ledger aggregated (`usage.all`). A user asking "what did I spend on Tuesday" got today's card, a 30-day bar chart, or a lifetime total, and the per-provider and per-model rows of a past day were unreachable — the section looked like a plugin without persistence, because nothing on screen showed a past day.

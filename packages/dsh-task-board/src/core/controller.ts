@@ -400,7 +400,7 @@ export class BoardController {
     const transport = this.deps.transport
     if (transport === undefined) return undefined
     if (typeof transport.uploadStagedAttachment === 'function') {
-      return await transport.uploadStagedAttachment.call(transport, file, kind)
+      return await transport.uploadStagedAttachment(file, kind)
     }
     const attachment = await this.uploadAttachment(file, kind)
     return attachment === undefined ? undefined : { attachment }
@@ -418,7 +418,7 @@ export class BoardController {
     const transport = this.deps.transport
     if (transport === undefined || typeof transport.gatherSessions !== 'function') return false
     try {
-      await transport.gatherSessions.call(transport)
+      await transport.gatherSessions()
       return await this.refreshRemote()
     } catch (error) {
       await this.refreshRemote(messageOf(error))

@@ -26,7 +26,7 @@ import {
   type ModelInfoResolver,
   type TaskBoardAttachmentStore,
 } from './host/attachments.ts'
-import { BOARD_PARALLEL_MAX, BOARD_REVIEW_HOLD_MS, normalizeParallel, planParallelTopUp } from './core/board-rules.ts'
+import { BOARD_REVIEW_HOLD_MS, planParallelTopUp } from './core/board-rules.ts'
 import { AttachmentStagingRegistry } from './host/attachment-staging.ts'
 import { SharedBoardCoordinator } from './host/shared-board-store.ts'
 import { heldSessionIds, planGatherSessions, type GatherSessionCandidate } from './core/gather.ts'

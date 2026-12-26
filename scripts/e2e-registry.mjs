@@ -226,6 +226,7 @@ const LEGACY_CAUSE_PATTERNS = [
 // Cause lines are extracted separately from the log tail because native compiler
 // output can push early node-gyp download errors past tail -n 60.
 export function classifyLegacyCliFailure(logText) {
+  // oxlint-disable-next-line no-control-regex -- matching ANSI escape codes in CLI logs IS the purpose.
   const clean = String(logText ?? '').replace(/\u001b\[[0-9;]*m/g, '')
   const detailLines = []
   const seen = new Set()

@@ -8,6 +8,7 @@ export interface UsageUpdateView {
   hostVersion?: string
   prefetch?: UsagePrefetchState
   prefetchError?: string
+  job?: UsageApplyJob | null
 }
 
 export type UsagePrefetchState = 'idle' | 'downloading' | 'ready' | 'failed'

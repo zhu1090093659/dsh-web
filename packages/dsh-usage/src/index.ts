@@ -139,7 +139,11 @@ export const apply = mountOnce('@linxin666/dsh-usage', (ctx: Context, config?: U
       makeUsageDayRoute(ctx, next, connection),
       makeUsageRefreshRoute(ctx, next, connection),
       makeUsagePartnerRoute(ctx, connection),
-      makeUsageUpdateRoute(ctx, connection, () => updateCoordinator.getView()),
+      makeUsageUpdateRoute(ctx, connection, async () => {
+        const view = await updateCoordinator.getView()
+        const job = await updateRunner.getActiveSummary()
+        return { ...view, job }
+      }),
       makeUsageNotesRoute(ctx, connection, async () => {
         const view = await updateCoordinator.getView()
         return notesLoader(view.current, view.latest)

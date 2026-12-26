@@ -405,6 +405,8 @@ describe('UsagePrefetcher lifecycle', () => {
 interface HarnessOptions {
   manager: NativePluginManagerLike
   updateBundleImpl?: (name: string, version: string, options?: { registry?: string | null; requestId?: string }) => Promise<unknown>
+  readInstalledVersion?: (target: string, profileDir?: string) => string | undefined
+  readFamilyVersion?: () => string
   fetchImpl?: typeof fetch
   fetchLatestVersion?: (target: string) => Promise<string | undefined>
 }
@@ -437,6 +439,8 @@ function makeRunnerHarness(profileDir: string, opts: HarnessOptions) {
     profileDir,
     stateFile: join(profileDir, '.dsh-usage-state', 'update-job.json'),
     fetchImpl,
+    ...(opts.readInstalledVersion !== undefined ? { readInstalledVersion: opts.readInstalledVersion } : {}),
+    ...(opts.readFamilyVersion !== undefined ? { readFamilyVersion: opts.readFamilyVersion } : {}),
     ...(opts.fetchLatestVersion !== undefined ? { fetchLatestVersion: opts.fetchLatestVersion } : {}),
     now: () => clock,
     sleep: async (ms) => { clock += ms },
@@ -452,6 +456,7 @@ describe('UsageUpdateRunner native updateBundle path', () => {
     const profileDir = makeProfileDir()
     const harness = makeRunnerHarness(profileDir, {
       manager: {},
+      readFamilyVersion: () => '0.4.37',
       updateBundleImpl: async (name, version, options) => {
         void options
         setDiskInstalledVersion(profileDir, name, version)
@@ -554,7 +559,7 @@ describe('UsageUpdateRunner native updateBundle path', () => {
     expect(j3?.error).toContain('0.4.39')
   })
 
-  it('operator calibrates running jobs from a new instance via disk version after HMR without starting a second writer and bounds timeouts', async () => {
+  it('operator never converges a running job from disk alone while its loop is alive and bounds timeouts', async () => {
     // Given an in-flight native update whose disk version becomes target while old promise is still pending
     const profileDir = makeProfileDir()
     let releaseGate: (() => void) | undefined
@@ -574,15 +579,18 @@ describe('UsageUpdateRunner native updateBundle path', () => {
       getManager: () => ({ updateBundle: async () => { updateBundleCalls += 1; return {} } }),
       profileDir,
       stateFile: join(profileDir, '.dsh-usage-state', 'update-job.json'),
-      now: () => Date.now(),
+      now: () => 100_000,
     })
     setDiskInstalledVersion(profileDir, TARGET, '0.4.37')
     const recovered = await secondRunner.get(started.job!.id)
-    // Then a new runner converges running to done from disk and never starts a second updateBundle writer
-    expect(recovered.job?.phase).toBe('done')
+    // Then disk landing alone does not mark the job done while its loop is still pending and never starts a second writer
+    expect(recovered.job?.phase).toBe('running')
     expect(updateBundleCalls).toBe(1)
     releaseGate!()
     await flushMicrotasks()
+    const settled = await secondRunner.get(started.job!.id)
+    expect(settled.job?.phase).toBe('done')
+    expect(updateBundleCalls).toBe(1)
 
     // And when a running job times out without landing on disk, it becomes error unless disk already landed
     let clockNow = 5_000_000
@@ -592,6 +600,7 @@ describe('UsageUpdateRunner native updateBundle path', () => {
       stateFile: join(profileDir, '.dsh-usage-state', 'timeout-job.json'),
       now: () => clockNow,
       timeoutMs: 480_000,
+      readFamilyVersion: () => '0.4.36',
     })
     const timeoutProfile = (timeoutRunner as unknown as { profileDir: () => string }).profileDir()
     setDiskInstalledVersion(timeoutProfile, TARGET, '0.4.36')
@@ -600,6 +609,130 @@ describe('UsageUpdateRunner native updateBundle path', () => {
     const timedOut = await timeoutRunner.get(tJob.job!.id)
     expect(timedOut.job?.phase).toBe('error')
     expect(timedOut.job?.error).toContain('超时')
+  })
+
+  it('operator keeps job running when readInstalledVersion already returns target while updateBundle later resolves restart-required', async () => {
+    // Given updateBundle blocked on a deferred promise while disk already reports the target version
+    const profileDir = makeProfileDir()
+    let resolveUpdate: ((value: unknown) => void) | undefined
+    const gate = new Promise<unknown>(resolve => { resolveUpdate = resolve })
+    let diskVersion = '0.4.36'
+    const harness = makeRunnerHarness(profileDir, {
+      manager: {},
+      readInstalledVersion: () => diskVersion,
+      readFamilyVersion: () => '0.4.36',
+      updateBundleImpl: async () => gate,
+    })
+    // When job starts and get is polled before updateBundle resolves
+    const started = await harness.runner.start({ target: TARGET, targetVersion: '0.4.37' })
+    await flushMicrotasks()
+    diskVersion = '0.4.37'
+    const during = await harness.runner.get(started.job!.id)
+    const summaryDuring = await harness.runner.getActiveSummary()
+    // Then job stays running and active summary exposes it as running rather than done
+    expect(during.job?.phase).toBe('running')
+    expect(summaryDuring?.id).toBe(started.job!.id)
+    expect(summaryDuring?.phase).toBe('running')
+
+    // When updateBundle then resolves restart-required
+    resolveUpdate!({ from: '0.4.36', to: '0.4.37', step: 'install', result: { application: 'restart-required' } })
+    await flushMicrotasks()
+    const after = await harness.runner.get(started.job!.id)
+    // Then job becomes done with restartRequired true and summary keeps surfacing it until running version catches up
+    expect(after.job?.phase).toBe('done')
+    expect(after.job?.restartRequired).toBe(true)
+    expect(after.job?.landed).toBe('0.4.37')
+    const summaryAfter = await harness.runner.getActiveSummary()
+    expect(summaryAfter?.phase).toBe('done')
+    expect(summaryAfter?.restartRequired).toBe(true)
+  })
+
+  it('operator reports error rather than done when updateBundle resolves failed even if disk already shows target version', async () => {
+    // Given disk already at target version while updateBundle is about to fail and roll back
+    const profileDir = makeProfileDir()
+    let diskVersion = '0.4.36'
+    const harness = makeRunnerHarness(profileDir, {
+      manager: {},
+      readInstalledVersion: () => diskVersion,
+      readFamilyVersion: () => '0.4.36',
+      updateBundleImpl: async () => {
+        diskVersion = '0.4.37'
+        return {
+          from: '0.4.36', to: '0.4.37', step: 'install',
+          result: { application: 'failed', error: { code: 'ERR_PNPM_INSTALL', diagnostic: 'install failed after unpack' } },
+          restore: { application: 'applied' },
+        }
+      },
+    })
+    // When the failed update runs to completion
+    const started = await harness.runner.start({ target: TARGET, targetVersion: '0.4.37' })
+    await flushMicrotasks()
+    const result = await harness.runner.get(started.job!.id)
+    const summary = await harness.runner.getActiveSummary()
+    // Then terminal state is error carrying diagnostic and never done despite disk showing target version
+    expect(result.job?.phase).toBe('error')
+    expect(result.job?.error).toContain('install failed after unpack')
+    expect(summary).toBeNull()
+  })
+
+  it('operator marks applied completion restartRequired while running version lags disk and stops exposing it once running catches up', async () => {
+    // Given an applied outcome whose module in this process has not been hot-swapped yet
+    let runningVersion = '0.4.36'
+    const profileDir = makeProfileDir()
+    const harness = makeRunnerHarness(profileDir, {
+      manager: {},
+      readFamilyVersion: () => runningVersion,
+      updateBundleImpl: async (name, version) => {
+        setDiskInstalledVersion(profileDir, name, version)
+        return { from: '0.4.36', to: version, step: 'install', result: { application: 'applied' } }
+      },
+    })
+    // When update completes with running module still on 0.4.36
+    const started = await harness.runner.start({ target: TARGET, targetVersion: '0.4.37' })
+    await flushMicrotasks()
+    const beforeRestart = await harness.runner.get(started.job!.id)
+    const summaryBefore = await harness.runner.getActiveSummary()
+    // Then restartRequired is true and active summary keeps the pending job
+    expect(beforeRestart.job?.phase).toBe('done')
+    expect(beforeRestart.job?.restartRequired).toBe(true)
+    expect(summaryBefore?.id).toBe(started.job!.id)
+    expect(summaryBefore?.targetVersion).toBe('0.4.37')
+
+    // When the running module version advances to 0.4.37 after a real restart
+    runningVersion = '0.4.37'
+    const summaryAfter = await harness.runner.getActiveSummary()
+    // Then the historical done job is no longer reported as a pending restart
+    expect(summaryAfter).toBeNull()
+  })
+
+  it('operator converges an orphaned running record from disk when no loop is alive in this process', async () => {
+    // Given a persisted running job with this pid as owner but no running loop in shared state
+    const profileDir = makeProfileDir()
+    setDiskInstalledVersion(profileDir, TARGET, '0.4.37')
+    const stateFile = join(profileDir, '.dsh-usage-state', 'orphan-job.json')
+    writeJsonFile(stateFile, {
+      id: 'job-orphan',
+      phase: 'running',
+      target: TARGET,
+      targetVersion: '0.4.37',
+      startedAt: Date.now() - 1000,
+      updatedAt: Date.now() - 1000,
+      ownerPid: process.pid,
+      profileDir,
+    })
+    let updateBundleCalls = 0
+    const runner = new UsageUpdateRunner({
+      getManager: () => ({ updateBundle: async () => { updateBundleCalls += 1; return {} } }),
+      profileDir,
+      stateFile,
+      readFamilyVersion: () => '0.4.36',
+    })
+    // When get reconciles the orphaned job
+    const result = await runner.get('job-orphan')
+    // Then loopRunning false permits disk convergence to done with restartRequired true because running module is old
+    expect(result.job?.phase).toBe('done')
+    expect(result.job?.restartRequired).toBe(true)
+    expect(updateBundleCalls).toBe(0)
   })
 })
 
@@ -629,8 +762,10 @@ describe('UsageUpdateRunner gateway fallback and routes', () => {
     const started = await harness.runner.start({ target: TARGET, targetVersion: '0.4.37' }, { headers: { host: 'localhost:4321' } } as never)
     await flushMicrotasks(5)
     setDiskInstalledVersion(profileDir, TARGET, '0.4.37')
-    harness.advance(2000)
-    await flushMicrotasks(20)
+    for (let round = 0; round < 8; round += 1) {
+      harness.advance(1000)
+      await flushMicrotasks(30)
+    }
     const job = await harness.runner.get(started.job!.id, { headers: { host: 'localhost:4321' } } as never)
     // Then POST /update used id only and disk landing converged done despite 404 status polls
     expect(job.job?.phase).toBe('done')
@@ -747,5 +882,33 @@ describe('UsageUpdateRunner disk settle window', () => {
     expect(result.job?.phase).toBe('done')
     expect(result.job?.landed).toBe('0.4.37')
     expect(sleeps).toBeGreaterThanOrEqual(2)
+  })
+
+  it('operator resolves default profileDir from profileContext service so native landing checks real disk versions', async () => {
+    // Given a runner constructed with ctx profileContext only and no explicit profileDir option
+    const profileDir = makeProfileDir()
+    const ctx = {
+      get: (name: string) => name === 'profileContext' ? { dir: profileDir, name: 'web' } : undefined,
+    } as never
+    const runner = new UsageUpdateRunner({
+      ctx,
+      getManager: () => ({
+        updateBundle: async (name: string, version: string) => {
+          setDiskInstalledVersion(profileDir, name, version)
+          return { from: '0.4.36', to: version, step: 'install', result: { application: 'applied' } }
+        },
+      }),
+      stateFile: join(profileDir, '.ctx-state', 'job.json'),
+      readFamilyVersion: () => '0.4.37',
+      idFactory: () => 'job-ctx-profile',
+    })
+    // When update runs without profileDir option
+    const started = await runner.start({ target: TARGET, targetVersion: '0.4.37' })
+    await flushMicrotasks()
+    const result = await runner.get(started.job!.id)
+    // Then landing is verified against real profile disk version and resolves done with no false unknown error
+    expect(result.job?.phase).toBe('done')
+    expect(result.job?.landed).toBe('0.4.37')
+    expect(result.job?.error).toBeUndefined()
   })
 })

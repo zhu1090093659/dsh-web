@@ -13,6 +13,7 @@ import {
   isFamilyUpdatePackage,
   isSafeProfileDir,
   readProfileManifestSafe,
+  resolveProfileLocation,
   type NativePluginManagerLike,
   type ServiceContextLike,
 } from './update-service.ts'
@@ -73,8 +74,10 @@ export interface UsageUpdateRunnerOptions {
 
 interface SharedRunnerState {
   records: Map<string, PersistedUpdateJob>
+  recordFiles: Map<string, string>
   runningLoops: Set<string>
   lastStatusCheck: Map<string, number>
+  unavailableSince: Map<string, number>
   tmpCounter: number
 }
 
@@ -83,14 +86,22 @@ const SHARED_KEY = Symbol.for('dsh-web.usage-update-runner-state')
 function sharedState(): SharedRunnerState {
   const root = globalThis as unknown as { [SHARED_KEY]?: SharedRunnerState }
   if (root[SHARED_KEY] === undefined) {
-    root[SHARED_KEY] = { records: new Map(), runningLoops: new Set(), lastStatusCheck: new Map(), tmpCounter: 0 }
+    root[SHARED_KEY] = { records: new Map(), recordFiles: new Map(), runningLoops: new Set(), lastStatusCheck: new Map(), unavailableSince: new Map(), tmpCounter: 0 }
   }
-  return root[SHARED_KEY]
+  const state = root[SHARED_KEY]
+  if (state.unavailableSince === undefined) {
+    state.unavailableSince = new Map()
+  }
+  if (state.recordFiles === undefined) {
+    state.recordFiles = new Map()
+  }
+  return state
 }
 
 export const UPDATE_JOB_TIMEOUT_MS = 8 * 60 * 1000
 const DEFAULT_POLL_MS = 1_500
 const GATEWAY_TIMEOUT_MS = 5_000
+const GATEWAY_UNAVAILABLE_DONE_MS = 5_000
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -223,7 +234,7 @@ export class UsageUpdateRunner {
   private profileDir(record?: PersistedUpdateJob): string | undefined {
     const source = this.options.profileDir
     const resolved = typeof source === 'function' ? source() : source
-    return resolved ?? record?.profileDir
+    return resolved ?? record?.profileDir ?? resolveProfileLocation(this.options.ctx)?.dir
   }
 
   private installedVersion(target: string, profileDir: string | undefined): string | undefined {
@@ -246,6 +257,22 @@ export class UsageUpdateRunner {
     return this.familyVersion() === record.targetVersion
   }
 
+  private loopKeyOf(record: PersistedUpdateJob): string {
+    return `${this.stateFile}:${record.id}`
+  }
+
+  private diskLandedWithDependency(record: PersistedUpdateJob): boolean {
+    if (this.installedVersion(record.target, this.profileDir(record)) !== record.targetVersion) return false
+    const manifest = readProfileManifestSafe(this.profileDir(record))
+    if (Object.keys(manifest.dependencies).length > 0 && manifest.dependencies[record.target] === undefined) return false
+    return true
+  }
+
+  private resolveRestartRequired(record: PersistedUpdateJob, officialRequired?: boolean): boolean {
+    if (officialRequired === true || record.restartRequired === true) return true
+    return this.familyVersion() !== record.targetVersion
+  }
+
   private readPersistedFromDisk(): PersistedUpdateJob | undefined {
     try {
       const parsed: unknown = JSON.parse(readFileSync(this.stateFile, 'utf8'))
@@ -262,9 +289,11 @@ export class UsageUpdateRunner {
     if (fromDisk !== undefined) candidates.push(fromDisk)
     if (id !== undefined) {
       const inMemory = shared.records.get(id)
-      if (inMemory !== undefined) candidates.push(inMemory)
+      if (inMemory !== undefined && (shared.recordFiles.get(inMemory.id) ?? this.stateFile) === this.stateFile) candidates.push(inMemory)
     } else {
-      for (const record of shared.records.values()) candidates.push(record)
+      for (const record of shared.records.values()) {
+        if (shared.recordFiles.get(record.id) === this.stateFile) candidates.push(record)
+      }
     }
     let best: PersistedUpdateJob | undefined
     for (const record of candidates) {
@@ -280,6 +309,7 @@ export class UsageUpdateRunner {
     const updatedAt = Math.max(record.updatedAt, this.now(), (previous?.updatedAt ?? 0) + 1)
     const next: PersistedUpdateJob = { ...record, updatedAt }
     shared.records.set(next.id, next)
+    shared.recordFiles.set(next.id, this.stateFile)
     try {
       mkdirSync(dirname(this.stateFile), { recursive: true })
       shared.tmpCounter += 1
@@ -334,16 +364,18 @@ export class UsageUpdateRunner {
   }
 
   private async reconcile(record: PersistedUpdateJob, req?: IncomingMessage): Promise<PersistedUpdateJob> {
-    if (record.phase === 'done') return record
-    if (this.isLanded(record)) {
+    if (record.phase === 'done' || record.phase === 'error') return record
+    const shared = this.shared()
+    const loopRunning = shared.runningLoops.has(this.loopKeyOf(record))
+    if (!loopRunning && this.diskLandedWithDependency(record)) {
+      shared.unavailableSince.delete(record.id)
       return this.persist({
         ...record,
         phase: 'done',
         landed: record.targetVersion,
-        restartRequired: record.restartRequired ?? false,
+        restartRequired: this.resolveRestartRequired(record),
       })
     }
-    if (record.phase === 'error') return record
     if (record.ownerPid !== undefined && record.ownerPid !== process.pid) {
       return this.persist({
         ...record,
@@ -359,38 +391,42 @@ export class UsageUpdateRunner {
       })
     }
     if (record.viaGateway && record.gatewayJobId !== undefined && record.gatewayPort !== undefined && req !== undefined) {
-      const shared = this.shared()
       const lastCheck = shared.lastStatusCheck.get(record.id) ?? 0
-      if (this.now() - lastCheck >= 1_000) {
+      if (lastCheck === 0 || this.now() - lastCheck >= 1_000) {
         shared.lastStatusCheck.set(record.id, this.now())
         const status = await this.queryGatewayJob(req, record.gatewayPort, record.gatewayJobId)
-        if (this.isLanded(record)) {
-          return this.persist({
-            ...record,
-            phase: 'done',
-            landed: record.targetVersion,
-            restartRequired: record.restartRequired ?? false,
-          })
-        }
         if (status.kind === 'job') {
-          const warnings = Array.isArray(status.job.warnings) ? status.job.warnings.filter((w): w is string => typeof w === 'string') : []
-          if (status.job.phase === 'done') {
-            const landedFlag = gatewayJobRestartRequired(status.job)
-            if (this.installedVersion(record.target, this.profileDir(record)) === record.targetVersion) {
+          shared.unavailableSince.delete(record.id)
+          if (!loopRunning) {
+            const warnings = Array.isArray(status.job.warnings) ? status.job.warnings.filter((w): w is string => typeof w === 'string') : []
+            if (status.job.phase === 'done' && this.isLanded(record)) {
               return this.persist({
                 ...record,
                 phase: 'done',
                 landed: record.targetVersion,
-                restartRequired: landedFlag,
+                restartRequired: gatewayJobRestartRequired(status.job) || this.resolveRestartRequired(record),
                 ...(warnings.length > 0 ? { warning: warnings.join('；') } : {}),
               })
             }
-          } else if (status.job.phase === 'error') {
+            if (status.job.phase === 'error') {
+              return this.persist({
+                ...record,
+                phase: 'error',
+                error: typeof status.job.error === 'string' && status.job.error !== '' ? status.job.error : '更新任务失败',
+                ...(warnings.length > 0 ? { warning: warnings.join('；') } : {}),
+              })
+            }
+          }
+        } else if (!loopRunning) {
+          const since = shared.unavailableSince.get(record.id)
+          if (since === undefined) {
+            shared.unavailableSince.set(record.id, this.now())
+          } else if (this.now() - since >= GATEWAY_UNAVAILABLE_DONE_MS && this.diskLandedWithDependency(record)) {
             return this.persist({
               ...record,
-              phase: 'error',
-              error: typeof status.job.error === 'string' && status.job.error !== '' ? status.job.error : '更新任务失败',
-              ...(warnings.length > 0 ? { warning: warnings.join('；') } : {}),
+              phase: 'done',
+              landed: record.targetVersion,
+              restartRequired: this.resolveRestartRequired(record),
             })
           }
         }
@@ -463,9 +499,20 @@ export class UsageUpdateRunner {
     return { status: 200, job: publicJob(reconciled) }
   }
 
+  async getActiveSummary(): Promise<UsageApplyJob | null> {
+    const record = this.findRecord()
+    if (record === undefined) return null
+    const reconciled = await this.reconcile(record)
+    if (reconciled.phase === 'running') return publicJob(reconciled)
+    if (reconciled.phase === 'done' && reconciled.restartRequired === true && this.familyVersion() !== reconciled.targetVersion) {
+      return publicJob(reconciled)
+    }
+    return null
+  }
+
   private ensureBackground(record: PersistedUpdateJob, req?: IncomingMessage): void {
     const shared = this.shared()
-    const loopKey = `${this.stateFile}:${record.id}`
+    const loopKey = this.loopKeyOf(record)
     if (shared.runningLoops.has(loopKey)) return
     if (record.ownerPid !== undefined && record.ownerPid !== process.pid) return
     const manager = this.getManager()
@@ -476,10 +523,6 @@ export class UsageUpdateRunner {
     void task.catch((error: unknown) => {
       const current = this.findRecord(record.id) ?? record
       if (current.phase !== 'running') return
-      if (this.isLanded(current)) {
-        this.persist({ ...current, phase: 'done', landed: current.targetVersion, restartRequired: current.restartRequired ?? false })
-        return
-      }
       this.persist({ ...current, phase: 'error', error: messageOf(error) })
     }).finally(() => {
       shared.runningLoops.delete(loopKey)
@@ -511,10 +554,6 @@ export class UsageUpdateRunner {
         if (refusalCode(outcome.result) === 'bundle-in-use') {
           await this.restoreBundleSelection(manager, current)
           await this.updateProfileBundleIndex(current, bundleIndex)
-          if (this.isLanded(current)) {
-            this.persist({ ...current, phase: 'done', landed: current.targetVersion, restartRequired: false })
-            return
-          }
           this.persist({
             ...current,
             phase: 'error',
@@ -525,10 +564,6 @@ export class UsageUpdateRunner {
       }
     } catch (error) {
       current = this.findRecord(initial.id) ?? current
-      if (this.isLanded(current)) {
-        this.persist({ ...current, phase: 'done', landed: current.targetVersion, restartRequired: current.restartRequired ?? false })
-        return
-      }
       await this.updateProfileBundleIndex(current, bundleIndex)
       this.persist({ ...current, phase: 'error', error: messageOf(error) })
       return
@@ -539,10 +574,6 @@ export class UsageUpdateRunner {
     if (application === 'failed' || application === 'cancelled') {
       await this.restoreBundleSelection(manager, current)
       const orderWarning = await this.updateProfileBundleIndex(current, bundleIndex)
-      if (this.isLanded(current)) {
-        this.persist({ ...current, phase: 'done', landed: current.targetVersion, restartRequired: restartRequiredFromResult(outcome.result), ...(orderWarning ? { warning: orderWarning } : {}) })
-        return
-      }
       this.persist({
         ...current,
         phase: 'error',
@@ -574,6 +605,7 @@ export class UsageUpdateRunner {
     }
 
     const orderWarning = await this.updateProfileBundleIndex(current, bundleIndex)
+    if (current.phase !== 'running') return
     const resultWarnings = Array.isArray(outcome.result?.warnings)
       ? outcome.result.warnings.filter((item): item is string => typeof item === 'string' && item.trim() !== '').join('；')
       : undefined
@@ -581,7 +613,7 @@ export class UsageUpdateRunner {
       ...current,
       phase: 'done',
       landed: installed,
-      restartRequired: restartRequiredFromResult(outcome.result),
+      restartRequired: restartRequiredFromResult(outcome.result) || this.familyVersion() !== current.targetVersion,
       ...(this.combineWarnings(orderWarning, resultWarnings) !== undefined ? { warning: this.combineWarnings(orderWarning, resultWarnings)! } : {}),
     })
   }
@@ -629,7 +661,7 @@ export class UsageUpdateRunner {
         const body = await response.json().catch(() => ({})) as { jobId?: unknown; error?: unknown }
         if (response.status === 409 && typeof body.error === 'string' && /already at/i.test(body.error)) {
           if (this.isLanded(current)) {
-            this.persist({ ...current, phase: 'done', landed: current.targetVersion, restartRequired: false })
+            this.persist({ ...current, phase: 'done', landed: current.targetVersion, restartRequired: this.resolveRestartRequired(current) })
             return
           }
           this.persist({ ...current, phase: 'error', error: body.error })
@@ -654,40 +686,51 @@ export class UsageUpdateRunner {
       }
     }
 
+    let unavailableSince: number | undefined
     for (;;) {
       current = this.findRecord(initial.id) ?? current
       if (current.phase !== 'running') return
-      if (this.isLanded(current)) {
-        this.persist({ ...current, phase: 'done', landed: current.targetVersion, restartRequired: current.restartRequired ?? false })
-        return
-      }
       if (this.now() - current.startedAt >= this.timeoutMs) {
         this.persist({ ...current, phase: 'error', error: '更新超时（超过 8 分钟未完成），请稍后重试' })
         return
       }
       await this.sleep(this.pollIntervalMs)
       const status = await this.queryGatewayJob(req, port, current.gatewayJobId!)
+      if (status.kind === 'unavailable') {
+        if (unavailableSince === undefined) unavailableSince = this.now()
+        if (this.now() - unavailableSince >= GATEWAY_UNAVAILABLE_DONE_MS && this.isLanded(current)) {
+          this.persist({
+            ...current,
+            phase: 'done',
+            landed: current.targetVersion,
+            restartRequired: this.resolveRestartRequired(current),
+          })
+          return
+        }
+        continue
+      }
+      unavailableSince = undefined
       if (status.kind === 'job') {
         if (status.job.phase === 'done') {
           if (this.isLanded(current) || this.installedVersion(current.target, this.profileDir(current)) === current.targetVersion) {
-            this.persist({ ...current, phase: 'done', landed: current.targetVersion, restartRequired: gatewayJobRestartRequired(status.job) })
+            this.persist({
+              ...current,
+              phase: 'done',
+              landed: current.targetVersion,
+              restartRequired: gatewayJobRestartRequired(status.job) || this.resolveRestartRequired(current),
+            })
             return
           }
           continue
         }
         if (status.job.phase === 'error') {
-          if (this.isLanded(current)) {
-            const warnings = Array.isArray(status.job.warnings) ? status.job.warnings.filter((w): w is string => typeof w === 'string') : []
-            this.persist({
-              ...current,
-              phase: 'done',
-              landed: current.targetVersion,
-              restartRequired: false,
-              ...(warnings.length > 0 ? { warning: warnings.join('；') } : {}),
-            })
-            return
-          }
-          this.persist({ ...current, phase: 'error', error: typeof status.job.error === 'string' ? status.job.error : '网关更新失败' })
+          const warnings = Array.isArray(status.job.warnings) ? status.job.warnings.filter((w): w is string => typeof w === 'string') : []
+          this.persist({
+            ...current,
+            phase: 'error',
+            error: typeof status.job.error === 'string' ? status.job.error : '网关更新失败',
+            ...(warnings.length > 0 ? { warning: warnings.join('；') } : {}),
+          })
           return
         }
       }

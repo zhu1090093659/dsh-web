@@ -23,8 +23,11 @@ export function readPackageVersionNear(fromFile: string, packageName: string): s
   return manifest.version
 }
 
+let cachedFamilyVersion: string | undefined
+
 export function installedFamilyVersion(): string {
-  return readPackageVersionNear(import.meta.url, '@linxin666/dsh-usage')
+  if (cachedFamilyVersion === undefined) cachedFamilyVersion = readPackageVersionNear(import.meta.url, '@linxin666/dsh-usage')
+  return cachedFamilyVersion
 }
 
 export function readHostDshVersion(): string | undefined {

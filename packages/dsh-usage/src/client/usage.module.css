@@ -2199,12 +2199,32 @@
 .updateDialogFooter {
   flex: none;
   display: flex;
+  flex-direction: column;
+  flex-wrap: wrap;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 10px 16px 14px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+
+.updateFooterStatus {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.updateFooterStatus > * {
+  min-width: 0;
+}
+
+.updateFooterActions {
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  padding: 10px 16px 14px;
-  border-top: 1px solid var(--dsw-alias-border-l2);
 }
 
 .updatePrimaryButton,

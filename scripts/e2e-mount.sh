@@ -180,7 +180,7 @@ run_checkout_intent() {
   local pack_dir="$RUN_DIR/pack"
   mkdir -p "$pack_dir"
   say "打包 checkout 聚合包（$WEB_UI_ALL_DIR）..."
-  (cd "$WEB_UI_ALL_DIR" && pnpm pack --pack-destination "$pack_dir" --silent --ignore-scripts >/dev/null)
+  (cd "$WEB_UI_ALL_DIR" && pnpm pack --pack-destination "$pack_dir" --silent --config.ignore-scripts=true >/dev/null)
   local tarball=""
   for candidate in "$pack_dir"/*.tgz; do
     [ -f "$candidate" ] || continue

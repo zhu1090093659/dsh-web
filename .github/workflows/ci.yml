@@ -349,7 +349,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/family-tgzs"
           # shellcheck disable=SC2016
-          printf '%s\0' packages/dsh-* | xargs -0 -P 4 -I {} bash -c 'cd "$1" && pnpm pack --pack-destination "$RUNNER_TEMP/family-tgzs" --ignore-scripts >/dev/null' _ {}
+          printf '%s\0' packages/dsh-* | xargs -0 -P 4 -I {} bash -c 'cd "$1" && pnpm pack --pack-destination "$RUNNER_TEMP/family-tgzs" --config.ignore-scripts=true >/dev/null' _ {}
 
       - name: Mount + headless-render smoke
         timeout-minutes: 10

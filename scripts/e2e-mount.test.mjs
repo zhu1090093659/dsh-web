@@ -116,9 +116,19 @@ test('frozen CI check contexts keep their exact names', () => {
 
 test('pack commands skip lifecycle rebuilds and checkout intent installs the base cohort in one step', () => {
   const ci = readFileSync(join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8')
+  const release = readFileSync(join(ROOT, '.github', 'workflows', 'release.yml'), 'utf8')
   const script = readFileSync(join(ROOT, 'scripts', 'e2e-mount.sh'), 'utf8')
-  assert.ok(has(ci, 'pnpm pack --pack-destination "$RUNNER_TEMP/family-tgzs" --ignore-scripts'))
-  assert.ok(has(script, 'pnpm pack --pack-destination "$pack_dir" --silent --ignore-scripts >/dev/null'))
+  assert.ok(has(ci, 'pnpm pack --pack-destination "$RUNNER_TEMP/family-tgzs" --config.ignore-scripts=true'))
+  assert.ok(has(release, 'pnpm pack --pack-destination "$RUNNER_TEMP/family-tgzs" --config.ignore-scripts=true'))
+  assert.ok(has(script, 'pnpm pack --pack-destination "$pack_dir" --silent --config.ignore-scripts=true >/dev/null'))
+  // Workspace pnpm pack rejects bare --ignore-scripts with Unknown option; config syntax skips prepare.
+  for (const [name, source] of [['ci.yml', ci], ['release.yml', release], ['e2e-mount.sh', script]]) {
+    const packLines = source.split('\n').filter((line) => line.includes('pnpm pack'))
+    assert.ok(packLines.length > 0, name + ' must contain pnpm pack invocations')
+    for (const line of packLines) {
+      assert.equal(/(^|\s)--ignore-scripts(\s|$|=)/.test(line), false, name + ' pack must not use bare --ignore-scripts: ' + line)
+    }
+  }
   assert.ok(has(script, 'dsh_step "安装 dsh-base / dsh-web-app@$cohort" "$home" checkout-base.log plugin --profile web add "@deepseek-ai/dsh-base@$cohort" "@deepseek-ai/dsh-web-app@$cohort"'))
   assert.equal(has(script, 'checkout-web-app.log'), false)
 })

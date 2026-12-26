@@ -222,7 +222,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/family-tgzs"
           for dir in packages/dsh-*; do
-            (cd "$dir" && pnpm pack --pack-destination "$RUNNER_TEMP/family-tgzs" --ignore-scripts >/dev/null)
+            (cd "$dir" && pnpm pack --pack-destination "$RUNNER_TEMP/family-tgzs" --config.ignore-scripts=true >/dev/null)
           done
 
       # Registry intent installs published packages from npm: fresh current aggregate plus legacy package/migration checks.

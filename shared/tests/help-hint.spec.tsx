@@ -71,6 +71,19 @@ describe('HelpHint', () => {
     expect(parentEscapes).toBe(0)
   })
 
+  it('does not trigger parent row click handlers when the help button is pressed', () => {
+    let rowClicks = 0
+    render(
+      <div onClick={() => { rowClicks += 1 }}>
+        <HelpHint content="Nested row explanation" label="Row help" />
+      </div>,
+    )
+    const button = screen.getByRole('button', { name: 'Row help' })
+    fireEvent.click(button)
+    expect(screen.getByRole('tooltip').textContent).toBe('Nested row explanation')
+    expect(rowClicks).toBe(0)
+  })
+
   it('opens on keyboard focus, closes on blur, and stays open while reading inside the bubble', () => {
     render(<HelpHint content="Keyboard readable content" label="Keyboard help" />)
     const button = screen.getByRole('button', { name: 'Keyboard help' })

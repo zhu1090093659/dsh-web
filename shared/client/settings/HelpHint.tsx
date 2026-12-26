@@ -137,7 +137,12 @@ export function HelpHint(props: HelpHintProps) {
         aria-label={props.label}
         aria-describedby={tip.open ? tipId : undefined}
         data-open={tip.open ? 'true' : undefined}
-        onClick={() => { setTip(current => (current.pinned ? { open: false, pinned: false } : { open: true, pinned: true })) }}
+        onPointerDown={(event) => { event.stopPropagation() }}
+        onDoubleClick={(event) => { event.stopPropagation() }}
+        onClick={(event) => {
+          event.stopPropagation()
+          setTip(current => (current.pinned ? { open: false, pinned: false } : { open: true, pinned: true }))
+        }}
         onFocus={openTip}
         onBlur={(event) => {
           if (bubbleRef.current !== null && event.relatedTarget instanceof Node && bubbleRef.current.contains(event.relatedTarget)) return

@@ -1,6 +1,29 @@
 export interface UsageUpdateView {
   current: string
   latest: string | null
+  targetVersion?: string | null
+  target?: string | null
+  npmLatest?: string | null
+  requiresDsh?: string
+  hostVersion?: string
+  prefetch?: UsagePrefetchState
+  prefetchError?: string
+  job?: UsageApplyJob | null
+}
+
+export type UsagePrefetchState = 'idle' | 'downloading' | 'ready' | 'failed'
+
+export type UsageApplyPhase = 'running' | 'done' | 'error'
+
+export interface UsageApplyJob {
+  id: string
+  phase: UsageApplyPhase
+  target: string
+  targetVersion: string
+  landed?: string
+  restartRequired?: boolean
+  error?: string
+  warning?: string
 }
 
 interface ReleaseVersion {
@@ -61,4 +84,54 @@ export function isNewerRelease(current: string, candidate: string): boolean {
   const right = parseReleaseVersion(candidate)
   if (left === undefined || right === undefined) return false
   return compareVersions(left, right) < 0
+}
+
+export function compareReleaseVersions(left: string, right: string): number | undefined {
+  const a = parseReleaseVersion(left)
+  const b = parseReleaseVersion(right)
+  if (a === undefined || b === undefined) return undefined
+  return compareVersions(a, b)
+}
+
+function comparatorMatches(version: string, rawComparator: string): boolean {
+  const token = rawComparator.trim()
+  if (token === '') return true
+  if (token === '*' || token === 'x') return true
+  const match = /^(>=|<=|>|<|=|\^|~)?\s*(.+)$/.exec(token)
+  if (match === null) return false
+  const op = match[1] ?? '='
+  const target = match[2]!.trim()
+  if (target === '*' || target === 'x') return true
+  const parsedTarget = parseReleaseVersion(target)
+  if (parsedTarget === undefined) return false
+  if (op === '^') {
+    const cmp = compareReleaseVersions(version, target)
+    if (cmp === undefined || cmp < 0) return false
+    const major = Number(parsedTarget.core[0])
+    const minor = Number(parsedTarget.core[1])
+    const upper = major > 0 ? `${major + 1}.0.0` : minor > 0 ? `0.${minor + 1}.0` : `0.0.${Number(parsedTarget.core[2]) + 1}`
+    return (compareReleaseVersions(version, upper) ?? 1) < 0
+  }
+  if (op === '~') {
+    const cmp = compareReleaseVersions(version, target)
+    if (cmp === undefined || cmp < 0) return false
+    const upper = `${parsedTarget.core[0]}.${Number(parsedTarget.core[1]) + 1}.0`
+    return (compareReleaseVersions(version, upper) ?? 1) < 0
+  }
+  const cmp = compareReleaseVersions(version, target)
+  if (cmp === undefined) return false
+  if (op === '>=') return cmp >= 0
+  if (op === '<=') return cmp <= 0
+  if (op === '>') return cmp > 0
+  if (op === '<') return cmp < 0
+  return cmp === 0
+}
+
+export function isDshRangeSatisfied(version: string, range: string): boolean {
+  if (!isReleaseVersion(version) || range.trim() === '') return false
+  return range.split(/\s*\|\|\s*/).some(branch => {
+    const parts = branch.trim().split(/\s+/).filter(Boolean)
+    if (parts.length === 0) return false
+    return parts.every(part => comparatorMatches(version, part))
+  })
 }

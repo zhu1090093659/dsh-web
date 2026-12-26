@@ -239,7 +239,7 @@ export function UsageFootCard(props: UsageFootCardProps): ReactNode {
   const snapshot = ui.snapshot
 
   if (hiddenRoute) return null
-  const updateNotice = <UsageUpdateNotice />
+  const updateNotice = <UsageUpdateNotice locale={locale} />
 
   const toggle = (
     <button

@@ -7,7 +7,10 @@ import { UsageService, UsageSpendBridge, type UsageServiceOptions } from './host
 import type { DshUsageServiceFace } from './core/spend-budget.ts'
 import { captureConnection } from './host/connection-trust.ts'
 import { DEFAULT_CNY_PER_USD, resolveSpendDisplay, type SpendDisplay } from './core/spend.ts'
-import { makeUsageDayRoute, makeUsageOverviewRoute, makeUsagePartnerRoute, makeUsageRefreshRoute, makeUsageUpdateRoute } from './host/routes.ts'
+import { makeUsageApplyRoute, makeUsageDayRoute, makeUsageNotesRoute, makeUsageOverviewRoute, makeUsagePartnerRoute, makeUsageRefreshRoute, makeUsageUpdateRoute } from './host/routes.ts'
+import { UsageUpdateCoordinator } from './host/update-service.ts'
+import { createUsageReleaseNotesLoader } from './host/update-notes.ts'
+import { UsageUpdateRunner } from './host/update-runner.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
@@ -128,12 +131,24 @@ export const apply = mountOnce('@linxin666/dsh-usage', (ctx: Context, config?: U
 
 
   const mountRoutes = (next: UsageService): (() => void) => {
+    const updateCoordinator = new UsageUpdateCoordinator({ ctx })
+    const updateRunner = new UsageUpdateRunner({ ctx })
+    const notesLoader = createUsageReleaseNotesLoader()
     const disposers = [
       makeUsageOverviewRoute(ctx, next, connection),
       makeUsageDayRoute(ctx, next, connection),
       makeUsageRefreshRoute(ctx, next, connection),
       makeUsagePartnerRoute(ctx, connection),
-      makeUsageUpdateRoute(ctx, connection),
+      makeUsageUpdateRoute(ctx, connection, async () => {
+        const view = await updateCoordinator.getView()
+        const job = await updateRunner.getActiveSummary()
+        return { ...view, job }
+      }),
+      makeUsageNotesRoute(ctx, connection, async () => {
+        const view = await updateCoordinator.getView()
+        return notesLoader(view.current, view.latest)
+      }),
+      makeUsageApplyRoute(ctx, connection, updateRunner, () => updateCoordinator.resolveApplyTarget()),
     ]
       .map((route) => ctx.webServer.register(route))
     return () => {
@@ -144,6 +159,7 @@ export const apply = mountOnce('@linxin666/dsh-usage', (ctx: Context, config?: U
 
         }
       }
+      updateCoordinator.dispose()
     }
   }
 

@@ -245,6 +245,7 @@ interface ClientHandle {
   readonly flushOut: () => void
   readonly drain: () => void
   readonly waitForInner: (count: number) => Promise<void>
+  readonly waitForReply: (id: number) => Promise<void>
 }
 
 interface CarrierRig {
@@ -261,7 +262,7 @@ interface CarrierRig {
 
 function carrierRig(options: { required: boolean; auth?: { deviceId: string } }): CarrierRig {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-rb-aead-'))
-  cleanups.push(() => { rmSync(dir, { recursive: true, force: true }) })
+  cleanups.push(() => { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }) })
   const bare = makeBareHub({ rosterFile: join(dir, 'devices.json') })
   const inbound = new PassThrough()
   const outbound = new PassThrough()
@@ -333,6 +334,14 @@ function carrierRig(options: { required: boolean; auth?: { deviceId: string } })
           }
           drain()
         },
+        waitForReply: async (id: number): Promise<void> => {
+          const hasReply = (): boolean => inner.some(text => (JSON.parse(text) as { id?: number }).id === id)
+          for (let round = 0; round < 4000 && !hasReply(); round += 1) {
+            drain()
+            await new Promise<void>(resolve => { setImmediate(resolve) })
+          }
+          drain()
+        },
       }
     },
   }
@@ -368,13 +377,13 @@ describe('relay AEAD over WebSocket carrier: public ingress enforcement', () => 
   it('user completes P-256 pairing and reads private replies inside AEAD while relay wire strings stay opaque', async () => {
     // Given an untrusted public relay route and a fresh one-shot bootstrap token
     const rig = carrierRig({ required: true })
-    const { client, inner, flushOut, waitForInner } = await establishClient(rig, rig.bootstrap)
+    const { client, inner, flushOut, waitForReply } = await establishClient(rig, rig.bootstrap)
     expect(client.ready).toBe(true)
     // When phone sends hello, pair.begin and pair.finish inside AEAD frames
     client.send(requestFrame(1, 'hello', { proto: 1 }))
     client.send(requestFrame(2, 'pair.begin', { token: rig.bootstrap }))
     flushOut()
-    await waitForInner(2)
+    await waitForReply(2)
     const beginReply = inner.map(text => JSON.parse(text) as { t: string; id?: number; r?: { nonce?: string } }).find(frame => frame.id === 2)
     const nonce = beginReply?.r?.nonce
     if (nonce === undefined) throw new Error('pair.begin did not answer a nonce inside AEAD')
@@ -385,7 +394,7 @@ describe('relay AEAD over WebSocket carrier: public ingress enforcement', () => 
     const signature = base64UrlEncode(cryptoSign('sha256', rawNonce, { key: keyPair.privateKey, dsaEncoding: 'ieee-p1363' }))
     client.send(requestFrame(3, 'pair.finish', { devicePubKey: spki, signature }))
     flushOut()
-    await waitForInner(3)
+    await waitForReply(3)
     // Then pairing enrolled the device and no outer wire string leaked token, nonce, pubkey, signature or deviceToken
     const finishReply = inner.map(text => JSON.parse(text) as { id?: number; ok?: boolean; r?: { deviceToken?: string } }).find(frame => frame.id === 3)
     const deviceToken = finishReply?.r?.deviceToken as string

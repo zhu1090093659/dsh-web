@@ -104,9 +104,32 @@ export function isSensitiveHistoryText(text: string): boolean {
   return HISTORY_SECRET_RE.test(text)
 }
 
+export interface PredictionSessionSearchLike {
+  search(
+    request: {
+      readonly query: string
+      readonly scope?: { readonly kind: 'workspace'; readonly paths: readonly string[] }
+      readonly fields?: readonly string[]
+      readonly origins?: readonly (string | null)[]
+      readonly parentSessions?: readonly (string | null)[]
+      readonly excludeSessionIds?: readonly string[]
+      readonly limit?: number
+    },
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<{
+    readonly items?: readonly {
+      readonly sessionId?: string
+      readonly cwd?: string
+      readonly parentSession?: string
+      readonly match?: { readonly field?: string; readonly snippet?: string }
+    }[]
+  }>
+}
+
 export interface PredictionHostOptions {
   readonly getSession?: (sessionId: string) => PredictionSessionLike | undefined
   readonly getSessionQuery?: () => PredictionSessionQueryLike | undefined
+  readonly getSessionSearch?: () => PredictionSessionSearchLike | undefined
   readonly getRoute?: (sessionId: string) => { provider?: string; model?: string } | undefined
   readonly getLlm?: () => PredictionLlmLike | undefined
   readonly getWebServer?: () => PredictionWebServerLike | undefined
@@ -227,7 +250,7 @@ export class PredictionHostController {
 
   constructor(
     private readonly readConfig: PredictionConfigReader,
-    private readonly deps: Required<Pick<PredictionHostOptions, 'getSession' | 'getLlm'>> & Pick<PredictionHostOptions, 'getRoute' | 'getSessionQuery' | 'catalogTimeoutMs' | 'timeoutMs' | 'historyTimeoutMs' | 'warn'>,
+    private readonly deps: Required<Pick<PredictionHostOptions, 'getSession' | 'getLlm'>> & Pick<PredictionHostOptions, 'getRoute' | 'getSessionQuery' | 'getSessionSearch' | 'catalogTimeoutMs' | 'timeoutMs' | 'historyTimeoutMs' | 'warn'>,
   ) {
     this.timeoutMs = deps.timeoutMs !== undefined && deps.timeoutMs > 0 ? deps.timeoutMs : PREDICTION_TIMEOUT_MS
     this.historyTimeoutMs = deps.historyTimeoutMs !== undefined && deps.historyTimeoutMs > 0
@@ -431,6 +454,48 @@ export class PredictionHostController {
     const query = buildPredictionQuery(items).slice(0, PREDICTION_HISTORY_QUERY_MAX_CHARS)
     if (query === '') return []
     try {
+      const snippets: string[] = []
+      const seen = new Set<string>()
+      let totalChars = 0
+      const append = (raw: unknown): void => {
+        if (snippets.length >= PREDICTION_HISTORY_MAX_SNIPPETS || totalChars >= PREDICTION_HISTORY_TOTAL_MAX_CHARS) return
+        if (typeof raw !== 'string') return
+        const clean = raw.replace(/\s+/g, ' ').trim()
+        if (clean === '' || seen.has(clean) || isNonHumanPredictionText(clean) || isSensitiveHistoryText(clean)) return
+        const bounded = clean.slice(0, PREDICTION_HISTORY_SNIPPET_MAX_CHARS)
+        if (totalChars + bounded.length > PREDICTION_HISTORY_TOTAL_MAX_CHARS) return
+        seen.add(clean)
+        snippets.push(bounded)
+        totalChars += bounded.length
+      }
+      const sessionSearch = this.deps.getSessionSearch?.()
+      if (sessionSearch !== undefined && typeof sessionSearch.search === 'function') {
+        const result = await withDeadline(
+          Promise.resolve().then(() => sessionSearch.search({
+            query,
+            scope: { kind: 'workspace', paths: [currentCwd] },
+            fields: ['prompt', 'response'],
+            origins: [null],
+            parentSessions: [null],
+            excludeSessionIds: [session.id],
+            limit: PREDICTION_HISTORY_SEARCH_LIMIT,
+          }, { signal })),
+          this.historyTimeoutMs,
+          signal,
+        )
+        signal.throwIfAborted()
+        if (result === null || typeof result !== 'object' || !Array.isArray(result.items)) return []
+        for (const hit of result.items) {
+          if (snippets.length >= PREDICTION_HISTORY_MAX_SNIPPETS || totalChars >= PREDICTION_HISTORY_TOTAL_MAX_CHARS) break
+          if (hit === undefined || hit === null || typeof hit.sessionId !== 'string' || hit.sessionId === '' || hit.sessionId === session.id) continue
+          if (hit.cwd !== currentCwd) continue
+          if (typeof hit.parentSession === 'string' && hit.parentSession !== '') continue
+          const match = hit.match
+          if (match === undefined || match === null || (match.field !== 'prompt' && match.field !== 'response')) continue
+          append(match.snippet)
+        }
+        return snippets
+      }
       const sessionQuery = this.deps.getSessionQuery?.()
       if (sessionQuery === undefined || typeof sessionQuery.searchSessions !== 'function') return []
       const page = await withDeadline(
@@ -445,9 +510,6 @@ export class PredictionHostController {
       )
       signal.throwIfAborted()
       if (page === null || typeof page !== 'object' || !Array.isArray(page.items)) return []
-      const snippets: string[] = []
-      const seen = new Set<string>()
-      let totalChars = 0
       for (const hit of page.items) {
         if (snippets.length >= PREDICTION_HISTORY_MAX_SNIPPETS || totalChars >= PREDICTION_HISTORY_TOTAL_MAX_CHARS) break
         const header = hit?.header
@@ -461,14 +523,7 @@ export class PredictionHostController {
         if (best.sessionId !== undefined && best.sessionId !== header.id) continue
         if (best.type !== 'user/message' && best.type !== 'assistant/message') continue
         if (best.surface !== undefined && best.surface !== 'current') continue
-        if (typeof best.snippet !== 'string') continue
-        const clean = best.snippet.replace(/\s+/g, ' ').trim()
-        if (clean === '' || seen.has(clean) || isNonHumanPredictionText(clean) || isSensitiveHistoryText(clean)) continue
-        const bounded = clean.slice(0, PREDICTION_HISTORY_SNIPPET_MAX_CHARS)
-        if (totalChars + bounded.length > PREDICTION_HISTORY_TOTAL_MAX_CHARS) continue
-        seen.add(clean)
-        snippets.push(bounded)
-        totalChars += bounded.length
+        append(best.snippet)
       }
       return snippets
     } catch {
@@ -625,6 +680,7 @@ export function installPredictionHost(
     return undefined
   })
   const getSessionQuery = options.getSessionQuery ?? (() => safeGet<PredictionSessionQueryLike>(ctx, 'sessionQuery'))
+  const getSessionSearch = options.getSessionSearch ?? (() => safeGet<PredictionSessionSearchLike>(ctx, 'sessionSearch'))
   const getLlm = options.getLlm ?? (() => {
     const llm = safeGet<PredictionLlmLike>(ctx, 'llm')
     return llm !== undefined && typeof llm.prepareCall === 'function' ? llm : undefined
@@ -656,6 +712,7 @@ export function installPredictionHost(
     getLlm,
     getRoute,
     getSessionQuery,
+    getSessionSearch,
     ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
     ...(options.historyTimeoutMs === undefined ? {} : { historyTimeoutMs: options.historyTimeoutMs }),
     ...(options.catalogTimeoutMs === undefined ? {} : { catalogTimeoutMs: options.catalogTimeoutMs }),

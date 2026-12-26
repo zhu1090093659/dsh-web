@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { comparableName, directoryName, workspaceIdForRepository } from '../src/core/workspace-match.ts'
+import { comparableName, directoryName, workspaceIdForRepository, workspaceMatchCandidateOf } from '../src/core/workspace-match.ts'
 
 describe('repository workspace inference', () => {
   it('operator reading a checkout path gets its directory name on either separator', () => {
@@ -122,5 +122,25 @@ describe('repository workspace inference', () => {
 
     // Then: every case misses and the card keeps the board's own rules
     expect(outcomes).toEqual([undefined, undefined, undefined])
+  })
+
+  it('operator on an environment registry matches issues by main directory and title', () => {
+    // Given v3 workspace rows carrying title and defaultEnvironmentId without path
+    const rows = [
+      { id: 'ws-v3', title: 'dsh-web', defaultEnvironmentId: 'env-main' },
+      { id: 'ws-title-only', title: 'another-repo', defaultEnvironmentId: 'env-title' },
+    ]
+    const environments = {
+      mainDirectory: (id: string) => (id === 'env-main' ? '/srv/code/dsh-web' : '/srv/code/other-dir'),
+    }
+
+    // When rows are normalized and matched against the repository
+    const candidates = rows.map(row => workspaceMatchCandidateOf(environments, row))
+    const matched = workspaceIdForRepository('dsh-web', candidates)
+    const byTitle = workspaceIdForRepository('another-repo', candidates)
+
+    // Then main-directory and title matching each find their unique workspace
+    expect(matched).toBe('ws-v3')
+    expect(byTitle).toBe('ws-title-only')
   })
 })

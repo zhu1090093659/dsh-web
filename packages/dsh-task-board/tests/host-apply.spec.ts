@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { TypertGateway } from '@deepseek-ai/dsh-api-gateway'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
-import { Config, apply, resolveExecutionAgent, resolveHostDefaultPermission, resolveSessionController } from '../src/index.ts'
+import { Config, apply, resolveExecutionAgent, resolveHostDefaultPermission, resolveHostTimers, resolveSessionController } from '../src/index.ts'
 
 const VOLATILE_WRITE = Symbol.for('cosmokit.volatile.write')
 
@@ -393,3 +393,48 @@ describe('cold session reuse resolution (issue #1861)', () => {
     ).rejects.toThrow('execution session session-detached is not available')
   })
 })
+
+
+describe('resolveHostTimers', () => {
+  it('operator sees the board scheduler driven by the std:timer service', () => {
+    // Given a context exposing TimerService under the std:timer service key
+    const calls: string[] = [];
+    const delays: number[] = [];
+    const bound: boolean[] = [];
+    const service = {
+      timeout(callback: () => void, delay: number) { bound.push(this === service); void callback; calls.push("timeout"); delays.push(delay); return () => { calls.push("stop-timeout") } },
+      interval(callback: () => void, delay: number) { bound.push(this === service); void callback; calls.push("interval"); delays.push(delay); return () => { calls.push("stop-interval") } },
+    };
+    const seen: string[] = [];
+    const ctx = { get: (name: string) => { seen.push(name); return name === "std:timer" ? service : undefined } };
+
+    // When host timers are resolved, invoked, and disposed
+    const timers = resolveHostTimers(ctx as never);
+    const stopTimeout = timers?.timeout(() => {}, 25);
+    const stopInterval = timers?.interval(() => {}, 50);
+    stopTimeout?.();
+    stopInterval?.();
+
+    // Then only std:timer is looked up and both bound helpers run and dispose cleanly
+    expect(seen).toEqual(["std:timer"]);
+    expect(delays).toEqual([25, 50]);
+    expect(bound).toEqual([true, true]);
+    expect(calls).toEqual(["timeout", "interval", "stop-timeout", "stop-interval"]);
+    expect(typeof stopTimeout).toBe("function");
+    expect(typeof stopInterval).toBe("function");
+  });
+
+  it('operator sees scheduler fallback unavailable when std:timer is absent or incomplete', () => {
+    // Given a context without std:timer and one with an incomplete face
+    const missing = { get: () => undefined };
+    const incomplete = { get: (name: string) => (name === "std:timer" ? { timeout: () => () => {} } : undefined) };
+
+    // When host timers are resolved on both contexts
+    const missingTimers = resolveHostTimers(missing as never);
+    const incompleteTimers = resolveHostTimers(incomplete as never);
+
+    // Then neither yields a usable timer bridge
+    expect(missingTimers).toBeUndefined();
+    expect(incompleteTimers).toBeUndefined();
+  });
+});

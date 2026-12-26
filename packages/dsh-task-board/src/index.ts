@@ -174,7 +174,7 @@ export function resolveToolRegistry(ctx: Context): AgentToolRegistry | undefined
 
 export function resolveHostTimers(ctx: Context): HostTimerFace | undefined {
   try {
-    const timer = ctx.get('timer') as Partial<HostTimerFace> | undefined
+    const timer = ctx.get('std:timer') as Partial<HostTimerFace> | undefined
     if (timer === undefined) return undefined
     return typeof timer.timeout === 'function' && typeof timer.interval === 'function'
       ? { timeout: timer.timeout.bind(timer), interval: timer.interval.bind(timer) }

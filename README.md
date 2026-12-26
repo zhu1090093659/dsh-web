@@ -23,7 +23,7 @@
   &nbsp;
   <a href="https://dsh-market.com"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fdsh-market.com%2Fapi%2Ftelemetry%2Fbadge%2Fusers&style=flat-square&label=users" alt="users"></a>
   &nbsp;
-  <a href="https://www.npmjs.com/package/@deepseek-ai/dsh"><img src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.4-4c6ef5?style=flat-square&amp;labelColor=454a54" alt="DSH"></a>
+  <a href="https://www.npmjs.com/package/@deepseek-ai/dsh"><img src="https://img.shields.io/badge/DSH-%3E%3D0.4.0--alpha.2-4c6ef5?style=flat-square&amp;labelColor=454a54" alt="DSH"></a>
   &nbsp;
   <img src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square" alt="License">
 </p>
@@ -57,7 +57,7 @@
 
 dsh-web 将 DeepSeek Harness Web GUI 与官方桌面客户端扩展为一套模块化工作台。仓内功能插件负责智能体协同、自动化、远程访问与工程效率；四个卫星仓提供主题皮肤、桌面宠物、社区 Agent 预设与社区插件索引，由创意工坊统一分发。
 
-聚合包 `@linxin666/dsh-web-all` 可一次装齐主要能力，所有模块也支持独立安装。聚合包要求 DSH `>= 0.3.0-rc.4`，各独立包的宿主范围以其 `package.json` 中的 `dsh.engines.dsh` 为准。
+聚合包 `@linxin666/dsh-web-all` 可一次装齐主要能力，所有模块也支持独立安装。聚合包要求 DSH `>= 0.4.0-alpha.2`，各独立包的宿主范围以其 `package.json` 中的 `dsh.engines.dsh` 为准。
 
 ![DeepSeek Harness Web GUI 配合 dsh-web 插件全家桶的工作台主界面 — 任务看板、梁神模式、智能体小队、SSH 远程项目与主题皮肤](docs/screenshots/13-hero-main.png)
 
@@ -209,7 +209,7 @@ SSH 远程运维（`dsh-ssh`）在侧边栏「SSH」入口管理主机、连接�
 
 ### 系统要求
 
-- 已安装 DeepSeek Harness，且 `dsh web` 可正常启动。聚合包要求 DSH `>= 0.3.0-rc.4`；各独立插件的最低宿主版本以其 `package.json` 为准。
+- 已安装 DeepSeek Harness，且 `dsh web` 可正常启动。聚合包要求 DSH `>= 0.4.0-alpha.2`；各独立插件的最低宿主版本以其 `package.json` 为准。
 - 从 npm 安装无需本地构建工具；从源码构建需要 Node.js 24.x（`>= 24.22.3`）或 `>= 26.13.1` 与 pnpm 11。外部 CLI Harness 需另行安装对应 CLI。
 
 ### 三步上手（npm 安装，推荐）
@@ -338,13 +338,13 @@ dsh-web 针对主流操作系统、现代化浏览器及多种网络拓扑进行
 | 维度 | 支持范围与技术规格 |
 | --- | --- |
 | 宿主运行环境 | DeepSeek Harness CLI（`dsh web`）、官方桌面客户端（DeepSeek Harness Desktop） |
-| DSH 版本 | 聚合包 `dsh-web-all` 最低要求 DSH >= 0.3.0-rc.4；独立插件遵循各自声明的 `dsh.engines.dsh` 范围（插件管理器按此门控更新） |
+| DSH 版本 | 聚合包 `dsh-web-all` 最低要求 DSH >= 0.4.0-alpha.2；独立插件遵循各自声明的 `dsh.engines.dsh` 范围（插件管理器按此门控更新） |
 | 操作系统 | macOS（Apple Silicon M 系列与 Intel）、Windows 10/11（含 WSL2；`dsh-win-bash` 面向 Windows x64）、Linux（Ubuntu、Debian、Fedora、Arch、CentOS 等） |
 | 浏览器与移动设备 | 桌面浏览器（Chrome、Edge、Safari、Firefox，实时浏览器视图基于 Chromium CDP）；原生手机 App（iOS App 内测中，协议 v1 接入）；移动浏览器访问由官方 Remote Connection 提供 |
 | SSH 远端环境要求 | 多设备远程项目聚合要求远端具备 POSIX `/bin/sh`、可用 `node`（位于 PATH 或 nvm/fnm/volta/Homebrew 常见路径）以及 JSONL 会话日志（`session.v*.jsonl` / `.jsonl.zstd`）；多设备项目聚合暂不支持仅 SQLite（`sessions.sqlite`）存储的远端或 Windows OpenSSH 远端 |
 | 网络连接架构 | 本机环回（127.0.0.1）、局域网互联（LAN）、远程桥公网中继（默认开启）、Cloudflare Tunnel / Tailscale / FRP / Nginx 反向代理（非回环反向代理访问需宿主 `--trusted-host` 与官方 connection 准入） |
 | 模型与外部 CLI 生态 | DeepSeek 官方（V4.1 系列、`deepseek-flash` 等）与 Anthropic Claude、OpenAI / Codex、Google Gemini、Kimi (Moonshot)、GLM 智谱、MiniMax、Ollama、SiliconFlow、OpenRouter、ZenMux 等；外部 CLI Harness 支持 Claude Code、Codex、Kimi Code、Antigravity |
-| 运行时依赖 | npm 安装无需全局构建环境；源码编译需 Node.js 24.x（>= 24.22.3）或 >= 26.13.1、pnpm 11 与 Cordis ~4.2.1 |
+| 运行时依赖 | npm 安装无需全局构建环境；源码编译需 Node.js 24.x（>= 24.22.3）或 >= 26.13.1、pnpm 11 与 Cordis ~4.2.2-alpha.4 |
 
 ## 常见问题
 

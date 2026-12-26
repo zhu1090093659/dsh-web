@@ -15,7 +15,8 @@ export type SshWorkspaceStrategyResolver = (target: SshWorkspaceTarget) => SshWo
 export const WORKSPACE_REGISTRY_SERVICE = 'workspaceRegistry'
 
 export interface WorkspaceRegistrySeat {
-  list(): ReadonlyArray<{ id: string; path: string }>
+  list(): ReadonlyArray<{ id: string; path?: string; defaultEnvironmentId?: string }>
+  environments?: { mainDirectory(id: string): string }
 }
 
 export function resolveWorkspaceRegistry(ctx: ServiceLookupSeat): WorkspaceRegistrySeat | undefined {
@@ -37,7 +38,11 @@ export function readWorkspaceDirectory(registry: WorkspaceRegistrySeat | undefin
   try {
     const workspace = registry.list().find(entry => entry.id === workspaceId)
     if (workspace === undefined) return undefined
-    return typeof workspace.path === 'string' && workspace.path !== '' ? workspace.path : undefined
+    if (typeof workspace.path === 'string' && workspace.path !== '') return workspace.path
+    const environmentId = workspace.defaultEnvironmentId
+    if (typeof environmentId !== 'string' || environmentId === '' || registry.environments === undefined) return undefined
+    const main = registry.environments.mainDirectory(environmentId)
+    return typeof main === 'string' && main !== '' ? main : undefined
   } catch {
     return undefined
   }

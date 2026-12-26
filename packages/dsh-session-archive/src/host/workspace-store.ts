@@ -63,12 +63,14 @@ export async function removeFromWorkspaceRows(registry: unknown, ids: readonly s
   }
   for (const entity of entities) {
     if (typeof entity.mutate !== 'function') continue
-    if (!entity.sessionIds.some(matches)) continue
-    await entity.mutate((record) => ({
-      ...record,
-      sessionIds: record.sessionIds.filter((id) => !matches(id)),
-    }))
-    touched.push(entity.id)
+    let changed = false
+    await entity.mutate((record) => {
+      const sessionIds = record.sessionIds.filter((id) => !matches(id))
+      if (sessionIds.length === record.sessionIds.length) return record
+      changed = true
+      return { ...record, sessionIds }
+    })
+    if (changed) touched.push(entity.id)
   }
   return touched
 }

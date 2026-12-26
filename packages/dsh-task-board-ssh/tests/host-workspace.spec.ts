@@ -213,6 +213,30 @@ describe('the local workspace registry', () => {
     expect(unreadable).toBeUndefined()
   })
 
+  it('operator on an environment-backed host resolves the workspace main directory', () => {
+    // Given a v3 registry whose rows carry defaultEnvironmentId and no path
+    const asked: string[] = []
+    const registry: WorkspaceRegistrySeat = {
+      list: () => [{ id: WORKSPACE_ID, defaultEnvironmentId: 'env-1' }],
+      environments: {
+        mainDirectory: (id: string) => {
+          asked.push(id)
+          if (id !== 'env-1') throw new Error('unknown environment')
+          return '/home/dev/environment-main'
+        },
+      },
+    }
+
+    // When the pinned workspace and an unknown id are resolved
+    const resolved = readWorkspaceDirectory(registry, WORKSPACE_ID)
+    const unknown = readWorkspaceDirectory(registry, 'ws-missing')
+
+    // Then environments.mainDirectory answers for the matching workspace only
+    expect(resolved).toBe('/home/dev/environment-main')
+    expect(unknown).toBeUndefined()
+    expect(asked).toEqual(['env-1'])
+  })
+
   it('operator whose host serves no workspace registry keeps running, and only a local-source run is refused', () => {
     // Given the service name the board resolves its own registry under, a host
     const repository = localRepository()

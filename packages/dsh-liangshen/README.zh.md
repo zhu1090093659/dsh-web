@@ -5,7 +5,7 @@
 <p align="center">
   <img src="https://img.shields.io/npm/v/@linxin666/dsh-liangshen?style=flat-square" alt="Version">
   &nbsp;
-  <img src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.4-4c6ef5?style=flat-square&amp;labelColor=454a54" alt="DSH">
+  <img src="https://img.shields.io/badge/DSH-%3E%3D0.4.0--alpha.2-4c6ef5?style=flat-square&amp;labelColor=454a54" alt="DSH">
   &nbsp;
   <img src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square" alt="License">
 </p>
@@ -179,7 +179,7 @@ dsh plugin --profile web remove @linxin666/dsh-liangshen
 - preset 与 shell 访问具有相同信任等级，安装前可自行审阅 `presets/liangshen/`；
 - 插件不增加遥测。预测与增强只在使用对应 opt-in 功能时经现有 Host LLM 服务发起模型请求，不增加独立模型推理端点或凭据存储；两个模型下拉框另外经一条需要鉴权、只读的模型目录路由读取仅含 provider、模型与显示名的字段；预测候选只持久化在本浏览器本机的 `localStorage`（不跨设备同步也不与服务器同步），内容仅为候选字符串与非敏感元数据（`sessionId`、`turn`、`seq`、`signature`、`effectiveRoute` 的 provider/model 路由名、`visible`/`dismissed`/`consumed` 状态与 `updatedAt`），绝不包含 API Key、凭据或端点地址，损坏、版本不符、超额或抛错的存储会静默降级且不阻断界面； 本地候选反馈同样只存在本浏览器的 `localStorage` 键 `dsh.liangshen.prediction-feedback.v1` 下（仅 `workspace`、`sessionId`、`candidate`、`action`、`updatedAt`，不含凭据或端点，不跨设备也不与服务器同步），发送时只在匹配的当前工作区内随已鉴权预测 POST 提交且 Host 绝不落盘保存。可选的历史会话参考只在 Host 侧经 `ctx.sessionQuery.searchSessions` 按当前 `cwd` 精确过滤只读检索会话索引（绝不解析磁盘上的会话日志文件，也不激活历史 Agent），历史片段绝不返回给浏览器、不写入任何新增 endpoint，也不用于训练或微调模型权重。
 - 不要在已经产生内容的会话中途切换 preset；
-- 需要 DSH 0.3.0-rc.4 或更高版本。
+- 需要 DSH 0.4.0-alpha.2 或更高版本。
 
 ## 许可
 

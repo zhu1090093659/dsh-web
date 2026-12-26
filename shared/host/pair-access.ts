@@ -9,7 +9,7 @@ interface ConnectionAdmitAccess {
 /** Structural context keeps shared sources independent of @deepseek-ai; production Context supplies get. */
 interface LookupCtx {
   get?(name: string, strict?: boolean): unknown
-  connection?: ConnectionAdmitAccess
+  connection?: unknown
 }
 
 export function isConnectionOrLoopbackAllowed(ctx: LookupCtx, request: IncomingMessage): boolean {

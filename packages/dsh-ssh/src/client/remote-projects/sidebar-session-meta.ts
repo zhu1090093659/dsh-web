@@ -68,7 +68,7 @@ function resolveSessions(ctx: unknown): SessionsFace | undefined {
 }
 
 function forgeBranch(projectionValues: Readonly<Record<string, unknown>> | undefined): string | null {
-  const worktree = projectionValues?.forgeWorktree
+  const worktree = projectionValues?.sessionWorktree ?? projectionValues?.forgeWorktree
   if (worktree === null || typeof worktree !== 'object') return null
   const branch = (worktree as { branch?: unknown }).branch
   return typeof branch === 'string' && branch.trim() !== '' ? branch.trim() : null

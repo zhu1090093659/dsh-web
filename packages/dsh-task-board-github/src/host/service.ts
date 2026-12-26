@@ -30,7 +30,7 @@ import {
 } from '../core/projection.ts'
 import { isPromptEdited, issueSourceHash, type IssuePromptSource } from '../core/prompt.ts'
 import { addIssueSkip, issueSkipKey, issueSkipKeys, normalizeIssueSkipList, type IssueSkipEntry } from '../core/skip.ts'
-import { workspaceIdForRepository, type WorkspaceMatchCandidate } from '../core/workspace-match.ts'
+import { workspaceIdForRepository, workspaceMatchCandidateOf, type WorkspaceMatchCandidate } from '../core/workspace-match.ts'
 import { IssueAnalysisError, splitModelRoute, type AnalysisRoute, type IssueAnalyzer } from './analysis.ts'
 import { GitHubApiClient, proxyClientOptions } from './client.ts'
 import { buildCiFailureFollowUpMessage, planCiFollowUp, resolvePullRequestCiProjection, summarizeChecks } from '../core/ci.ts'
@@ -52,6 +52,7 @@ export class AnalysisRequestError extends Error {
 /** An absent registry leaves every card on the board's workspace inheritance. */
 export interface WorkspaceRegistryFace {
   list(): readonly WorkspaceMatchCandidate[]
+  environments?: { mainDirectory(id: string): string }
 }
 
 export interface GitHubSyncServiceOptions {
@@ -196,7 +197,8 @@ export class GitHubSyncService {
       return undefined
     }
     if (!Array.isArray(workspaces)) return undefined
-    return workspaceIdForRepository(repository, workspaces)
+    const candidates = workspaces.map(row => workspaceMatchCandidateOf(registry.environments, row))
+    return workspaceIdForRepository(repository, candidates)
   }
 
     /** Cache `@me` for this service lifetime; credential changes remount the service. */

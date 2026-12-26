@@ -43,7 +43,7 @@ describe('board responsive css', () => {
     const narrowBlock = css.slice(narrowStart, css.indexOf('@container task-board-view (max-width: 768px)'))
     // When its columns and column rules are read
     // Then four 84cqw tracks scroll inline with mandatory snap points
-    expect(narrowBlock).toMatch(/\.columns\s*\{[^}]*grid-template-columns:\s*repeat\(4, minmax\(0, 84cqw\)\)/s)
+    expect(narrowBlock).toMatch(/\.columns\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*84cqw\)/s)
     expect(narrowBlock).toMatch(/\.columns\s*\{[^}]*overflow-x:\s*auto/s)
     expect(narrowBlock).toMatch(/\.columns\s*\{[^}]*scroll-snap-type:\s*inline mandatory/s)
     expect(narrowBlock).toMatch(/\.column\s*\{[^}]*scroll-snap-align:\s*start[^}]*scroll-snap-stop:\s*always/s)

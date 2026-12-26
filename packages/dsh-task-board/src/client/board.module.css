@@ -1871,7 +1871,7 @@
 
 @container task-board-view (max-width: 880px) {
   .columns {
-    grid-template-columns: repeat(4, minmax(0, 84cqw));
+    grid-template-columns: repeat(4, 84cqw);
     grid-auto-flow: row;
     gap: 10px;
     overflow-x: auto;

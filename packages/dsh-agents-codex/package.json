@@ -1,7 +1,7 @@
 {
   "name": "@linxin666/dsh-agents-codex",
   "description": "Host-only cordis bundle that registers the Codex CLI adapter into the dsh-agents agentsHarness service so the codex adapter is selectable for harness profiles in the agents panel.",
-  "version": "0.4.36",
+  "version": "0.4.37",
   "icon": "icon.svg",
   "type": "module",
   "main": "lib/index.js",

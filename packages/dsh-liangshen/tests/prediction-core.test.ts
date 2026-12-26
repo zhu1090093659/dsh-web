@@ -51,11 +51,11 @@ describe('core prediction protocol and parsing', () => {
     // When: limits are normalized independently
     const clampedValues = [-5, 0, 1, 2, 3, 4, Number.NaN, '3', undefined].map(clampCandidateCount)
     // Then: defaults and bounds follow the frozen 1..3 contract with default 3
-    expect(fallback).toEqual({ promptPrediction: false, predictionCandidates: PREDICTION_DEFAULT_CANDIDATES, predictionModel: '', predictionHistoryReference: false })
-    expect(outOfRangeHigh).toEqual({ promptPrediction: true, predictionCandidates: 3, predictionModel: '', predictionHistoryReference: false })
-    expect(outOfRangeLow).toEqual({ promptPrediction: true, predictionCandidates: 1, predictionModel: '', predictionHistoryReference: false })
-    expect(fractional).toEqual({ promptPrediction: true, predictionCandidates: 2, predictionModel: '', predictionHistoryReference: false })
-    expect(volatile).toEqual({ promptPrediction: true, predictionCandidates: 2, predictionModel: '', predictionHistoryReference: false })
+    expect(fallback).toEqual({ promptPrediction: false, predictionCandidates: PREDICTION_DEFAULT_CANDIDATES, predictionModel: '', predictionHistoryReference: false, predictionTiming: 'turn' })
+    expect(outOfRangeHigh).toEqual({ promptPrediction: true, predictionCandidates: 3, predictionModel: '', predictionHistoryReference: false, predictionTiming: 'turn' })
+    expect(outOfRangeLow).toEqual({ promptPrediction: true, predictionCandidates: 1, predictionModel: '', predictionHistoryReference: false, predictionTiming: 'turn' })
+    expect(fractional).toEqual({ promptPrediction: true, predictionCandidates: 2, predictionModel: '', predictionHistoryReference: false, predictionTiming: 'turn' })
+    expect(volatile).toEqual({ promptPrediction: true, predictionCandidates: 2, predictionModel: '', predictionHistoryReference: false, predictionTiming: 'turn' })
     expect(clampedValues).toEqual([1, 1, 1, 2, 3, 3, 3, 3, 3])
   })
 
@@ -383,8 +383,20 @@ describe('prediction history reference and local feedback core contract', () => 
     // When: defaults and normalization values are read
     // Then: missing or non-boolean defaults to false and volatile true stays independent of promptPrediction false
     expect(omitted.predictionHistoryReference).toBe(false)
-    expect(independent).toEqual({ promptPrediction: false, predictionCandidates: 3, predictionModel: '', predictionHistoryReference: true })
+    expect(independent).toEqual({ promptPrediction: false, predictionCandidates: 3, predictionModel: '', predictionHistoryReference: true, predictionTiming: 'turn' })
     expect(nonBoolean.predictionHistoryReference).toBe(false)
+  })
+
+  it('user prediction timing defaults to turn and accepts only supported volatile choices', () => {
+    // Given: missing, invalid, and volatile timing settings
+    const fallback = normalizePredictionConfig({ predictionTiming: 'later' as never })
+    const agents = normalizePredictionConfig({ predictionTiming: { get: () => 'agents' } })
+    const manual = normalizePredictionConfig({ predictionTiming: 'manual' })
+    // When: settings are normalized
+    // Then: legacy configs keep every-turn behavior and invalid values cannot create a new mode
+    expect(fallback.predictionTiming).toBe('turn')
+    expect(agents.predictionTiming).toBe('agents')
+    expect(manual.predictionTiming).toBe('manual')
   })
 
   it('user filters non-human user injections out of context and query while keeping source.kind user and legacy plain text', () => {

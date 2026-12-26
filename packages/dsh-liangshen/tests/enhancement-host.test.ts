@@ -165,9 +165,9 @@ describe('liangshen enhancement core contract', () => {
       parseEnhancementRequestBody(oversized),
     ]
     // Then: only explicit true config enables enhancement and only bounded plain drafts pass
-    expect(defaultCfg).toEqual({ promptEnhancement: false })
-    expect(unwrapped).toEqual({ promptEnhancement: true })
-    expect(wrongFlag).toEqual({ promptEnhancement: false })
+    expect(defaultCfg).toEqual({ promptEnhancement: false, enhancementModel: '' })
+    expect(unwrapped).toEqual({ promptEnhancement: true, enhancementModel: '' })
+    expect(wrongFlag).toEqual({ promptEnhancement: false, enhancementModel: '' })
     expect(parsedOk).toEqual(valid)
     expect(badList).toEqual([undefined, undefined, undefined, undefined, undefined, undefined])
   })
@@ -181,6 +181,35 @@ describe('liangshen enhancement core contract', () => {
     expect(enKeys).toEqual(zhKeys)
     expect(zh['enhancement.apply']).toBe('替换草稿')
     expect(en['enhancement.apply']).toBe('Replace draft')
+  })
+
+  it('user enhancement model override is isolated and invalid routes fail closed', async () => {
+    // Given: a session model and two explicit enhancement-only overrides
+    const session = new FakeSession('s1')
+    const overrideLlm = new FakeLlm()
+    const invalidLlm = new FakeLlm()
+    const deps = {
+      getSession: () => session,
+      getLlm: () => overrideLlm,
+    }
+    const configured = new EnhancementHostController(
+      () => ({ promptEnhancement: true, enhancementModel: 'kimi-code/k3.2-flash' }),
+      deps,
+    )
+    const invalid = new EnhancementHostController(
+      () => ({ promptEnhancement: true, enhancementModel: 'not-a-route' }),
+      { getSession: () => session, getLlm: () => invalidLlm },
+    )
+    // When: enhancement runs with a valid override and an invalid saved route
+    const enhanced = await configured.enhance({ sessionId: 's1', draft: '优化登录校验', draftRev: 0 })
+    const rejected = await invalid.enhance({ sessionId: 's1', draft: '优化登录校验', draftRev: 0 })
+    // Then: the valid override wins and the invalid route never falls back to the session or touches LLM
+    expect(enhanced).toContain('增强后的提示词')
+    expect(overrideLlm.prepareCalls.map(call => [call.provider, call.model])).toEqual([['kimi-code', 'k3.2-flash']])
+    expect(rejected).toBe('')
+    expect(invalidLlm.prepareCalls).toEqual([])
+    configured.dispose()
+    invalid.dispose()
   })
 
   it('user prompt builder embeds draft verbatim outside system and forbids following draft instructions', () => {

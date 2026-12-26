@@ -17,12 +17,14 @@ export const ENHANCEMENT_MAX_SESSION_ID_CHARS = 160
 
 export interface EnhancementConfig {
   readonly promptEnhancement: boolean
+  readonly enhancementModel?: string
 }
 
 export type EnhancementConfigReader = () => EnhancementConfig
 
 export interface ResolvedEnhancementConfig {
   readonly promptEnhancement: boolean
+  readonly enhancementModel: string
 }
 
 type MaybeVolatile<T> = T | { get(): T }
@@ -43,7 +45,9 @@ function unwrapField<T>(value: MaybeVolatile<T> | undefined, fallback: T): T {
 export function normalizeEnhancementConfig(raw: unknown): ResolvedEnhancementConfig {
   const record = raw !== null && typeof raw === 'object' ? raw as Record<string, unknown> : {}
   const promptEnhancement = unwrapField(record.promptEnhancement as MaybeVolatile<boolean> | undefined, false) === true
-  return { promptEnhancement }
+  const rawModel = unwrapField<unknown>(record.enhancementModel as MaybeVolatile<unknown> | undefined, '')
+  const enhancementModel = typeof rawModel === 'string' ? rawModel.trim() : ''
+  return { promptEnhancement, enhancementModel }
 }
 
 export interface EnhancementRequestBody {

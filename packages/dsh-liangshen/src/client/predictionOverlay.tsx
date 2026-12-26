@@ -133,13 +133,49 @@ export function PredictionTurnTail(props: PredictionTurnTailProps) {
 
   if (session === undefined || input === undefined || inputActions === undefined) return null
   if (!canPredict || !turnQualifies) return null
+  const keepFocus = (event: { preventDefault(): void }): void => { event.preventDefault() }
+  const sessionReady = !running && !removed && !blank && !awaitingFirstTurn && promptAllowed
+    && (subagentMode === null || subagentMode === 'continuable')
+  const manualVisible = snapshot.manual === true
+    && snapshot.sessionId === currentSessionId
+    && snapshot.turn === turnNumber
+    && snapshot.seq === seq
+    && sessionReady
+    && draft === ''
+    && phase === 'plain'
+    && draftRev === snapshot.draftRev
+  if (manualVisible) {
+    const pending = snapshot.pending === true
+    return (
+      <div
+        className={css.root}
+        data-dsh-plugin="liangshen"
+        data-dsh-part="prediction-dock"
+        data-testid="liangshen-prediction-manual"
+      >
+        <button
+          type="button"
+          className={css.item}
+          data-dsh-part="prediction-item"
+          aria-label={prediction.text('prediction.manualAria')}
+          aria-busy={pending ? 'true' : 'false'}
+          disabled={pending}
+          onMouseDown={keepFocus}
+          onClick={() => { prediction.request(currentSessionId) }}
+        >
+          <svg className={css.headingIcon} width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false">
+            <path d="M8 1.8L9.4 5.6L13.2 7L9.4 8.4L8 12.2L6.6 8.4L2.8 7L6.6 5.6L8 1.8Z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+          </svg>
+          <span className={css.text}>{prediction.text(pending ? 'prediction.manualPending' : 'prediction.manualGenerate')}</span>
+        </button>
+      </div>
+    )
+  }
   if (!snapshot.visible || snapshot.sessionId !== currentSessionId || snapshot.candidates.length === 0) return null
   if (snapshot.turn !== turnNumber || snapshot.seq !== seq) return null
   if (running || removed || blank || awaitingFirstTurn || !promptAllowed) return null
   if (subagentMode !== null && subagentMode !== 'continuable') return null
   if (draft !== '' || phase !== 'plain' || draftRev !== snapshot.draftRev) return null
-
-  const keepFocus = (event: { preventDefault(): void }): void => { event.preventDefault() }
 
   return (
     <div

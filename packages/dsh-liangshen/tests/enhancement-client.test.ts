@@ -104,7 +104,7 @@ afterEach(() => {
 })
 
 describe('liangshen client enhancement controller', () => {
-  it('user cannot enhance when running blank canPrompt false phase non-plain chip or menu present or preset off', async () => {
+  it('user cannot enhance ineligible drafts while an open menu does not disable click', async () => {
     // Given: a spy-free recording fetch and a matrix of ineligible input/session states
     const fetchCalls: FetchRecord[] = []
     const fetchImpl = ((url: string, init: RequestInit) => {
@@ -152,8 +152,8 @@ describe('liangshen client enhancement controller', () => {
     guardController.dispose()
     // Then: none enables enhancement, requests fetch, or touches the draft
     expect(flags).toEqual(cases.map(() => false))
-    expect(outcomes).toEqual([...cases.map(() => false), false, false, false])
-    expect(fetchCalls).toHaveLength(0)
+    expect(outcomes).toEqual([...cases.map(() => false), true, false, false])
+    expect(fetchCalls).toHaveLength(1)
     expect(menuFake.setDraftCalls).toEqual([])
     expect(offFake.setDraftCalls).toEqual([])
   })
@@ -265,13 +265,13 @@ describe('liangshen client enhancement controller', () => {
     results.push(wrongSession.controller.apply('other-session'))
     wrongSession.controller.dispose()
     // Then: every Apply is refused and no setDraft occurred (chip state never overwritten by setDraft)
-    expect(results).toEqual([false, false, false, false, false, false, false])
+    expect(results).toEqual([false, false, false, false, true, false, false])
     expect(chipAppeared.fake.setDraftCalls).toEqual([])
     expect(presetSwitched.fake.setDraftCalls).toEqual([])
     expect(draftEdited.fake.setDraftCalls).toEqual([])
     expect(draftEdited.fake.state.draft).toBe('用户手动改了草稿')
     expect(wrongSession.fake.setDraftCalls).toEqual([])
-    expect(menuLater.fake.setDraftCalls).toEqual([])
+    expect(menuLater.fake.setDraftCalls).toEqual(['增强文本'])
     expect(sameTextNewRev.fake.setDraftCalls).toEqual([])
     expect(runningStarted.fake.setDraftCalls).toEqual([])
   })
@@ -561,6 +561,42 @@ describe('liangshen client enhancement controller', () => {
     // Then: preview closes immediately and draft is untouched
     expect(controller.getSnapshot().status).toBe('idle')
     expect(controller.canEnhance('s1', 'liangshen')).toBe(false)
+    expect(fake.setDraftCalls).toEqual([])
+    controller.dispose()
+  })
+
+  it('user enhancement model change aborts old work and ignores its late response', async () => {
+    // Given: an in-flight enhancement with a saved model override
+    let model = 'provider/model-a'
+    const first = deferred<Response>()
+    const signals: AbortSignal[] = []
+    const fetchImpl = ((_url: string, init: RequestInit) => {
+      if (init.signal !== undefined && init.signal !== null) signals.push(init.signal)
+      return signals.length === 1 ? first.promise : Promise.resolve(jsonResponse({ ok: true, enhanced: '新模型结果' }))
+    }) as unknown as typeof fetch
+    const controller = new EnhancementClientController(
+      {} as Context,
+      () => ({ promptEnhancement: true, enhancementModel: model }),
+      { fetchImpl },
+    )
+    const fake = makeFakeActions()
+    controller.observe(facts(), fake.actions)
+    controller.request()
+    // When: the operator changes models before the old stream settles
+    model = 'provider/model-b'
+    controller.refreshConfig()
+    const afterChange = controller.getSnapshot()
+    first.resolve(jsonResponse({ ok: true, enhanced: '旧模型迟到结果' }))
+    await flushMicrotasks()
+    const afterLateResponse = controller.getSnapshot()
+    const restarted = controller.request()
+    await flushMicrotasks()
+    // Then: old work aborts without an error or stale preview, and the next click can use the new route
+    expect(signals[0]?.aborted).toBe(true)
+    expect(afterChange.status).toBe('idle')
+    expect(afterLateResponse.status).toBe('idle')
+    expect(restarted).toBe(true)
+    expect(controller.getSnapshot()).toMatchObject({ status: 'preview', enhanced: '新模型结果' })
     expect(fake.setDraftCalls).toEqual([])
     controller.dispose()
   })

@@ -160,9 +160,11 @@ describe('workflow toggles and liangshenWorkflow service', () => {
       promptPrediction: false,
       promptEnhancement: false,
       predictionCandidates: 3,
+      predictionTiming: 'turn',
+      enhancementModel: '',
     })
     const parsed = Config({})
-    for (const key of ['autoPlanEntry', 'planApprovalGate', 'promptPrediction', 'promptEnhancement', 'predictionCandidates'] as const) {
+    for (const key of ['autoPlanEntry', 'planApprovalGate', 'promptPrediction', 'promptEnhancement', 'predictionCandidates', 'predictionTiming', 'enhancementModel'] as const) {
       const ref = parsed[key] as { get?: () => unknown } | undefined
       expect(typeof ref?.get, key).toBe('function')
     }
@@ -173,21 +175,24 @@ describe('workflow toggles and liangshenWorkflow service', () => {
     for (const value of [1, 2, 3]) {
       expect(resolveConfig(Config({ predictionCandidates: value })).predictionCandidates).toBe(value)
     }
+    expect(() => Config({ predictionTiming: 'later' as never })).toThrow()
   })
 
   it('operator resolves plain and live volatile workflow overrides independently', () => {
     // Given independent volatile and plain workflow values, When the operator changes
     // them, Then resolveConfig tracks live refs and keeps predictionCandidates in 1..3.
-    const live = { auto: false, gate: false, pred: true, enh: true, n: 2 }
+    const live = { auto: false, gate: false, pred: true, enh: true, n: 2, timing: 'turn' as const, model: 'kimi-code/k3.2-flash' }
     const config = {
       autoPlanEntry: { get: () => live.auto },
       planApprovalGate: { get: () => live.gate },
       promptPrediction: { get: () => live.pred },
       promptEnhancement: { get: () => live.enh },
       predictionCandidates: { get: () => live.n },
+      predictionTiming: { get: () => live.timing },
+      enhancementModel: { get: () => live.model },
     }
     expect(resolveConfig(config)).toMatchObject({
-      autoPlanEntry: false, planApprovalGate: false, promptPrediction: true, promptEnhancement: true, predictionCandidates: 2,
+      autoPlanEntry: false, planApprovalGate: false, promptPrediction: true, promptEnhancement: true, predictionCandidates: 2, predictionTiming: 'turn', enhancementModel: 'kimi-code/k3.2-flash',
     })
     live.auto = true
     live.gate = true

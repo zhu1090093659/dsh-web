@@ -173,6 +173,18 @@ export function isEnhanceableInput(facts: EnhancementInputFacts): boolean {
   return true
 }
 
+export function enhancementDisabledReason(facts: EnhancementInputFacts): EnhancementLocaleKey | undefined {
+  if (facts.running) return 'enhancement.disabledRunning'
+  if (facts.removed || !facts.canPrompt) return 'enhancement.disabledReadOnly'
+  if (facts.subagentMode !== undefined && facts.subagentMode !== null && facts.subagentMode !== 'continuable') {
+    return 'enhancement.disabledReadOnly'
+  }
+  if (facts.draft.trim() === '') return 'enhancement.disabledEmpty'
+  if (facts.phase !== 'plain') return 'enhancement.disabledPhase'
+  if (facts.occurrenceCount > 0) return 'enhancement.disabledOccurrences'
+  return undefined
+}
+
 interface InflightEnhancement {
   readonly controller: AbortController
   readonly timer: ReturnType<typeof setTimeout>
@@ -202,6 +214,7 @@ export class EnhancementClientController implements EnhancementClientFace {
   private readonly keyGuards: () => EnhancementKeyGuards
   private readonly sessionEligible: ((sessionId: string) => boolean) | undefined
   private activeSessionId: string | undefined
+  private enhancementModel: string
   private requestSeq = 0
   private closed = false
 
@@ -216,6 +229,7 @@ export class EnhancementClientController implements EnhancementClientFace {
       : ENHANCEMENT_CLIENT_TIMEOUT_MS
     this.keyGuards = options.keyGuards ?? defaultKeyGuards
     this.sessionEligible = options.isLiangShenSession
+    this.enhancementModel = this.safeConfig().enhancementModel
   }
 
   face(): EnhancementClientFace {
@@ -326,8 +340,7 @@ export class EnhancementClientController implements EnhancementClientFace {
 
   isEnhanceable(facts: EnhancementInputFacts): boolean {
     if (!this.canEnhance(facts.sessionId, facts.agentPreset)) return false
-    if (!isEnhanceableInput(facts)) return false
-    return this.keyGuards().menuOpen !== true
+    return isEnhanceableInput(facts)
   }
 
   private trackFor(facts: EnhancementInputFacts, actions: EnhancementInputActionsLike): SessionTrack {
@@ -670,7 +683,10 @@ export class EnhancementClientController implements EnhancementClientFace {
 
   refreshConfig(): void {
     if (this.closed) return
-    if (!this.safeConfig().promptEnhancement) {
+    const config = this.safeConfig()
+    const modelChanged = config.enhancementModel !== this.enhancementModel
+    this.enhancementModel = config.enhancementModel
+    if (!config.promptEnhancement || modelChanged) {
       for (const track of this.tracks.values()) {
         track.generation += 1
         this.abortInflight(track)

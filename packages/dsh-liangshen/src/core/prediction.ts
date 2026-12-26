@@ -39,11 +39,15 @@ export const PREDICTION_HISTORY_SEARCH_LIMIT = 8
 export const PREDICTION_FEEDBACK_MAX_ITEMS_PER_KIND = 4
 export const PREDICTION_FEEDBACK_ITEM_MAX_CHARS = 200
 
+export const PREDICTION_TIMING_CHOICES = ['turn', 'agents', 'manual'] as const
+export type PredictionTiming = typeof PREDICTION_TIMING_CHOICES[number]
+
 export interface PredictionConfig {
   promptPrediction: boolean
   predictionCandidates: number
   predictionModel?: string
   predictionHistoryReference?: boolean
+  predictionTiming?: PredictionTiming
 }
 
 export type PredictionConfigReader = () => PredictionConfig
@@ -53,6 +57,7 @@ export interface ResolvedPredictionConfig {
   readonly predictionCandidates: number
   readonly predictionModel: string
   readonly predictionHistoryReference: boolean
+  readonly predictionTiming: PredictionTiming
 }
 
 export interface PredictionModelOption {
@@ -217,7 +222,11 @@ export function normalizePredictionConfig(raw: unknown): ResolvedPredictionConfi
   const rawModel = unwrapField<unknown>(record.predictionModel as MaybeVolatile<unknown> | undefined, '')
   const predictionModel = typeof rawModel === 'string' ? rawModel.trim() : ''
   const predictionHistoryReference = unwrapField(record.predictionHistoryReference as MaybeVolatile<boolean> | undefined, false) === true
-  return { promptPrediction, predictionCandidates, predictionModel, predictionHistoryReference }
+  const rawTiming = unwrapField<unknown>(record.predictionTiming as MaybeVolatile<unknown> | undefined, 'turn')
+  const predictionTiming: PredictionTiming = (PREDICTION_TIMING_CHOICES as readonly unknown[]).includes(rawTiming)
+    ? rawTiming as PredictionTiming
+    : 'turn'
+  return { promptPrediction, predictionCandidates, predictionModel, predictionHistoryReference, predictionTiming }
 }
 
 export interface PredictionFeedbackInput {

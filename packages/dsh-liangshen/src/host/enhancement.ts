@@ -6,6 +6,7 @@ import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session'
 import { LIANGSHEN_PRESET_ID } from '../core/lever.ts'
+import { parsePredictionModelRoute } from '../core/prediction.ts'
 import {
   ENHANCEMENT_BODY_LIMIT_BYTES,
   ENHANCEMENT_MAX_DRAFT_CHARS,
@@ -129,7 +130,8 @@ export class EnhancementHostController {
 
   async enhance(body: EnhancementRequestBody, callerSignal?: AbortSignal): Promise<string> {
     if (this.closed) return ''
-    if (!this.config().promptEnhancement) return ''
+    const config = this.config()
+    if (!config.promptEnhancement) return ''
     const parsed = parseEnhancementRequestBody(body, this.maxDraftChars)
     if (parsed === undefined) return ''
     const session = this.deps.getSession(parsed.sessionId)
@@ -146,7 +148,10 @@ export class EnhancementHostController {
 
     try {
       signal.throwIfAborted()
-      const route = this.deps.getRoute?.(parsed.sessionId) ?? session.requestHeader?.()?.config
+      const configuredRoute = config.enhancementModel === '' ? undefined : parsePredictionModelRoute(config.enhancementModel)
+      const route = config.enhancementModel !== ''
+        ? configuredRoute
+        : this.deps.getRoute?.(parsed.sessionId) ?? session.requestHeader?.()?.config
       const provider = route?.provider
       const model = route?.model
       if (typeof provider !== 'string' || provider === '' || typeof model !== 'string' || model === '') return ''
@@ -199,7 +204,8 @@ export class EnhancementHostController {
       if (streamFailed || signal.aborted) return ''
       if (finishKind !== 'stop') return ''
       if (this.inflight.get(parsed.sessionId) !== entry) return ''
-      if (!this.config().promptEnhancement) return ''
+      const currentConfig = this.config()
+      if (!currentConfig.promptEnhancement || currentConfig.enhancementModel !== config.enhancementModel) return ''
       if (session.header?.agentPreset !== LIANGSHEN_PRESET_ID) return ''
       return cleanEnhancedOutput(text, ENHANCEMENT_MAX_RESPONSE_CHARS)
     } catch {

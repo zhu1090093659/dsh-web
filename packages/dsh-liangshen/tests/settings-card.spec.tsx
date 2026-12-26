@@ -47,6 +47,8 @@ function baseState(overrides: Partial<LiangShenSettingsCardState> = {}): LiangSh
     promptEnhancement: field,
     predictionCandidates: field,
     predictionModel: field,
+    predictionTiming: field,
+    enhancementModel: field,
     ...overrides,
   }
 }
@@ -103,7 +105,10 @@ describe('LiangShenSettingsCard', () => {
       'settings-liangshen-auto-plan-entry',
       'settings-liangshen-plan-approval-gate',
       'settings-liangshen-prompt-prediction',
+      'settings-liangshen-prediction-history-reference',
+      'settings-liangshen-prediction-timing',
       'settings-liangshen-prompt-enhancement',
+      'settings-liangshen-enhancement-model',
       'settings-liangshen-prediction-candidates',
       'settings-liangshen-prediction-model',
     ]) {
@@ -150,6 +155,27 @@ describe('LiangShenSettingsCard', () => {
     const { edit } = renderCard(baseState())
     fireEvent.click(optionFor('settings-liangshen-presentation', 'presentation.native'))
     expect(edit).toHaveBeenCalledWith('presentation', 'native')
+  })
+
+  it('operator chooses prediction timing and an independent enhancement model', () => {
+    // Given: all timing choices and a configured model catalog
+    const { edit } = renderCard(baseState({ predictionTiming: { ...field, text: 'turn' } }), key => key, {
+      catalog: { status: 'ready', partial: false, models: [{ provider: 'kimi-code', model: 'k3.2-flash', label: 'K3.2 Flash' }] },
+    })
+    // When: the operator selects descendant timing and an enhancement-only model
+    fireEvent.click(optionFor('settings-liangshen-prediction-timing', 'predictionTiming.agents'))
+    const enhancementModel = document.getElementById('settings-liangshen-enhancement-model') as HTMLSelectElement
+    fireEvent.change(enhancementModel, { target: { value: 'kimi-code/k3.2-flash' } })
+    // Then: each setting writes its own field without touching predictionModel
+    expect(edit).toHaveBeenCalledWith('predictionTiming', 'agents')
+    expect(edit).toHaveBeenCalledWith('enhancementModel', 'kimi-code/k3.2-flash')
+    expect(edit).not.toHaveBeenCalledWith('predictionModel', expect.anything())
+    expect(segmentOptions('settings-liangshen-prediction-timing').map(option => option.textContent)).toEqual([
+      'settings.inherit',
+      'predictionTiming.turn',
+      'predictionTiming.agents',
+      'predictionTiming.manual',
+    ])
   })
 
   it('disables every control when the document is not writable', () => {

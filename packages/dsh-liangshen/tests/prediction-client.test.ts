@@ -11,9 +11,11 @@ import {
   PREDICTION_MODEL_CLIENT_ROUTE,
   PREDICTION_SLOT_ID,
   PREDICTION_TIMEOUT_MS,
+  type PredictionTiming,
 } from '../src/core/prediction.ts'
 import {
   PredictionClientController,
+  hasRunningPredictionDescendant,
   PredictionModelCatalogStore,
   installPredictionClient,
   type PredictionInputActionsLike,
@@ -122,6 +124,7 @@ interface HarnessConfig {
   predictionCandidates: number
   predictionModel?: string
   predictionHistoryReference?: boolean
+  predictionTiming?: PredictionTiming
 }
 
 function makeHarness(options: {
@@ -1548,16 +1551,178 @@ describe('prediction local feedback and history config client contract', () => {
     await flushMicrotasks()
     // Then: reload restored 0 POST, toggle sent a new POST with changed signature, and first-ready hydration restored without clearing or POST
     expect(initialCallsH1).toBe(1)
-    expect(savedSig?.endsWith('|0')).toBe(true)
+    expect(savedSig?.endsWith('|0|turn')).toBe(true)
     expect(reloadCalls).toBe(0)
     expect(reloadVisible).toBe(true)
     expect(h1.fetchCalls).toHaveLength(2)
-    expect(sigAfterToggle?.endsWith('|1')).toBe(true)
+    expect(sigAfterToggle?.endsWith('|1|turn')).toBe(true)
     expect(callsBeforeReady).toBe(0)
     expect(hHyd.fetchCalls).toHaveLength(0)
     expect(hHyd.controller.getSnapshot().visible).toBe(true)
     h1.controller.dispose()
     hReload.controller.dispose()
     hHyd.controller.dispose()
+  })
+})
+
+describe('prediction generation timing', () => {
+  it('user waits for nested descendants only and ignores unrelated running sessions', async () => {
+    // Given: a root session with a nested running descendant and an unrelated running session
+    let snapshot = {
+      byId: {
+        s1: { running: false },
+        child: { parentId: 's1', origin: 'subagent', running: false },
+        grandchild: { parentId: 'child', origin: 'subagent', running: true },
+        unrelated: { running: true },
+      },
+    }
+    const listeners = new Set<() => void>()
+    const sessionList = {
+      getSnapshot: () => snapshot,
+      subscribe: (listener: () => void) => {
+        listeners.add(listener)
+        return () => { listeners.delete(listener) }
+      },
+    }
+    const h = makeHarness({
+      config: { promptPrediction: true, predictionCandidates: 3, predictionTiming: 'agents' },
+      extraOptions: { sessionList },
+    })
+    const fake = makeFakeActions()
+    // When: the root turn completes before its grandchild
+    h.controller.observe(facts(), fake.actions)
+    await flushMicrotasks()
+    const callsWhileGrandchildRuns = h.fetchCalls.length
+    // When: the last descendant settles through the official list subscription
+    snapshot = { byId: { ...snapshot.byId, grandchild: { parentId: 'child', origin: 'subagent', running: false } } }
+    for (const listener of listeners) listener()
+    await flushMicrotasks()
+    // Then: no early request occurs and exactly one request follows final settlement
+    expect(callsWhileGrandchildRuns).toBe(0)
+    expect(h.fetchCalls).toHaveLength(1)
+    expect(h.controller.getSnapshot().visible).toBe(true)
+    expect(listeners.size).toBe(1)
+    h.controller.dispose()
+    expect(listeners.size).toBe(0)
+  })
+
+  it('user descendant traversal handles cycles and unrelated branches without blocking', () => {
+    // Given: unrelated running rows and a cycle outside the root ancestry
+    const snapshot = {
+      byId: {
+        s1: { running: false },
+        child: { parentId: 's1', origin: 'subagent', running: false },
+        fork: { parentId: 's1', origin: 'fork', running: true },
+        legacyFork: { parentId: 's1', running: true },
+        other: { parentId: 'cycle-a', origin: 'subagent', running: true },
+        'cycle-a': { parentId: 'cycle-b', origin: 'subagent', running: false },
+        'cycle-b': { parentId: 'cycle-a', origin: 'subagent', running: false },
+      },
+    }
+    // When: descendants are evaluated before and after the child starts running
+    // Then: only the root branch controls the wait and cycles terminate
+    expect(hasRunningPredictionDescendant(snapshot, 's1')).toBe(false)
+    expect(hasRunningPredictionDescendant({ byId: { ...snapshot.byId, child: { parentId: 's1', origin: 'subagent', running: true } } }, 's1')).toBe(true)
+    expect(hasRunningPredictionDescendant(snapshot, 'missing')).toBe(false)
+  })
+
+  it('user descendant mode fails closed when the official session list is unavailable', async () => {
+    // Given: descendant timing without the official list service
+    const h = makeHarness({ config: { promptPrediction: true, predictionCandidates: 3, predictionTiming: 'agents' } })
+    const fake = makeFakeActions()
+    // When: a completed turn is observed
+    h.controller.observe(facts(), fake.actions)
+    await flushMicrotasks()
+    // Then: the feature waits instead of pretending there are no running descendants
+    expect(h.fetchCalls).toHaveLength(0)
+    expect(h.controller.getSnapshot().visible).toBe(false)
+    h.controller.dispose()
+  })
+
+  it('user late descendant start aborts early work and final settlement retries once', async () => {
+    // Given: an agents-mode request that starts while no descendant is listed, plus an unrelated running fork
+    let snapshot = {
+      byId: {
+        s1: { running: false },
+        fork: { parentId: 's1', origin: 'fork', running: true },
+      },
+    }
+    const listeners = new Set<() => void>()
+    const sessionList = {
+      getSnapshot: () => snapshot,
+      subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+    }
+    const h = makeHarness({ config: { promptPrediction: true, predictionCandidates: 3, predictionTiming: 'agents' }, extraOptions: { sessionList } })
+    const first = Promise.withResolvers<Response>()
+    h.respond(() => first.promise)
+    const fake = makeFakeActions()
+    h.controller.observe(facts(), fake.actions)
+    const firstSignal = h.fetchCalls[0]?.signal
+    // When: a real subagent appears after the early request started
+    snapshot = { byId: { ...snapshot.byId, child: { parentId: 's1', origin: 'subagent', running: true } } }
+    for (const listener of listeners) listener()
+    const aborted = firstSignal?.aborted
+    first.resolve(okResponse(['过期候选']))
+    await flushMicrotasks()
+    // When: the child settles and the late first response has already been ignored
+    h.respond(() => Promise.resolve(okResponse(['最终候选'])))
+    snapshot = { byId: { ...snapshot.byId, child: { parentId: 's1', origin: 'subagent', running: false } } }
+    for (const listener of listeners) listener()
+    await flushMicrotasks()
+    // Then: ordinary forks never blocked the first call, late child start aborted it, and settlement issued one fresh call
+    expect(h.fetchCalls).toHaveLength(2)
+    expect(aborted).toBe(true)
+    expect(h.controller.getSnapshot().candidates).toEqual(['最终候选'])
+    h.controller.dispose()
+  })
+
+  it('user manual mode never auto-requests and regenerates only after another click', async () => {
+    // Given: manual timing with a completed latest turn
+    const h = makeHarness({ config: { promptPrediction: true, predictionCandidates: 3, predictionTiming: 'manual' } })
+    const fake = makeFakeActions()
+    h.controller.observe(facts(), fake.actions)
+    await flushMicrotasks()
+    const ready = h.controller.getSnapshot()
+    // When: the user explicitly requests, dismisses, and requests again
+    const started = h.controller.request('s1')
+    const pending = h.controller.getSnapshot().pending
+    await flushMicrotasks()
+    const generated = h.controller.getSnapshot()
+    const dismissed = h.controller.dismiss()
+    const afterDismiss = h.controller.getSnapshot()
+    await flushMicrotasks()
+    const callsAfterDismiss = h.fetchCalls.length
+    const restarted = h.controller.request('s1')
+    await flushMicrotasks()
+    // Then: every request is click-driven and dismissing never causes an automatic retry
+    expect(ready).toMatchObject({ manual: true, pending: false, visible: false, turn: 1, seq: 10 })
+    expect(started).toBe(true)
+    expect(pending).toBe(true)
+    expect(generated.visible).toBe(true)
+    expect(dismissed).toBe(true)
+    expect(afterDismiss).toMatchObject({ manual: true, visible: false })
+    expect(callsAfterDismiss).toBe(1)
+    expect(restarted).toBe(true)
+    expect(h.fetchCalls).toHaveLength(2)
+    expect(fake.submitCalls).toEqual([])
+    h.controller.dispose()
+  })
+
+  it('user manual empty result restores the action without automatic retry', async () => {
+    // Given: manual timing and an empty but successful Host response
+    const h = makeHarness({ config: { promptPrediction: true, predictionCandidates: 3, predictionTiming: 'manual' } })
+    h.respond(() => Promise.resolve(okResponse([])))
+    const fake = makeFakeActions()
+    h.controller.observe(facts(), fake.actions)
+    // When: one click returns no grounded candidates and subsequent refreshes occur
+    h.controller.request('s1')
+    await flushMicrotasks()
+    const empty = h.controller.getSnapshot()
+    h.controller.refreshConfig()
+    await flushMicrotasks()
+    // Then: pending clears and no retry occurs without a new click
+    expect(empty).toMatchObject({ manual: true, pending: false, visible: false })
+    expect(h.fetchCalls).toHaveLength(1)
+    h.controller.dispose()
   })
 })

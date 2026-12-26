@@ -201,6 +201,38 @@ export function isPromptableNow(facts: PredictionInputFacts): boolean {
   return isDraftPromptable(facts) && isCompletedReplyTail(facts)
 }
 
+export interface PredictionSessionListSnapshot {
+  readonly byId: Readonly<Record<string, { readonly parentId?: string; readonly origin?: string; readonly running: boolean }>>
+}
+
+export interface PredictionSessionListStore {
+  getSnapshot(): PredictionSessionListSnapshot
+  subscribe(listener: () => void): () => void
+}
+
+export function hasRunningPredictionDescendant(snapshot: PredictionSessionListSnapshot | undefined, sessionId: string): boolean {
+  if (snapshot === undefined) return false
+  const children = new Map<string, string[]>()
+  for (const [id, row] of Object.entries(snapshot.byId)) {
+    if (row.origin !== 'subagent' || row.parentId === undefined) continue
+    const siblings = children.get(row.parentId) ?? []
+    siblings.push(id)
+    children.set(row.parentId, siblings)
+  }
+  const pending = [sessionId]
+  const visited = new Set<string>()
+  while (pending.length > 0) {
+    const parent = pending.pop() as string
+    for (const child of children.get(parent) ?? []) {
+      if (visited.has(child)) continue
+      visited.add(child)
+      if (snapshot.byId[child]?.running === true) return true
+      pending.push(child)
+    }
+  }
+  return false
+}
+
 export interface PredictionSnapshot {
   readonly sessionId: string | undefined
   readonly candidates: readonly string[]
@@ -211,6 +243,8 @@ export interface PredictionSnapshot {
   readonly seq: number
   readonly generation: number
   readonly signature: string
+  readonly manual?: boolean
+  readonly pending?: boolean
 }
 
 const EMPTY_SNAPSHOT: PredictionSnapshot = {
@@ -264,6 +298,7 @@ export interface PredictionClientFace {
   selectIndex(index: number): void
   text(key: PredictionLocaleKey, vars?: Readonly<Record<string, string | number>>): string
   handleKey(event: PredictionKeyEvent, guards?: PredictionKeyGuards): boolean
+  request(sessionId: string): boolean
 }
 
 interface InflightRequest {
@@ -307,6 +342,7 @@ export interface PredictionClientOptions {
   readonly now?: () => number
   readonly isConfigReady?: () => boolean
   readonly feedbackStore?: PredictionFeedbackStore
+  readonly sessionList?: PredictionSessionListStore
 }
 
 interface ConfigFormLike {
@@ -377,7 +413,7 @@ export function isPredictionShortcutTargetAllowed(target?: unknown, activeElemen
 }
 
 function configKeyOf(config: ResolvedPredictionConfig): string {
-  return [config.promptPrediction ? '1' : '0', String(config.predictionCandidates), config.predictionModel, config.predictionHistoryReference ? '1' : '0'].join('|')
+  return [config.promptPrediction ? '1' : '0', String(config.predictionCandidates), config.predictionModel, config.predictionHistoryReference ? '1' : '0', config.predictionTiming].join('|')
 }
 
 export function defaultKeyGuards(): PredictionKeyGuards {
@@ -416,6 +452,8 @@ export class PredictionClientController {
   private readonly persistence: PredictionStorageStore
   private readonly feedbackStore: PredictionFeedbackStore
   private readonly configReady: () => boolean
+  private readonly sessionList: PredictionSessionListStore | undefined
+  private readonly unsubscribeSessionList: (() => void) | undefined
 
   constructor(
     private readonly ctx: Context,
@@ -442,6 +480,12 @@ export class PredictionClientController {
       }>(ctx, 'sessions')
       return sessions?.projectionValues?.(sessionId)?.agentPreset === LIANGSHEN_PRESET_ID
     })
+    this.sessionList = options.sessionList ?? readService<{ list?: PredictionSessionListStore }>(ctx, 'sessions')?.list
+    try {
+      this.unsubscribeSessionList = this.sessionList?.subscribe(() => { this.refreshDescendants() })
+    } catch {
+      this.unsubscribeSessionList = undefined
+    }
   }
 
   face(): PredictionClientFace {
@@ -511,6 +555,8 @@ export class PredictionClientController {
       && current.seq === snapshot.seq
       && current.generation === snapshot.generation
       && current.signature === snapshot.signature
+      && current.manual === snapshot.manual
+      && current.pending === snapshot.pending
       && current.candidates.length === snapshot.candidates.length
       && current.candidates.every((item, index) => item === snapshot.candidates[index])
     ) {
@@ -588,7 +634,7 @@ export class PredictionClientController {
 
   private anchorSignature(track: SessionTrack, config: ResolvedPredictionConfig): string {
     if (track.latestTurn === undefined || track.latestTurnSeq === undefined) return ''
-    return [config.promptPrediction ? '1' : '0', String(config.predictionCandidates), this.effectiveRouteFor(track, config), String(track.latestTurn), String(track.latestTurnSeq), config.predictionHistoryReference ? '1' : '0'].join('|')
+    return [config.promptPrediction ? '1' : '0', String(config.predictionCandidates), this.effectiveRouteFor(track, config), String(track.latestTurn), String(track.latestTurnSeq), config.predictionHistoryReference ? '1' : '0', config.predictionTiming].join('|')
   }
 
   observe(facts: PredictionInputFacts, actions: PredictionInputActionsLike, observerId?: string): void {
@@ -608,7 +654,7 @@ export class PredictionClientController {
     this.evaluateTrack(track, config)
   }
 
-  private evaluateTrack(track: SessionTrack, config: ResolvedPredictionConfig): void {
+  private evaluateTrack(track: SessionTrack, config: ResolvedPredictionConfig, force = false): void {
     if (!this.configReady()) {
       track.generation += 1
       this.abortInflight(track)
@@ -657,7 +703,38 @@ export class PredictionClientController {
 
     if (!draftReady || !track.anchorReady || signature === '') return
 
-    const stored = this.persistence.read(track.sessionId)
+    if (config.predictionTiming === 'manual' && !force) {
+      const current = this.store.getSnapshot()
+      if (current.sessionId === track.sessionId && current.visible && current.signature === signature && current.draftRev === track.latest.draftRev) return
+      this.publish({
+        sessionId: track.sessionId,
+        candidates: [],
+        activeIndex: 0,
+        visible: false,
+        draftRev: track.latest.draftRev,
+        turn: track.latestTurn as number,
+        seq: track.latestTurnSeq as number,
+        generation: track.generation,
+        signature,
+        manual: true,
+        pending: current.sessionId === track.sessionId && current.signature === signature && current.pending === true,
+      })
+      return
+    }
+
+    if (!force && config.predictionTiming === 'agents' && (
+      this.sessionList === undefined || hasRunningPredictionDescendant(this.sessionList.getSnapshot(), track.sessionId)
+    )) {
+      if (track.inflight !== undefined) {
+        track.generation += 1
+        this.abortInflight(track)
+      }
+      if (track.lastRequestedSignature === signature) track.lastRequestedSignature = undefined
+      this.hideFor(track.sessionId)
+      return
+    }
+
+    const stored = force ? undefined : this.persistence.read(track.sessionId)
     if (stored !== undefined) {
       const matches = stored.turn === track.latestTurn
         && stored.seq === track.latestTurnSeq
@@ -697,9 +774,9 @@ export class PredictionClientController {
       }
     }
 
-    if (track.lastRequestedSignature === signature || track.dismissedSignature === signature) return
+    if (!force && (track.lastRequestedSignature === signature || track.dismissedSignature === signature)) return
     const current = this.store.getSnapshot()
-    if (current.sessionId === track.sessionId && current.visible && current.signature === signature) return
+    if (!force && current.sessionId === track.sessionId && current.visible && current.signature === signature) return
 
     let span: TokenSpanLike
     try {
@@ -709,7 +786,21 @@ export class PredictionClientController {
     }
     if (span.draftRev !== track.latest.draftRev) return
     track.lastRequestedSignature = signature
-    this.startRequest(track, span.draftRev, config.predictionCandidates, track.latestTurn as number, track.latestTurnSeq as number, signature)
+    this.startRequest(track, span.draftRev, config.predictionCandidates, track.latestTurn as number, track.latestTurnSeq as number, signature, force)
+  }
+
+  request(sessionId: string): boolean {
+    if (this.closed || !this.configReady()) return false
+    const config = this.safeConfig()
+    const track = this.tracks.get(sessionId)
+    if (config.predictionTiming !== 'manual' || !config.promptPrediction || track === undefined) return false
+    if (!this.canPredict(sessionId, track.latest.agentPreset) || !isDraftPromptable(track.latest) || !track.anchorReady) return false
+    if (this.anchorSignature(track, config) === '') return false
+    track.dismissedSignature = undefined
+    track.lastRequestedSignature = undefined
+    this.persistence.clear(sessionId)
+    this.evaluateTrack(track, config, true)
+    return track.inflight !== undefined
   }
 
   detach(sessionId?: string, observerId?: string): void {
@@ -734,7 +825,7 @@ export class PredictionClientController {
     this.hideFor(sessionId)
   }
 
-  private startRequest(track: SessionTrack, draftRev: number, limit: number, turn: number, seq: number, signature: string): void {
+  private startRequest(track: SessionTrack, draftRev: number, limit: number, turn: number, seq: number, signature: string, manual = false): void {
     this.abortInflight(track)
     track.generation += 1
     const generation = track.generation
@@ -742,6 +833,21 @@ export class PredictionClientController {
     const requestId = ++this.requestSeq
     const timer = setTimeout(() => { controller.abort() }, this.timeoutMs)
     track.inflight = { controller, timer, requestId, generation, draftRev, turn, seq, signature }
+    if (manual) {
+      this.publish({
+        sessionId: track.sessionId,
+        candidates: [],
+        activeIndex: 0,
+        visible: false,
+        draftRev,
+        turn,
+        seq,
+        generation,
+        signature,
+        manual: true,
+        pending: true,
+      })
+    }
 
     const workspace = track.latest.workingDirectory
     const feedback = isValidPredictionWorkspace(workspace) ? this.feedbackStore.select(workspace) : undefined
@@ -771,7 +877,13 @@ export class PredictionClientController {
       } catch {
       } finally {
         clearTimeout(timer)
-        if (track.inflight?.requestId === requestId) track.inflight = undefined
+        if (track.inflight?.requestId === requestId) {
+          track.inflight = undefined
+          const current = this.store.getSnapshot()
+          if (manual && current.sessionId === track.sessionId && current.signature === signature && current.pending === true) {
+            this.publish({ ...current, pending: false })
+          }
+        }
       }
     }
     void work().catch(() => {})
@@ -848,6 +960,8 @@ export class PredictionClientController {
       }
     }
     this.publish(EMPTY_SNAPSHOT)
+    const config = this.safeConfig()
+    if (track !== undefined && config.predictionTiming === 'manual') this.evaluateTrack(track, config)
     return true
   }
 
@@ -1004,6 +1118,13 @@ export class PredictionClientController {
     }
   }
 
+  refreshDescendants(): void {
+    if (this.closed) return
+    const config = this.safeConfig()
+    if (config.predictionTiming !== 'agents') return
+    for (const track of this.tracks.values()) this.evaluateTrack(track, config)
+  }
+
   dispose(): void {
     if (this.closed) return
     this.closed = true
@@ -1012,6 +1133,7 @@ export class PredictionClientController {
       track.generation += 1
     }
     this.tracks.clear()
+    try { this.unsubscribeSessionList?.() } catch {}
     this.publish(EMPTY_SNAPSHOT)
     this.localeListeners.clear()
   }

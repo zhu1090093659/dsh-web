@@ -613,4 +613,45 @@ describe('liangshen prediction turn tail component', () => {
     expect(fake.insertCalls).toEqual(['补充单元测试'])
     expect(countDocks(view.container)).toBe(0)
   })
+
+  it('user manual generation appears only on the latest reply and shows real progress', async () => {
+    // Given: manual timing, two completed replies, and a controllable host response
+    const requests: string[] = []
+    let respond: ((response: Response) => void) | undefined
+    const fetchImpl = ((_url: string, init?: RequestInit) => {
+      requests.push(String(init?.body ?? ''))
+      return new Promise<Response>(resolve => { respond = resolve })
+    }) as unknown as typeof fetch
+    const controller = new PredictionClientController(
+      { locale: { getLocale: () => ({ active: 'zh' }) } } as unknown as Context,
+      () => ({ promptPrediction: true, predictionCandidates: 3, predictionTiming: 'manual' }),
+      { fetchImpl, isLiangShenSession: () => true },
+    )
+    cleanups.push(() => { controller.dispose() })
+    const fake = makeFakeActions()
+    const view = mountTurns(() => [
+      makeProps(controller, fake.actions, { turn: 1, seq: 10 }),
+      makeProps(controller, fake.actions, { turn: 2, seq: 20 }),
+    ])
+    await act(async () => { await flushMicrotasks() })
+    const manualButtons = view.container.querySelectorAll('[data-testid="liangshen-prediction-manual"] button')
+    const latestButton = manualButtons[0] as HTMLButtonElement
+    const latestTurnNumber = latestButton.closest('[data-turn-number]')?.getAttribute('data-turn-number')
+    // When: the latest reply action is clicked and the host is still working
+    act(() => { latestButton.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })) })
+    const pendingLabel = latestButton.textContent
+    const pendingDisabled = latestButton.disabled
+    await act(async () => {
+      respond?.(okResponse(['检查回归测试']))
+      await flushMicrotasks()
+    })
+    // Then: only one latest-turn action exists, one request is sent, and ready candidates replace progress
+    expect(manualButtons).toHaveLength(1)
+    expect(latestTurnNumber).toBe('2')
+    expect(requests).toHaveLength(1)
+    expect(pendingLabel).toBe(zh['prediction.manualPending'])
+    expect(pendingDisabled).toBe(true)
+    expect(countDocks(view.container)).toBe(1)
+    expect(view.container.textContent).toContain('检查回归测试')
+  })
 })

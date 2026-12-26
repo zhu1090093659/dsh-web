@@ -1,11 +1,22 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { isNewerRelease, isReleaseVersion, type UsageUpdateView } from '../core/update.ts'
+import { createPortal } from 'react-dom'
+import { isNewerRelease, isReleaseVersion, type UsagePrefetchState, type UsageUpdateView } from '../core/update.ts'
 import { t } from './locales.ts'
+import { UsageUpdateDialog } from './UsageUpdateDialog.tsx'
 import styles from './usage.module.css'
 
 export const USAGE_UPDATE_POLL_MS = 60 * 60 * 1000
 const UPDATE_FETCH_TIMEOUT_MS = 10_000
-const LATEST_RELEASE_URL = 'https://github.com/zhu1090093659/dsh-web/releases/latest'
+
+interface UpdateBannerInfo {
+  current: string
+  latest: string
+  target: string
+  prefetch?: UsagePrefetchState
+  npmLatest?: string | null
+  requiresDsh?: string
+  hostVersion?: string
+}
 
 function UpdateIcon(): ReactNode {
   return (
@@ -15,15 +26,34 @@ function UpdateIcon(): ReactNode {
   )
 }
 
-function parseUpdate(value: Partial<UsageUpdateView> | null): string | null | undefined {
-  if (value === null || typeof value.current !== 'string' || !isReleaseVersion(value.current)) return undefined
-  if (value.latest === null) return null
-  if (typeof value.latest === 'string' && isNewerRelease(value.current, value.latest)) return value.latest
-  return undefined
+function parseUpdate(value: Partial<UsageUpdateView> | null): UpdateBannerInfo | null {
+  if (value === null || typeof value !== 'object' || typeof value.current !== 'string' || !isReleaseVersion(value.current)) return null
+  if (typeof value.latest !== 'string' || !isReleaseVersion(value.latest) || !isNewerRelease(value.current, value.latest)) return null
+  if (typeof value.target !== 'string' || value.target === '') return null
+  return {
+    current: value.current,
+    latest: value.latest,
+    target: value.target,
+    ...(value.prefetch !== undefined ? { prefetch: value.prefetch } : {}),
+    ...(value.npmLatest !== undefined ? { npmLatest: value.npmLatest } : {}),
+    ...(typeof value.requiresDsh === 'string' ? { requiresDsh: value.requiresDsh } : {}),
+    ...(typeof value.hostVersion === 'string' ? { hostVersion: value.hostVersion } : {}),
+  }
 }
 
-export function UsageUpdateNotice(): ReactNode {
-  const [latest, setLatest] = useState<string | null>(null)
+export interface UsageUpdateNoticeProps {
+  locale?: { subscribe(listener: () => void): () => void }
+  onReload?: () => void
+}
+
+export function UsageUpdateNotice(props: UsageUpdateNoticeProps = {}): ReactNode {
+  const { locale, onReload } = props
+  const [info, setInfo] = useState<UpdateBannerInfo | null>(null)
+  const [dialogOpen, setDialogOpen] = useState(false)
+  const [dialogInfo, setDialogInfo] = useState<UpdateBannerInfo | null>(null)
+  const [, setLocaleTick] = useState(0)
+
+  useEffect(() => locale?.subscribe(() => setLocaleTick(tick => tick + 1)), [locale])
 
   useEffect(() => {
     let disposed = false
@@ -52,7 +82,7 @@ export function UsageUpdateNotice(): ReactNode {
         })
         if (response.ok) {
           const next = parseUpdate(await response.json() as Partial<UsageUpdateView> | null)
-          if (!disposed) setLatest(next === undefined ? null : next)
+          if (!disposed) setInfo(next)
         }
       } catch {
 
@@ -79,19 +109,40 @@ export function UsageUpdateNotice(): ReactNode {
     }
   }, [])
 
-  if (latest === null) return null
-  const label = t('usage.foot.update', { version: latest })
+  if (info === null) return null
+  const label = t('usage.foot.update', { version: info.latest })
   return (
-    <a
-      className={styles.footUpdate}
-      href={LATEST_RELEASE_URL}
-      target="_blank"
-      rel="noopener noreferrer"
-      aria-label={t('usage.foot.update.open', { version: latest })}
-      title={t('usage.foot.update.open', { version: latest })}
-    >
-      <UpdateIcon />
-      <span>{label}</span>
-    </a>
+    <>
+      <button
+        type="button"
+        className={styles.footUpdate}
+        data-update-state="available"
+        aria-haspopup="dialog"
+        aria-label={t('usage.foot.update.open', { version: info.latest })}
+        title={t('usage.foot.update.open', { version: info.latest })}
+        onClick={() => {
+          setDialogInfo(info)
+          setDialogOpen(true)
+        }}
+      >
+        <UpdateIcon />
+        <span>{label}</span>
+      </button>
+      {dialogOpen && dialogInfo !== null && typeof document !== 'undefined' && createPortal(
+        <UsageUpdateDialog
+          current={dialogInfo.current}
+          latest={dialogInfo.latest}
+          target={dialogInfo.target}
+          {...(dialogInfo.prefetch !== undefined ? { prefetch: dialogInfo.prefetch } : {})}
+          {...(dialogInfo.npmLatest !== undefined ? { npmLatest: dialogInfo.npmLatest } : {})}
+          {...(dialogInfo.requiresDsh !== undefined ? { requiresDsh: dialogInfo.requiresDsh } : {})}
+          {...(dialogInfo.hostVersion !== undefined ? { hostVersion: dialogInfo.hostVersion } : {})}
+          {...(locale !== undefined ? { locale } : {})}
+          {...(onReload !== undefined ? { onReload } : {})}
+          onClose={() => setDialogOpen(false)}
+        />,
+        document.body,
+      )}
+    </>
   )
 }

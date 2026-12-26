@@ -575,18 +575,25 @@
 }
 
 .footUpdate {
+  appearance: none;
   box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: 6px;
+  width: calc(100% - 12px);
+  min-width: 0;
   margin: 6px 6px 0;
   padding: 5px 26px 5px 8px;
+  border: 0;
   border-radius: 7px;
   background: color-mix(in srgb, currentColor 7%, transparent);
   color: inherit;
+  font-family: inherit;
   font-size: 11px;
   line-height: 16px;
+  text-align: left;
   text-decoration: none;
+  cursor: pointer;
 }
 
 .footUpdate:hover {
@@ -603,6 +610,7 @@
 }
 
 .footUpdate span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2108,5 +2116,295 @@
   .barButton,
   .chevron {
     transition: none;
+  }
+}
+
+.updateOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1300;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 16px;
+  background: var(--dsw-alias-bg-mask-1, rgb(0 0 0 / 45%));
+}
+
+.updateDialog {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100%);
+  max-width: 100%;
+  max-height: 80vh;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 14px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  box-shadow: var(--dsw-shadow-lv3, 0 12px 32px rgb(0 0 0 / 24%));
+  outline: none;
+  overflow: hidden;
+}
+
+.updateDialogHeader {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px 10px;
+}
+
+.updateDialogTitle {
+  margin: 0;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.updateCloseButton {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+
+.updateCloseButton:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.updateDialogBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 16px 12px;
+  overflow-y: auto;
+}
+
+.updateDialogFooter {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 16px 14px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+
+.updatePrimaryButton,
+.updateSecondaryButton {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 5px 14px;
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.updatePrimaryButton {
+  border: 1px solid var(--dsw-alias-button-primary-fill);
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-primary-foreground);
+}
+
+.updatePrimaryButton:hover:enabled {
+  border-color: var(--dsw-alias-button-primary-hover);
+  background: var(--dsw-alias-button-primary-hover);
+}
+
+.updatePrimaryButton:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.updateSecondaryButton {
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+}
+
+.updateSecondaryButton:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.updatePrimaryButton:focus-visible,
+.updateSecondaryButton:focus-visible,
+.updateCloseButton:focus-visible {
+  outline: 2px solid var(--dsw-alias-label-primary);
+  outline-offset: 2px;
+}
+
+.updateNotices {
+  padding: 8px 10px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 10px;
+  background: color-mix(in srgb, currentColor 3%, transparent);
+}
+
+.updateNoticesSummary {
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.updateNoticesBody {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 140px;
+  margin-top: 6px;
+  overflow-y: auto;
+}
+
+.updateNoticeItem {
+  display: block;
+}
+
+.updateNoticeText {
+  display: inline;
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+}
+
+.updateGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.updateGroupTitle {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.updateList {
+  margin: 0;
+  padding-left: 18px;
+  list-style: disc outside;
+}
+
+.updateItem {
+  margin: 0 0 6px;
+  font-size: 12px;
+  line-height: 19px;
+  overflow-wrap: anywhere;
+}
+
+.updateItem:last-child {
+  margin-bottom: 0;
+}
+
+.updateVersionTag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.updateMeta,
+.updateBlockedReason {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+  overflow-wrap: anywhere;
+}
+
+.updateBlockedReason {
+  flex: 1 1 100%;
+}
+
+.updatePrefetch {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.updateCompatHint {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.updateError {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-state-error-primary);
+  overflow-wrap: anywhere;
+}
+
+.updateNotesErrorBlock {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.updateRestartText {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 480px) {
+  .updateOverlay {
+    padding: 10px;
+  }
+
+  .updateDialog {
+    width: 100%;
+    border-radius: 12px;
+  }
+
+  .updateDialogHeader {
+    padding: 12px 12px 8px;
+  }
+
+  .updateDialogBody {
+    padding: 4px 12px 10px;
+  }
+
+  .updateDialogFooter {
+    padding: 10px 12px 12px;
   }
 }

@@ -26,6 +26,16 @@ function bySessionId(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0
 }
 
+function byCandidate(a: GatherSessionCandidate, b: GatherSessionCandidate): number {
+  const idOrder = bySessionId(a.sessionId, b.sessionId)
+  if (idOrder !== 0) return idOrder
+  if (a.running !== b.running) return a.running ? -1 : 1
+  const ab = a.blocked === true ? 1 : 0
+  const bb = b.blocked === true ? 1 : 0
+  if (ab !== bb) return bb - ab
+  return bySessionId(a.title ?? '', b.title ?? '')
+}
+
 function singleLine(value: string, max: number): string {
   const clean = value.replace(/\s+/g, ' ').trim()
   return clean.length <= max ? clean : clean.slice(0, max)
@@ -55,7 +65,7 @@ export function planGatherSessions(
   existingTasks: readonly TaskRecord[],
 ): GatherPlanItem[] {
   const held = heldSessionIds(existingTasks)
-  const sorted = [...sessions].sort((a, b) => bySessionId(a.sessionId, b.sessionId))
+  const sorted = [...sessions].sort(byCandidate)
   const seen = new Set<string>()
   const out: GatherPlanItem[] = []
   for (const session of sorted) {

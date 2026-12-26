@@ -7,6 +7,10 @@ import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session'
 import { LIANGSHEN_PRESET_ID } from '../core/lever.ts'
 import {
+  PREDICTION_MODEL_CATALOG_MAX_MODELS,
+  PREDICTION_MODEL_CATALOG_MAX_PROVIDERS,
+  PREDICTION_MODEL_CATALOG_TIMEOUT_MS,
+  PREDICTION_MODEL_ROUTE_PATH,
   PREDICTION_BODY_LIMIT_BYTES,
   PREDICTION_MAX_OUTPUT_TOKENS,
   PREDICTION_MAX_RESPONSE_CHARS,
@@ -15,11 +19,19 @@ import {
   buildPredictionContext,
   buildPredictionPrompt,
   clampCandidateCount,
+  hasAssistantReplyText,
+  isCompletedTurnEndReason,
+  isValidPredictionProviderId,
+  readTurnEndReason,
   normalizePredictionConfig,
+  normalizePredictionModelOptions,
   parsePredictionRequestBody,
+  parsePredictionModelRoute,
   parsePredictionResponse,
   type PredictionConfigReader,
   type PredictionErrorCode,
+  type PredictionModelCatalogBody,
+  type PredictionModelOption,
   type PredictionRequestBody,
   type PredictionResponseBody,
 } from '../core/prediction.ts'
@@ -43,6 +55,8 @@ export interface PredictionLlmLike {
     config: { provider: string; model: string; maxTokens?: number },
     signal?: AbortSignal,
   ): Promise<PreparedPredictionCall>
+  listProviders?(): unknown
+  listModels?(provider: string): Promise<unknown>
 }
 
 export interface PredictionWebServerLike {
@@ -51,10 +65,12 @@ export interface PredictionWebServerLike {
 
 export interface PredictionHostOptions {
   readonly getSession?: (sessionId: string) => PredictionSessionLike | undefined
+  readonly getRoute?: (sessionId: string) => { provider?: string; model?: string } | undefined
   readonly getLlm?: () => PredictionLlmLike | undefined
   readonly getWebServer?: () => PredictionWebServerLike | undefined
   readonly subscribeSessionEvent?: (listener: (sessionId: string) => void) => () => void
   readonly timeoutMs?: number
+  readonly catalogTimeoutMs?: number
   readonly warn?: (message: string) => void
 }
 
@@ -101,20 +117,78 @@ function hasSettledTurn(events: readonly { type: string }[]): boolean {
     if (type === 'turn/start') lastStart = i
     else if (type === 'turn/end') lastEnd = i
   }
-  return lastEnd >= 0 && lastEnd > lastStart
+  return lastEnd >= 0 && lastEnd > lastStart && isCompletedTurnEndReason(readTurnEndReason(events[lastEnd]))
+}
+
+function modelSelectionRoute(session: PredictionSessionLike): { provider: string; model: string } | undefined {
+  try {
+    const values = (session as unknown as { projectionValues?: { modelSelection?: unknown } }).projectionValues
+    const proj = values?.modelSelection
+    if (proj === null || typeof proj !== 'object') return undefined
+    const record = proj as { next?: unknown; lastUsed?: unknown }
+    for (const candidate of [record.next, record.lastUsed]) {
+      if (candidate === null || typeof candidate !== 'object') continue
+      const pair = candidate as { provider?: unknown; model?: unknown }
+      if (typeof pair.provider === 'string' && pair.provider !== '' && typeof pair.model === 'string' && pair.model !== '') {
+        return { provider: pair.provider, model: pair.model }
+      }
+    }
+  } catch {
+  }
+  return undefined
+}
+
+/** Bounds a promise by deadline and abort signal even when the underlying provider ignores cancellation. */
+export function withDeadline<T>(work: Promise<T>, timeoutMs: number, signal?: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false
+    const cleanup = (): void => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+    }
+    const finishReject = (error: Error): void => {
+      if (settled) return
+      settled = true
+      cleanup()
+      reject(error)
+    }
+    const timer = setTimeout(() => { finishReject(new Error('deadline exceeded')) }, timeoutMs)
+    const onAbort = (): void => { finishReject(abortError()) }
+    if (signal !== undefined) {
+      if (signal.aborted) {
+        finishReject(abortError())
+        return
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+    }
+    work.then(
+      (value) => {
+        if (settled) return
+        settled = true
+        cleanup()
+        resolve(value)
+      },
+      () => { finishReject(new Error('work failed')) },
+    )
+  })
 }
 
 export class PredictionHostController {
   private readonly inflight = new Map<string, InflightEntry>()
+  private readonly catalogInflight = new Set<AbortController>()
   private requestSeq = 0
   private closed = false
   private readonly timeoutMs: number
+  private readonly catalogTimeoutMs: number
 
   constructor(
     private readonly readConfig: PredictionConfigReader,
-    private readonly deps: Required<Pick<PredictionHostOptions, 'getSession' | 'getLlm'>> & Pick<PredictionHostOptions, 'timeoutMs' | 'warn'>,
+    private readonly deps: Required<Pick<PredictionHostOptions, 'getSession' | 'getLlm'>> & Pick<PredictionHostOptions, 'getRoute' | 'catalogTimeoutMs' | 'timeoutMs' | 'warn'>,
   ) {
     this.timeoutMs = deps.timeoutMs !== undefined && deps.timeoutMs > 0 ? deps.timeoutMs : PREDICTION_TIMEOUT_MS
+    this.catalogTimeoutMs = deps.catalogTimeoutMs !== undefined && deps.catalogTimeoutMs > 0
+      ? deps.catalogTimeoutMs
+      : PREDICTION_MODEL_CATALOG_TIMEOUT_MS
   }
 
   cancelSession(sessionId: string): void {
@@ -128,6 +202,8 @@ export class PredictionHostController {
     if (this.closed) return
     this.closed = true
     for (const sessionId of [...this.inflight.keys()]) this.cancelSession(sessionId)
+    for (const controller of this.catalogInflight) controller.abort()
+    this.catalogInflight.clear()
   }
 
   private config() {
@@ -135,6 +211,60 @@ export class PredictionHostController {
       return normalizePredictionConfig(this.readConfig())
     } catch {
       return normalizePredictionConfig(undefined)
+    }
+  }
+
+  /** Reads configured provider models live with a per-provider deadline; partial failures keep surviving models. */
+  async modelCatalog(callerSignal?: AbortSignal): Promise<{ models: PredictionModelOption[]; partial: boolean }> {
+    const llm = this.deps.getLlm()
+    if (this.closed || callerSignal?.aborted === true || llm === undefined || typeof llm.listProviders !== 'function' || typeof llm.listModels !== 'function') {
+      throw new Error('prediction model catalog unavailable')
+    }
+    const local = new AbortController()
+    const onCallerAbort = (): void => { local.abort() }
+    callerSignal?.addEventListener('abort', onCallerAbort, { once: true })
+    this.catalogInflight.add(local)
+    try {
+      const rawProviders: unknown = llm.listProviders()
+      if (!Array.isArray(rawProviders)) throw new Error('prediction provider list unavailable')
+      const providers: string[] = []
+      const seenProviders = new Set<string>()
+      for (const entry of rawProviders) {
+        const id = entry !== null && typeof entry === 'object' ? (entry as { id?: unknown }).id : undefined
+        if (!isValidPredictionProviderId(id) || seenProviders.has(id)) continue
+        seenProviders.add(id)
+        providers.push(id)
+        if (providers.length >= PREDICTION_MODEL_CATALOG_MAX_PROVIDERS) break
+      }
+      if (providers.length === 0) return { models: [], partial: false }
+
+      const settled = await Promise.all(providers.map(async (provider) => {
+        try {
+          const rawModels = await withDeadline(Promise.resolve().then(() => llm.listModels?.(provider)), this.catalogTimeoutMs, local.signal)
+          return { ok: true as const, provider, models: Array.isArray(rawModels) ? rawModels : [] }
+        } catch {
+          return { ok: false as const, provider }
+        }
+      }))
+      if (local.signal.aborted || this.closed) throw new Error('prediction model catalog aborted')
+
+      const failedCount = settled.filter(item => !item.ok).length
+      if (failedCount === providers.length) throw new Error('prediction model catalog read failed')
+
+      const collected: unknown[] = []
+      for (const item of settled) {
+        if (!item.ok) continue
+        for (const modelEntry of item.models.slice(0, PREDICTION_MODEL_CATALOG_MAX_MODELS)) {
+          if (modelEntry === null || typeof modelEntry !== 'object') continue
+          const record = modelEntry as { id?: unknown; name?: unknown }
+          const label = typeof record.name === 'string' && record.name.trim() !== '' ? record.name : ''
+          collected.push({ provider: item.provider, model: record.id, label })
+        }
+      }
+      return { models: normalizePredictionModelOptions(collected), partial: failedCount > 0 }
+    } finally {
+      this.catalogInflight.delete(local)
+      callerSignal?.removeEventListener('abort', onCallerAbort)
     }
   }
 
@@ -168,11 +298,22 @@ export class PredictionHostController {
       }
 
       const items = buildPredictionContext(session.deriveMessages())
-      if (items.length === 0) return []
-      const route = session.requestHeader?.()?.config
-      const provider = route?.provider
-      const model = route?.model
-      if (typeof provider !== 'string' || provider === '' || typeof model !== 'string' || model === '') return []
+      if (items.length === 0 || !hasAssistantReplyText(items)) return []
+      let provider: string
+      let model: string
+      if (initialConfig.predictionModel !== '') {
+        const override = parsePredictionModelRoute(initialConfig.predictionModel)
+        if (override === undefined) return []
+        provider = override.provider
+        model = override.model
+      } else {
+        const route = this.deps.getRoute?.(session.id) ?? modelSelectionRoute(session) ?? session.requestHeader?.()?.config
+        const sessionProvider = route?.provider
+        const sessionModel = route?.model
+        if (typeof sessionProvider !== 'string' || sessionProvider === '' || typeof sessionModel !== 'string' || sessionModel === '') return []
+        provider = sessionProvider
+        model = sessionModel
+      }
       const llm = this.deps.getLlm()
       if (llm === undefined || typeof llm.prepareCall !== 'function') return []
 
@@ -188,6 +329,8 @@ export class PredictionHostController {
 
       const options: GenerateOptions = {
         ...prepared.config,
+        provider,
+        model,
         system: prompt.system,
         messages: [{ role: 'user', content: [{ type: 'text', text: prompt.userText }] }],
         signal,
@@ -225,7 +368,7 @@ export class PredictionHostController {
   }
 }
 
-function writeJson(res: ServerResponse, status: number, body: PredictionResponseBody): void {
+function writeJson(res: ServerResponse, status: number, body: PredictionResponseBody | PredictionModelCatalogBody): void {
   if (res.writableEnded) return
   res.writeHead(status, JSON_HEADERS)
   res.end(JSON.stringify(body))
@@ -303,6 +446,40 @@ export function createPredictionRoute(controller: PredictionHostController): Web
   }
 }
 
+export function createPredictionModelCatalogRoute(controller: PredictionHostController): WebRoute {
+  return {
+    kind: 'exact',
+    path: PREDICTION_MODEL_ROUTE_PATH,
+    auth: 'required',
+    handler: async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+      if (req.method !== 'GET') {
+        refuse(res, 405, 'method_not_allowed')
+        return
+      }
+      const clientAbort = new AbortController()
+      const onClose = (): void => { if (!res.writableEnded) clientAbort.abort() }
+      const onAborted = (): void => { clientAbort.abort() }
+      res.on('close', onClose)
+      req.on('aborted', onAborted)
+      try {
+        const catalog = await controller.modelCatalog(clientAbort.signal)
+        if (clientAbort.signal.aborted || res.writableEnded) return
+        writeJson(res, 200, {
+          ok: true,
+          models: catalog.models,
+          ...(catalog.partial ? { partial: true as const } : {}),
+        })
+      } catch {
+        if (clientAbort.signal.aborted || res.writableEnded) return
+        refuse(res, 500, 'internal_error')
+      } finally {
+        res.off('close', onClose)
+        req.off('aborted', onAborted)
+      }
+    },
+  }
+}
+
 function safeGet<T>(ctx: Context, name: string): T | undefined {
   try {
     return ctx.get(name) as T | undefined
@@ -323,6 +500,19 @@ export function installPredictionHost(
     } catch {
       return undefined
     }
+  })
+  const getRoute = options.getRoute ?? ((sessionId: string): { provider?: string; model?: string } | undefined => {
+    try {
+      const agents = safeGet<{
+        get(id: SessionId): { model?: { current?(): { provider?: string; model?: string } | undefined } } | undefined
+      }>(ctx, 'agents')
+      const current = agents?.get(sessionId as SessionId)?.model?.current?.()
+      if (typeof current?.provider === 'string' && current.provider !== '' && typeof current.model === 'string' && current.model !== '') {
+        return { provider: current.provider, model: current.model }
+      }
+    } catch {
+    }
+    return undefined
   })
   const getLlm = options.getLlm ?? (() => {
     const llm = safeGet<PredictionLlmLike>(ctx, 'llm')
@@ -353,19 +543,27 @@ export function installPredictionHost(
   const controller = new PredictionHostController(readConfig, {
     getSession,
     getLlm,
+    getRoute,
     ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+    ...(options.catalogTimeoutMs === undefined ? {} : { catalogTimeoutMs: options.catalogTimeoutMs }),
     warn,
   })
 
-  let routeDisposer: (() => void) | undefined
+  let routeDisposers: Array<() => void> = []
   let routeRegistered = false
   const tryRegisterRoute = (server: PredictionWebServerLike | undefined): void => {
     if (routeRegistered || server === undefined) return
+    const registered: Array<() => void> = []
     try {
-      routeDisposer = server.register(createPredictionRoute(controller))
+      registered.push(server.register(createPredictionRoute(controller)))
+      registered.push(server.register(createPredictionModelCatalogRoute(controller)))
+      routeDisposers = registered
       routeRegistered = true
     } catch {
-      routeDisposer = undefined
+      for (const dispose of registered.reverse()) {
+        try { dispose() } catch {}
+      }
+      routeDisposers = []
       warn('dsh-liangshen: prediction HTTP route could not be registered')
     }
   }
@@ -390,11 +588,10 @@ export function installPredictionHost(
   const teardown = (): void => {
     eventDisposer?.()
     eventDisposer = undefined
-    try {
-      routeDisposer?.()
-    } catch {
+    for (const dispose of routeDisposers) {
+      try { dispose() } catch {}
     }
-    routeDisposer = undefined
+    routeDisposers = []
     controller.dispose()
   }
 

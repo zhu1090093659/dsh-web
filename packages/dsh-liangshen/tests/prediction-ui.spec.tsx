@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import type { InputState } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { InputState, TurnLocation } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -10,8 +10,11 @@ import {
   PredictionClientController,
   defaultAddKeyListener,
   type PredictionInputActionsLike,
+  type PredictionInputFacts,
 } from '../src/client/prediction.ts'
-import { PredictionDock, type PredictionDockProps } from '../src/client/predictionOverlay.tsx'
+import { PredictionTurnTail, type PredictionTurnTailProps } from '../src/client/predictionOverlay.tsx'
+import css from '../src/client/prediction.module.css'
+import { zh } from '../src/client/locales.ts'
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -35,14 +38,14 @@ function okResponse(candidates: readonly string[]) {
 }
 
 async function flushMicrotasks(): Promise<void> {
-  for (let i = 0; i < 40; i += 1) await Promise.resolve()
+  for (let i = 0; i < 50; i += 1) await Promise.resolve()
 }
 
-function makeFakeActions() {
-  const state = { draft: '', draftRev: 5, phase: 'plain', attachmentIds: ['chip-attachment-1'] }
+function makeFakeActions(initialDraftRev = 5) {
+  const state = { draft: '', draftRev: initialDraftRev, phase: 'plain', attachmentIds: [] as string[] }
   const insertCalls: string[] = []
   const setDraftCalls: string[] = []
-  const submitCalls: number[] = []
+  const submitCalls: string[] = []
   const actions: PredictionInputActionsLike = {
     captureInsertion() {
       return { start: 0, end: 0, draftRev: state.draftRev }
@@ -54,200 +57,503 @@ function makeFakeActions() {
       state.draftRev += 1
       return true
     },
+    setDraft(text: string) {
+      setDraftCalls.push(text)
+      state.draft = text
+      state.draftRev += 1
+    },
+    submit() {
+      submitCalls.push(state.draft)
+      state.draft = ''
+      state.draftRev += 1
+    },
   }
-  return {
-    state,
-    insertCalls,
-    setDraftCalls,
-    submitCalls,
-    actions: Object.assign(actions, {
-      setDraft(text: string) { setDraftCalls.push(text); state.draft = text; state.draftRev += 1 },
-      submit() { submitCalls.push(state.draftRev) },
-    }),
-  }
+  return { state, insertCalls, setDraftCalls, submitCalls, actions }
 }
 
-interface SessionOverrides {
+interface MountOverrides {
+  turn?: number
+  seq?: number
+  turnStatus?: 'open' | 'closed' | 'unknown'
+  turnEndReason?: string
+  closingNull?: boolean
+  closingTextPresent?: boolean
+  sessionModel?: string
   running?: boolean
-  removed?: boolean
-  blank?: boolean
-  awaitingFirstTurn?: boolean
-  subagentMode?: 'one-shot' | 'continuable' | 'unknown'
-}
-
-interface InputOverrides {
   draft?: string
   draftRev?: number
   phase?: string
+  canPrompt?: boolean
+  preset?: string | null
+}
+
+function splitRoute(value: string): { provider: string; model: string } {
+  const slash = value.indexOf('/')
+  return slash > 0 ? { provider: value.slice(0, slash), model: value.slice(slash + 1) } : { provider: 'deepseek', model: value }
+}
+
+function closingHasText(overrides: MountOverrides): boolean {
+  if (overrides.closingNull === true) return false
+  return overrides.closingTextPresent ?? true
 }
 
 function makeProps(
   controller: PredictionClientController,
   actions: PredictionInputActionsLike,
-  sessionOverrides: SessionOverrides = {},
-  inputOverrides: InputOverrides = {},
-  canPrompt = true,
-): PredictionDockProps {
-  const subagentMode = sessionOverrides.subagentMode
+  overrides: MountOverrides = {},
+): PredictionTurnTailProps {
+  const preset = overrides.preset === undefined ? 'liangshen' : overrides.preset
   const session = {
     sessionId: 's1',
-    running: sessionOverrides.running ?? false,
-    removed: sessionOverrides.removed ?? false,
-    blank: sessionOverrides.blank ?? false,
-    awaitingFirstTurn: sessionOverrides.awaitingFirstTurn ?? false,
-    subagent: subagentMode === undefined ? null : { address: { mode: subagentMode } },
+    running: overrides.running ?? false,
+    removed: false,
+    blank: false,
+    awaitingFirstTurn: false,
+    subagent: null,
   } as unknown as SessionSnapshot
   const input = {
-    draft: inputOverrides.draft ?? '',
-    draftRev: inputOverrides.draftRev ?? 5,
-    phase: inputOverrides.phase ?? 'plain',
+    draft: overrides.draft ?? '',
+    draftRev: overrides.draftRev ?? 5,
+    phase: overrides.phase ?? 'plain',
     attachmentIds: [],
   } as unknown as InputState
+  const reasonKind = overrides.turnEndReason === undefined ? 'completed' : overrides.turnEndReason
+  const turn = {
+    turn: overrides.turn ?? 1,
+    status: overrides.turnStatus ?? 'closed',
+    ...((overrides.turnStatus ?? 'closed') === 'closed' || overrides.turnEndReason !== undefined
+      ? { end: { type: 'turn/end', data: { turn: overrides.turn ?? 1, reason: { kind: reasonKind } } } }
+      : {}),
+    data: {
+      get: (key: string) => {
+        if (key !== 'turn-tail') return undefined
+        if (overrides.closingNull === true) return { closing: null }
+        const text = closingHasText(overrides) ? '助手完整回复正文' : '   '
+        return { closing: { blocks: [{ kind: 'text', text }] } }
+      },
+    },
+  } as unknown as TurnLocation
+  const sessionRoute = splitRoute(overrides.sessionModel ?? 'deepseek/deepseek-chat')
   return {
     prediction: controller.face(),
     sessionId: 's1',
+    turn,
+    seq: overrides.seq ?? 10,
+    openFile: () => {},
     inputActions: actions,
-    useInput: ((sel: (value: InputState) => unknown) => sel(input)) as PredictionDockProps['useInput'],
-    useSession: ((sel: (value: SessionSnapshot) => unknown) => sel(session)) as PredictionDockProps['useSession'],
-    useAccess: (action: string) => (action === 'session/prompt' ? canPrompt : true),
-  } as unknown as PredictionDockProps
+    useInput: ((sel: (value: InputState) => unknown) => sel(input)) as PredictionTurnTailProps['useInput'],
+    useSession: ((sel: (value: SessionSnapshot) => unknown) => sel(session)) as PredictionTurnTailProps['useSession'],
+    useProjection: ((key: string) => (
+      key === 'agentPreset' ? preset : key === 'modelSelection' ? { lastUsed: null, next: sessionRoute } : undefined
+    )) as PredictionTurnTailProps['useProjection'],
+    useAccess: ((action: string) => (action === 'session/prompt' ? (overrides.canPrompt ?? true) : true)) as PredictionTurnTailProps['useAccess'],
+  } as unknown as PredictionTurnTailProps
 }
 
-async function makeReadyController(candidates = ['补充单元测试', '运行测试验证', '总结本次改动']) {
-  const fetchImpl = (() => Promise.resolve(okResponse(candidates))) as unknown as typeof fetch
+function factsFor(overrides: MountOverrides = {}): PredictionInputFacts {
+  const preset = overrides.preset === undefined ? 'liangshen' : overrides.preset
+  return {
+    sessionId: 's1',
+    ...(preset === undefined ? {} : { agentPreset: preset }),
+    running: overrides.running ?? false,
+    blank: false,
+    removed: false,
+    awaitingFirstTurn: false,
+    subagentMode: null,
+    canPrompt: overrides.canPrompt ?? true,
+    draft: overrides.draft ?? '',
+    draftRev: overrides.draftRev ?? 5,
+    phase: overrides.phase ?? 'plain',
+    turn: overrides.turn ?? 1,
+    seq: overrides.seq ?? 10,
+    turnClosed: (overrides.turnStatus ?? 'closed') === 'closed',
+    turnEndReason: overrides.turnEndReason === undefined ? 'completed' : overrides.turnEndReason,
+    closingTextPresent: closingHasText(overrides),
+    sessionModel: overrides.sessionModel ?? 'deepseek/deepseek-chat',
+  }
+}
+
+async function makeReadyController(candidates = ['补充单元测试', '运行测试验证', '总结本次改动'], draftRev = 5) {
+  const requests: string[] = []
+  const box = { candidates: [...candidates] }
+  const fetchImpl = ((_url: string, init?: RequestInit) => {
+    requests.push(String(init?.body ?? ''))
+    return Promise.resolve(okResponse(box.candidates))
+  }) as unknown as typeof fetch
   const controller = new PredictionClientController(
     { locale: { getLocale: () => ({ active: 'zh' }) } } as unknown as Context,
     () => ({ promptPrediction: true, predictionCandidates: 3 }),
     { fetchImpl, addKeyListener: () => () => {}, isLiangShenSession: () => true },
   )
   cleanups.push(() => { controller.dispose() })
-  const fake = makeFakeActions()
-  return { controller, fake }
+  const fake = makeFakeActions(draftRev)
+  return { controller, fake, requests, box }
 }
 
-async function primeVisible(controller: PredictionClientController, actions: PredictionInputActionsLike) {
-  controller.observe({
-    sessionId: 's1', running: true, blank: false, removed: false, awaitingFirstTurn: false,
-    subagentMode: null, canPrompt: true, draft: '', draftRev: 5, phase: 'plain',
-  }, actions)
-  controller.observe({
-    sessionId: 's1', running: false, blank: false, removed: false, awaitingFirstTurn: false,
-    subagentMode: null, canPrompt: true, draft: '', draftRev: 5, phase: 'plain',
-  }, actions)
-  await flushMicrotasks()
+async function primeTurn(controller: PredictionClientController, fake: ReturnType<typeof makeFakeActions>, overrides: MountOverrides = {}) {
+  await act(async () => {
+    controller.observe(factsFor(overrides), fake.actions, 'prime-' + String(overrides.turn ?? 1))
+    await flushMicrotasks()
+  })
 }
 
-function mount(props: PredictionDockProps): HTMLElement {
+function mountTurns(build: () => PredictionTurnTailProps[]) {
   const container = document.createElement('div')
   document.body.append(container)
   const root = createRoot(container)
   roots.push(root)
-  act(() => { root.render(<PredictionDock {...props} />) })
-  return container
+  const render = () => {
+    const items = build()
+    act(() => {
+      root.render(
+        <div>
+          {items.map((props, index) => (
+            <div key={index} data-slot-index={index} data-turn-number={props.turn.turn}>
+              <PredictionTurnTail {...props} />
+            </div>
+          ))}
+        </div>,
+      )
+    })
+  }
+  render()
+  return { container, render }
 }
 
-describe('liangshen prediction dock component', () => {
-  it('user sees three candidate buttons and clicking one writes draft via insertText without submit or chip loss', async () => {
-    // Given: a controller with three visible predictions and a fake editor holding an attachment chip
+function countDocks(container: HTMLElement): number {
+  return container.querySelectorAll('[data-testid="liangshen-prediction-turn-tail"]').length
+}
+
+describe('liangshen prediction turn tail component', () => {
+  it('user sees candidates only on the matching latest completed turn tail and never stacked on historical or open turns', async () => {
+    // Given: turn 1 tail mounted alone while controller holds suggestions for latest completed turn 1
     const { controller, fake } = await makeReadyController()
-    await primeVisible(controller, fake.actions)
-    // When: the dock mounts and the user clicks the second candidate button
-    const container = mount(makeProps(controller, fake.actions))
-    const dockBefore = container.querySelectorAll('[data-testid="liangshen-prediction-dock"]')
-    const buttons = container.querySelectorAll('button[data-dsh-part="prediction-item"]')
-    act(() => {
-      buttons[1]?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await primeTurn(controller, fake, { turn: 1, seq: 10 })
+    let latestProps = [makeProps(controller, fake.actions, { turn: 1, seq: 10 })]
+    const view = mountTurns(() => latestProps)
+    // When: turn 2 completes, its tail mounts alongside turn 1, and turn 2 suggestions resolve
+    const initialPerTurn = Array.from(view.container.querySelectorAll('[data-turn-number]')).map(
+      node => node.querySelectorAll('[data-testid="liangshen-prediction-turn-tail"]').length,
+    )
+    latestProps = [makeProps(controller, fake.actions, { turn: 1, seq: 10 }), makeProps(controller, fake.actions, { turn: 2, seq: 20 })]
+    await act(async () => {
+      view.render()
+      await flushMicrotasks()
     })
-    // Then: three items rendered initially, click inserted text only and closed the dock
-    expect(dockBefore).toHaveLength(1)
-    expect(dockBefore[0]?.getAttribute('data-dsh-plugin')).toBe('liangshen')
-    expect(buttons).toHaveLength(3)
-    expect(buttons[1]?.textContent).toContain('运行测试验证')
-    expect(fake.insertCalls).toEqual(['运行测试验证'])
-    expect(fake.setDraftCalls).toEqual([])
-    expect(fake.submitCalls).toEqual([])
-    expect(fake.state.attachmentIds).toEqual(['chip-attachment-1'])
-    expect(container.querySelectorAll('[data-testid="liangshen-prediction-dock"]')).toHaveLength(0)
+    const afterTurn2PerTurn = Array.from(view.container.querySelectorAll('[data-turn-number]')).map(
+      node => node.querySelectorAll('[data-testid="liangshen-prediction-turn-tail"]').length,
+    )
+    // Then: turn 1 alone showed initially; after turn 2 settles candidates live only on turn 2 and never stack on turn 1
+    expect(initialPerTurn).toEqual([1])
+    expect(afterTurn2PerTurn).toEqual([0, 1])
+    expect(countDocks(view.container)).toBe(1)
+    // When: controller holds a ready snapshot for turn 3 but the rendered tail has open status
+    await primeTurn(controller, fake, { turn: 3, seq: 30 })
+    latestProps = [makeProps(controller, fake.actions, { turn: 3, seq: 30, turnStatus: 'open' })]
+    view.render()
+    // Then: a non-closed turn tail never renders suggestions
+    expect(countDocks(view.container)).toBe(0)
   })
 
-  it('user renders nothing when running, draft non-empty, submitting or subagent read-only despite stale store', async () => {
-    // Given: pre-populated visible stores and render-time props in ineligible states
-    const cases: Array<{ session: SessionOverrides; input: InputOverrides; canPrompt: boolean }> = [
-      { session: { running: true }, input: {}, canPrompt: true },
-      { session: {}, input: { draft: '用户已经输入了内容' }, canPrompt: true },
-      { session: {}, input: { phase: 'submitting' }, canPrompt: true },
-      { session: { subagentMode: 'one-shot' }, input: {}, canPrompt: true },
-      { session: { subagentMode: 'unknown' }, input: {}, canPrompt: true },
-      { session: {}, input: {}, canPrompt: false },
-    ]
-    const counts: number[] = []
-    // When: each ineligible occurrence renders with a pre-filled store before effects can even settle
-    for (const entry of cases) {
-      const { controller, fake } = await makeReadyController()
-      await primeVisible(controller, fake.actions)
-      const container = mount(makeProps(controller, fake.actions, entry.session, entry.input, entry.canPrompt))
-      counts.push(container.querySelectorAll('[data-testid="liangshen-prediction-dock"]').length)
-      controller.dispose()
-    }
-    // Then: none of the ineligible renders shows a prediction dock
-    expect(counts).toEqual([0, 0, 0, 0, 0, 0])
-  })
-
-  it('user presses Escape in real DOM without reaching the official bubble Esc-Esc stop listener', async () => {
-    // Given: a real window capture listener from our module plus a simulated official bubble stop-shortcut listener
+  it('user sees compact kbd hints, icon dismiss with Esc hint, two-line item classes and active state, and dismiss icon sends nothing', async () => {
+    // Given: three candidates visible on turn 1
     const { controller, fake } = await makeReadyController()
-    await primeVisible(controller, fake.actions)
-    const officialEscapes: string[] = []
+    await primeTurn(controller, fake, { turn: 1, seq: 10 })
+    const view = mountTurns(() => [makeProps(controller, fake.actions, { turn: 1, seq: 10 })])
+    // When: the turn-tail menu renders and user clicks its icon dismiss button
+    const dock = view.container.querySelector('[data-testid="liangshen-prediction-turn-tail"]') as HTMLElement
+    const hint = dock.querySelector('[data-dsh-part="prediction-hint"]') as HTMLElement
+    const kbds = Array.from(hint.querySelectorAll('kbd')).map(node => node.textContent)
+    const dismiss = dock.querySelector('button[aria-label="' + zh['prediction.dismiss'] + '"]') as HTMLButtonElement
+    const items = Array.from(dock.querySelectorAll('button[data-dsh-part="prediction-item"]')) as HTMLButtonElement[]
+    const dismissHasIcon = dismiss.querySelector('svg[aria-hidden="true"]') !== null
+    const dismissKbdText = dismiss.querySelector('kbd')?.textContent
+    const activeClasses = items.map(item => ({ cls: item.className, active: item.getAttribute('data-active') }))
+    act(() => {
+      dismiss.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    // Then: header shows only compact kbd chips, dismiss is an icon button with Esc hint, items use two-line text class and active style
+    expect(dock.getAttribute('data-dsh-plugin')).toBe('liangshen')
+    expect(dock.getAttribute('data-dsh-part')).toBe('prediction-dock')
+    expect(kbds).toEqual(['Alt+Up/Down', 'Alt+Enter'])
+    expect(hint.textContent).not.toContain('点击填入草稿')
+    expect(dismissHasIcon).toBe(true)
+    expect(dismissKbdText).toBe('Esc')
+    expect(items).toHaveLength(3)
+    expect(activeClasses.map(entry => entry.active)).toEqual(['true', 'false', 'false'])
+    expect(activeClasses[0]?.cls).toBe(css.itemActive)
+    expect(activeClasses[1]?.cls).toBe(css.item)
+    expect(items[0]?.querySelector('.' + css.text)?.className).toBe(css.text)
+    expect(items[0]?.getAttribute('aria-label')).toContain(zh['prediction.optionLabel'].replace('{index}', '1'))
+    expect(countDocks(view.container)).toBe(0)
+    expect(fake.insertCalls).toEqual([])
+    expect(fake.submitCalls).toEqual([])
+  })
+
+  it('user clicking a candidate sends it once via public InputActions without setDraft, and late repeat click cannot resend', async () => {
+    // Given: three candidates visible and empty draft
+    const { controller, fake } = await makeReadyController()
+    await primeTurn(controller, fake, { turn: 1, seq: 10 })
+    const view = mountTurns(() => [makeProps(controller, fake.actions, { turn: 1, seq: 10 })])
+    // When: user clicks the second candidate and then dispatches another click on the same button reference
+    const buttons = view.container.querySelectorAll('button[data-dsh-part="prediction-item"]')
+    const second = buttons[1] as HTMLButtonElement
+    expect(fake.submitCalls).toEqual([])
+    act(() => {
+      second.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    act(() => {
+      second.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    // Then: candidate text was inserted once and submitted once, never setDraft, and menu closed immediately
+    expect(fake.insertCalls).toEqual(['运行测试验证'])
+    expect(fake.submitCalls).toEqual(['运行测试验证'])
+    expect(fake.setDraftCalls).toEqual([])
+    expect(countDocks(view.container)).toBe(0)
+  })
+
+  it('user Alt+Enter sends active candidate once, Alt+ArrowDown switches active, and second Alt+Enter does not send twice', async () => {
+    // Given: visible menu on turn 1 with a real window capture key listener and an official bubble Esc listener
+    const { controller, fake } = await makeReadyController()
+    await primeTurn(controller, fake, { turn: 1, seq: 10 })
     const removeCapture = defaultAddKeyListener(event => { controller.handleKey(event) })
     cleanups.push(removeCapture)
+    const officialEscapes: string[] = []
     const officialBubble = (event: KeyboardEvent): void => {
       if (event.code === 'Escape' && !event.defaultPrevented) officialEscapes.push(event.code)
     }
     window.addEventListener('keydown', officialBubble)
     cleanups.push(() => { window.removeEventListener('keydown', officialBubble) })
-
-    const container = mount(makeProps(controller, fake.actions))
+    let currentOverrides: MountOverrides = { turn: 1, seq: 10 }
+    const view = mountTurns(() => [makeProps(controller, fake.actions, currentOverrides)])
     const editor = document.createElement('div')
     editor.setAttribute('contenteditable', 'true')
-    container.append(editor)
-    // When: Escape is pressed twice through real DOM event propagation from the editor
-    const first = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true })
-    act(() => { editor.dispatchEvent(first) })
-    const afterFirstVisible = container.querySelectorAll('[data-testid="liangshen-prediction-dock"]').length
-    const escapesAfterFirst = officialEscapes.length
-    const second = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true })
-    act(() => { editor.dispatchEvent(second) })
-    // Then: first Escape collapsed dock without reaching bubble listener; second Escape behaves normally
-    expect(afterFirstVisible).toBe(0)
-    expect(first.defaultPrevented).toBe(true)
-    expect(escapesAfterFirst).toBe(0)
-    expect(second.defaultPrevented).toBe(false)
-    expect(officialEscapes).toHaveLength(1)
-  })
-
-  it('user switches active candidate with real Alt+ArrowDown events and ignores IME process keys', async () => {
-    // Given: visible dock rendered with three candidates
-    const { controller, fake } = await makeReadyController()
-    await primeVisible(controller, fake.actions)
-    const removeCapture = defaultAddKeyListener(event => { controller.handleKey(event) })
-    cleanups.push(removeCapture)
-    const container = mount(makeProps(controller, fake.actions))
-    const editor = document.createElement('div')
-    editor.setAttribute('contenteditable', 'true')
-    container.append(editor)
-    // When: Alt+ArrowDown and then an IME Process key are dispatched
+    editor.setAttribute('data-composer-input', 'true')
+    view.container.append(editor)
+    // When: Alt+ArrowDown moves active index, then Alt+Enter twice sends once
     const altDown = new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', altKey: true, bubbles: true, cancelable: true })
     act(() => { editor.dispatchEvent(altDown) })
-    const activeAfterAlt = container.querySelector('[data-active="true"]')?.getAttribute('data-index')
-    const processKey = new KeyboardEvent('keydown', { key: 'Process', code: 'Process', bubbles: true, cancelable: true })
-    act(() => { editor.dispatchEvent(processKey) })
-    const activeAfterIme = container.querySelector('[data-active="true"]')?.getAttribute('data-index')
-    // Then: Alt+ArrowDown switched highlight without editing draft; IME key neither switched nor got swallowed
+    const activeIndex = view.container.querySelector('[data-active="true"]')?.getAttribute('data-index')
+    const altEnter1 = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', altKey: true, bubbles: true, cancelable: true })
+    act(() => { editor.dispatchEvent(altEnter1) })
+    const afterFirstCount = countDocks(view.container)
+    const altEnter2 = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', altKey: true, bubbles: true, cancelable: true })
+    act(() => { editor.dispatchEvent(altEnter2) })
+    // Then: active moved to index 1 and Alt+Enter sent 运行测试验证 exactly once without reaching a second send
     expect(altDown.defaultPrevented).toBe(true)
-    expect(activeAfterAlt).toBe('1')
-    expect(processKey.defaultPrevented).toBe(false)
-    expect(activeAfterIme).toBe('1')
-    expect(fake.insertCalls).toEqual([])
+    expect(activeIndex).toBe('1')
+    expect(altEnter1.defaultPrevented).toBe(true)
+    expect(afterFirstCount).toBe(0)
+    expect(altEnter2.defaultPrevented).toBe(false)
+    expect(fake.insertCalls).toEqual(['运行测试验证'])
+    expect(fake.submitCalls).toEqual(['运行测试验证'])
     expect(fake.setDraftCalls).toEqual([])
+    // When: suggestions are primed again for turn 2 and user presses Escape
+    const revAfterSend = fake.state.draftRev
+    currentOverrides = { turn: 2, seq: 20, draftRev: revAfterSend }
+    view.render()
+    await primeTurn(controller, fake, { turn: 2, seq: 20, draftRev: revAfterSend })
+    view.render()
+    const beforeEscCount = countDocks(view.container)
+    const esc = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true })
+    act(() => { editor.dispatchEvent(esc) })
+    // Then: Esc consumed once, closed turn 2 menu, and never reached official bubble stop listener or sent draft
+    expect(beforeEscCount).toBe(1)
+    expect(esc.defaultPrevented).toBe(true)
+    expect(officialEscapes).toEqual([])
+    expect(countDocks(view.container)).toBe(0)
+    expect(fake.submitCalls).toEqual(['运行测试验证'])
+  })
+
+  it('user renders nothing when running, draft non-empty, submitting, permission denied or non-liangshen despite stale store', async () => {
+    // Given: pre-populated visible store for turn 1
+    const cases: MountOverrides[] = [
+      { running: true },
+      { draft: '用户已经输入了内容', draftRev: 6 },
+      { phase: 'submitting' },
+      { canPrompt: false },
+      { preset: 'standard' },
+    ]
+    const counts: number[] = []
+    // When: each ineligible render is mounted with store still holding visible turn 1 snapshot
+    for (const entry of cases) {
+      const { controller, fake } = await makeReadyController()
+      await primeTurn(controller, fake, { turn: 1, seq: 10 })
+      const view = mountTurns(() => [makeProps(controller, fake.actions, entry)])
+      counts.push(countDocks(view.container))
+    }
+    // Then: none of the ineligible states shows a candidate menu
+    expect(counts).toEqual([0, 0, 0, 0, 0])
+  })
+
+  it('user component render and observe refuse every non-completed reason and closing-less textless turn without displacing prior reply', async () => {
+    // Given: non-qualifying tail shapes for turn 2 following a valid completed turn 1
+    const badShapes: MountOverrides[] = [
+      { turn: 2, seq: 20, turnEndReason: 'aborted' },
+      { turn: 2, seq: 20, turnEndReason: 'error' },
+      { turn: 2, seq: 20, turnEndReason: 'blocked' },
+      { turn: 2, seq: 20, turnEndReason: 'interrupted' },
+      { turn: 2, seq: 20, turnEndReason: 'max-tokens' },
+      { turn: 2, seq: 20, turnEndReason: '' },
+      { turn: 2, seq: 20, closingNull: true },
+      { turn: 2, seq: 20, closingTextPresent: false },
+      { turn: 2, seq: 20, turnStatus: 'open' },
+    ]
+    const freshResults: Array<{ requests: number; docks: number }> = []
+    // When: each bad shape mounts alone on fresh controllers, then each mounts beside turn 1 that already has candidates
+    for (const shape of badShapes) {
+      const fresh = await makeReadyController()
+      await primeTurn(fresh.controller, fresh.fake, shape)
+      const singleView = mountTurns(() => [makeProps(fresh.controller, fresh.fake.actions, shape)])
+      freshResults.push({ requests: fresh.requests.length, docks: countDocks(singleView.container) })
+    }
+    const pairedTurn1Docks: number[] = []
+    const pairedTurn2Docks: number[] = []
+    const pairedRequests: number[] = []
+    for (const shape of badShapes) {
+      const paired = await makeReadyController()
+      await primeTurn(paired.controller, paired.fake, { turn: 1, seq: 10 })
+      const latestProps = [makeProps(paired.controller, paired.fake.actions, { turn: 1, seq: 10 }), makeProps(paired.controller, paired.fake.actions, shape)]
+      const view = mountTurns(() => latestProps)
+      await act(async () => { await flushMicrotasks() })
+      const wrappers = Array.from(view.container.querySelectorAll('[data-turn-number]'))
+      pairedTurn1Docks.push(wrappers[0]?.querySelectorAll('[data-testid="liangshen-prediction-turn-tail"]').length ?? -1)
+      pairedTurn2Docks.push(wrappers[1]?.querySelectorAll('[data-testid="liangshen-prediction-turn-tail"]').length ?? -1)
+      pairedRequests.push(paired.requests.length)
+    }
+    // Then: none of the bad shapes requests or renders, and each leaves turn 1 suggestions intact with zero extra requests
+    expect(freshResults).toEqual(badShapes.map(() => ({ requests: 0, docks: 0 })))
+    expect(pairedTurn1Docks).toEqual(badShapes.map(() => 1))
+    expect(pairedTurn2Docks).toEqual(badShapes.map(() => 0))
+    expect(pairedRequests).toEqual(badShapes.map(() => 1))
+  })
+
+  it('user modelSelection next switch in follow mode collapses old suggestions and loads new model suggestions for current turn', async () => {
+    // Given: follow-mode turn 1 tail mounted with model A suggestions visible
+    const { controller, fake, requests, box } = await makeReadyController(['模型 A 的建议', '模型 A 备选'])
+    let currentOverrides: MountOverrides = { turn: 1, seq: 10, sessionModel: 'p/model-a' }
+    await primeTurn(controller, fake, currentOverrides)
+    const view = mountTurns(() => [makeProps(controller, fake.actions, currentOverrides)])
+    const initialTexts = Array.from(view.container.querySelectorAll('button[data-dsh-part="prediction-item"]')).map(n => n.textContent)
+    // When: modelSelection.next switches to model B and server returns B suggestions
+    box.candidates = ['模型 B 的建议', '模型 B 备选']
+    currentOverrides = { turn: 1, seq: 10, sessionModel: 'p/model-b' }
+    await act(async () => {
+      view.render()
+      await flushMicrotasks()
+    })
+    // Then: old model A suggestions were replaced by model B suggestions on the same turn and two POSTs ran total
+    expect(initialTexts.some(text => text?.includes('模型 A 的建议'))).toBe(true)
+    expect(requests).toHaveLength(2)
+    expect(countDocks(view.container)).toBe(1)
+    const afterTexts = Array.from(view.container.querySelectorAll('button[data-dsh-part="prediction-item"]')).map(n => n.textContent)
+    expect(afterTexts.some(text => text?.includes('模型 B 的建议'))).toBe(true)
+    expect(afterTexts.some(text => text?.includes('模型 A 的建议'))).toBe(false)
+  })
+
+  it('user window shortcuts ignore input select button anchor other editable menu modal popover and fire only from body or composer', async () => {
+    // Given: visible candidates on turn 1 and a real window capture key listener with default guards
+    const { controller, fake } = await makeReadyController()
+    await primeTurn(controller, fake, { turn: 1, seq: 10 })
+    cleanups.push(defaultAddKeyListener(event => { controller.handleKey(event) }))
+
+    const sandbox = document.createElement('div')
+    document.body.append(sandbox)
+    const makeEl = (tag: string, attrs: Record<string, string> = {}, parent?: HTMLElement): HTMLElement => {
+      const el = document.createElement(tag)
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v)
+      ;(parent ?? sandbox).append(el)
+      return el
+    }
+    const input = makeEl('input', { type: 'text' })
+    const textarea = makeEl('textarea')
+    const select = makeEl('select')
+    makeEl('option', {}, select)
+    const button = makeEl('button')
+    const anchor = makeEl('a', { href: '#x', tabindex: '0' })
+    const otherEditable = makeEl('div', { contenteditable: 'true', tabindex: '0' })
+    const menuItem = makeEl('div', { role: 'menuitem', tabindex: '0' }, makeEl('div', { role: 'menu' }))
+    const modalButton = makeEl('button', { tabindex: '0' }, makeEl('div', { role: 'dialog', 'aria-modal': 'true' }))
+    const popoverChild = makeEl('span', { tabindex: '0' }, makeEl('div', { popover: '' }))
+    const blockedTargets = [input, textarea, select, button, anchor, otherEditable, menuItem, modalButton, popoverChild]
+
+    // When: Alt+Enter, Alt+ArrowDown, and Escape are dispatched from each blocked element with focus
+    const preventedOnBlocked: boolean[] = []
+    for (const el of blockedTargets) {
+      try { (el as HTMLElement).focus() } catch {}
+      for (const init of [
+        { key: 'Enter', code: 'Enter', altKey: true },
+        { key: 'ArrowDown', code: 'ArrowDown', altKey: true },
+        { key: 'Escape', code: 'Escape' },
+      ]) {
+        const event = new KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true })
+        act(() => { el.dispatchEvent(event) })
+        preventedOnBlocked.push(event.defaultPrevented)
+      }
+      // Also direct controller call with empty guards to isolate target guard itself
+      let directPrevented = false
+      controller.handleKey({
+        key: 'Enter', code: 'Enter', target: el, altKey: true, ctrlKey: false, metaKey: false, shiftKey: false,
+        preventDefault() { directPrevented = true }, stopPropagation() {},
+      }, {})
+      preventedOnBlocked.push(directPrevented)
+    }
+    const submitAfterBlocked = fake.submitCalls.length
+    const snapshotVisibleAfterBlocked = controller.getSnapshot().visible
+    const activeIndexAfterBlocked = controller.getSnapshot().activeIndex
+
+    // When: after removing menu/modal/popover fixtures body and composer targets are tested
+    sandbox.remove()
+    ;(document.activeElement as HTMLElement | null)?.blur?.()
+    const allowedBodyArrow = new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', altKey: true, bubbles: true, cancelable: true })
+    act(() => { document.body.dispatchEvent(allowedBodyArrow) })
+    const composer = makeEl('div', { contenteditable: 'true', 'data-composer-input': 'true', role: 'textbox', tabindex: '0' }, document.body)
+    const composerInner = makeEl('span', {}, composer)
+    composerInner.textContent = ''
+    try { composer.focus() } catch {}
+    // IME composing Alt+Enter inside composer passes through without sending
+    const imeAltEnter = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', altKey: true, bubbles: true, cancelable: true })
+    Object.defineProperty(imeAltEnter, 'isComposing', { value: true })
+    act(() => { composer.dispatchEvent(imeAltEnter) })
+    const submitAfterIme = fake.submitCalls.length
+    // Real Alt+Enter on composer sends the switched active index once
+    const composerAltEnter = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', altKey: true, bubbles: true, cancelable: true })
+    act(() => { composerInner.dispatchEvent(composerAltEnter) })
+    // Fresh turn 3 menu then window event while sidebar input is focused must not fire
+    const revNow = fake.state.draftRev
+    await primeTurn(controller, fake, { turn: 3, seq: 30, draftRev: revNow })
+    const sidebarInput = makeEl('input', { type: 'text' }, document.body)
+    sidebarInput.focus()
+    const windowTargetedWhileInputFocused = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', altKey: true, bubbles: true, cancelable: true })
+    act(() => { window.dispatchEvent(windowTargetedWhileInputFocused) })
+    sidebarInput.blur()
+
+    // Then: zero blocked dispatches were prevented or sent; body Alt+Down worked; composer Alt+Enter sent once; window event with input focused passed through
+    expect(preventedOnBlocked).toEqual(blockedTargets.flatMap(() => [false, false, false, false]))
+    expect(submitAfterBlocked).toBe(0)
+    expect(snapshotVisibleAfterBlocked).toBe(true)
+    expect(activeIndexAfterBlocked).toBe(0)
+    expect(allowedBodyArrow.defaultPrevented).toBe(true)
+    expect(imeAltEnter.defaultPrevented).toBe(false)
+    expect(submitAfterIme).toBe(0)
+    expect(composerAltEnter.defaultPrevented).toBe(true)
+    expect(fake.submitCalls).toEqual(['运行测试验证'])
+    expect(fake.insertCalls).toEqual(['运行测试验证'])
+    expect(windowTargetedWhileInputFocused.defaultPrevented).toBe(false)
+    expect(fake.submitCalls).toEqual(['运行测试验证'])
+  })
+
+  it('user clicking candidate button still sends normally even though buttons block keyboard shortcuts', async () => {
+    // Given: visible turn 1 suggestions
+    const { controller, fake } = await makeReadyController()
+    await primeTurn(controller, fake, { turn: 1, seq: 10 })
+    const view = mountTurns(() => [makeProps(controller, fake.actions, { turn: 1, seq: 10 })])
+    const candidate = view.container.querySelector('button[data-dsh-part="prediction-item"]') as HTMLButtonElement
+    // When: candidate button is clicked with real mouse event
+    act(() => { candidate.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })) })
+    // Then: click adopts and submits once via public actions
+    expect(fake.submitCalls).toEqual(['补充单元测试'])
+    expect(fake.insertCalls).toEqual(['补充单元测试'])
+    expect(countDocks(view.container)).toBe(0)
   })
 })

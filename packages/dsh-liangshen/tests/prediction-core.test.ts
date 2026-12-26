@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   PREDICTION_BODY_LIMIT_BYTES,
@@ -5,14 +6,29 @@ import {
   PREDICTION_CONTEXT_MAX_MESSAGES,
   PREDICTION_DEFAULT_CANDIDATES,
   PREDICTION_MAX_ITEM_CHARS,
+  PREDICTION_MAX_OUTPUT_TOKENS,
+  PREDICTION_TIMEOUT_MS,
+  PREDICTION_CLIENT_TIMEOUT_MS,
+  PREDICTION_MODEL_CATALOG_CLIENT_TIMEOUT_MS,
+  PREDICTION_MODEL_CATALOG_TIMEOUT_MS,
+  PREDICTION_MODEL_ID_MAX_CHARS,
+  PREDICTION_MODEL_MAX_LENGTH,
+  PREDICTION_MODEL_PROVIDER_MAX_CHARS,
   PREDICTION_ROUTE_PATH,
   buildPredictionContext,
   buildPredictionPrompt,
   clampCandidateCount,
+  hasAssistantReplyText,
+  hasClosingAssistantText,
+  isCompletedTurnEndReason,
   normalizeCandidates,
   normalizePredictionConfig,
+  normalizePredictionModelOptions,
+  parsePredictionModelCatalogBody,
+  parsePredictionModelRoute,
   parsePredictionRequestBody,
   parsePredictionResponse,
+  readTurnEndReason,
 } from '../src/core/prediction.ts'
 import { en, zh } from '../src/client/locales.ts'
 
@@ -32,11 +48,11 @@ describe('core prediction protocol and parsing', () => {
     // When: limits are normalized independently
     const clampedValues = [-5, 0, 1, 2, 3, 4, Number.NaN, '3', undefined].map(clampCandidateCount)
     // Then: defaults and bounds follow the frozen 1..3 contract with default 3
-    expect(fallback).toEqual({ promptPrediction: false, predictionCandidates: PREDICTION_DEFAULT_CANDIDATES })
-    expect(outOfRangeHigh).toEqual({ promptPrediction: true, predictionCandidates: 3 })
-    expect(outOfRangeLow).toEqual({ promptPrediction: true, predictionCandidates: 1 })
-    expect(fractional).toEqual({ promptPrediction: true, predictionCandidates: 2 })
-    expect(volatile).toEqual({ promptPrediction: true, predictionCandidates: 2 })
+    expect(fallback).toEqual({ promptPrediction: false, predictionCandidates: PREDICTION_DEFAULT_CANDIDATES, predictionModel: '' })
+    expect(outOfRangeHigh).toEqual({ promptPrediction: true, predictionCandidates: 3, predictionModel: '' })
+    expect(outOfRangeLow).toEqual({ promptPrediction: true, predictionCandidates: 1, predictionModel: '' })
+    expect(fractional).toEqual({ promptPrediction: true, predictionCandidates: 2, predictionModel: '' })
+    expect(volatile).toEqual({ promptPrediction: true, predictionCandidates: 2, predictionModel: '' })
     expect(clampedValues).toEqual([1, 1, 1, 2, 3, 3, 3, 3, 3])
   })
 
@@ -168,5 +184,161 @@ describe('core prediction protocol and parsing', () => {
     expect(PREDICTION_CONTEXT_MAX_MESSAGES).toBeLessThanOrEqual(12)
     expect(PREDICTION_CONTEXT_MAX_CHARS).toBeLessThanOrEqual(16_000)
     expect(PREDICTION_ROUTE_PATH).toBe('/liangshen/prediction')
+  })
+
+  it('user normalizes predictionModel strings without turning invalid non-strings or blanks into routes', () => {
+    // Given: plain, volatile, blank, and non-string predictionModel inputs
+    const inputs = [
+      undefined,
+      { predictionModel: '' },
+      { predictionModel: '   ' },
+      { predictionModel: '  openrouter/anthropic/claude-3.5  ' },
+      { predictionModel: { get: () => 'kimi/k3' } },
+      { predictionModel: 42 },
+      { predictionModel: null },
+    ]
+    // When: each configuration is normalized
+    const normalized = inputs.map(input => normalizePredictionConfig(input).predictionModel)
+    // Then: blanks and non-strings become empty follow-session values while strings trim without dropping inner slashes
+    expect(normalized).toEqual(['', '', '', 'openrouter/anthropic/claude-3.5', 'kimi/k3', '', ''])
+  })
+
+  it('user parses provider and model on the first slash only and rejects malformed overrides', () => {
+    // Given: override strings with nested model slashes, surrounding spaces, or broken structure
+    const values = [
+      'openrouter/anthropic/claude-3.5',
+      ' provider/model/sub/id ',
+      '',
+      'no-slash',
+      '/model-only',
+      'provider-only/',
+      'bad provider/model',
+      'provider/bad model',
+      'provider/model\\id',
+      'a'.repeat(400) + '/m',
+      undefined,
+      123,
+    ]
+    // When: parsePredictionModelRoute parses every value
+    const parsed = values.map(value => parsePredictionModelRoute(value))
+    // Then: only well-formed provider/model pairs survive and model keeps later slashes
+    expect(parsed).toEqual([
+      { provider: 'openrouter', model: 'anthropic/claude-3.5' },
+      { provider: 'provider', model: 'model/sub/id' },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ])
+  })
+
+  it('user projects catalog entries to bounded unique provider model label records only', () => {
+    // Given: raw catalog entries carrying duplicate routes, invalid ids, and credential-like extra fields
+    const raw = [
+      { provider: 'deepseek', model: 'deepseek-chat', label: '  DeepSeek   Chat ', apiKey: 'sk-secret-1', baseURL: 'https://secret.local' },
+      { provider: 'deepseek', model: 'deepseek-chat', label: 'Duplicate' },
+      { provider: 'openrouter', model: 'anthropic/claude-3.5', label: '' },
+      { provider: 'bad/provider', model: 'm', label: 'Invalid provider' },
+      { provider: 'ok', model: '', label: 'Empty model' },
+      'not-an-object',
+    ]
+    // When: options are normalized and a catalog body is parsed
+    const options = normalizePredictionModelOptions(raw)
+    const capped = normalizePredictionModelOptions(raw, 1)
+    const parsedBody = parsePredictionModelCatalogBody({ ok: true, models: raw, partial: true })
+    const rejectedBody = [
+      parsePredictionModelCatalogBody(null),
+      parsePredictionModelCatalogBody({ ok: false, error: 'internal_error', models: [] }),
+      parsePredictionModelCatalogBody({ ok: true, models: 'not-array' }),
+    ]
+    // Then: duplicates and invalid entries drop, extra keys are stripped, labels fall back cleanly, and caps hold
+    expect(options).toEqual([
+      { provider: 'deepseek', model: 'deepseek-chat', label: 'DeepSeek Chat' },
+      { provider: 'openrouter', model: 'anthropic/claude-3.5', label: 'anthropic/claude-3.5' },
+    ])
+    expect(capped).toEqual([options[0]])
+    expect(parsedBody).toEqual({ models: options, partial: true })
+    expect(rejectedBody).toEqual([undefined, undefined, undefined])
+    expect(options.every(item => Object.keys(item).sort().join(',') === 'label,model,provider')).toBe(true)
+    expect(JSON.stringify(options).includes('sk-secret-1')).toBe(false)
+  })
+
+  it('user overlay styles clamp candidates to two lines and switch enhancement comparison responsively with scrollable text', () => {
+    // Given: the shipped CSS module sources for prediction and enhancement overlays
+    const predictionCss = readFileSync('src/client/prediction.module.css', 'utf8')
+    const enhancementCss = readFileSync('src/client/enhancement.module.css', 'utf8')
+    // When: layout blocks are inspected
+    const predictionTextBlock = /\.text\s*\{[^}]*\}/.exec(predictionCss)?.[0] ?? ''
+    // Then: candidate text clamps at two lines without single-line nowrap truncation, enhancement uses 1->2 column grid and scrolls text
+    expect(predictionTextBlock).toContain('-webkit-line-clamp: 2')
+    expect(predictionTextBlock).toContain('white-space: normal')
+    expect(predictionTextBlock).not.toContain('white-space: nowrap')
+    expect(enhancementCss).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)/)
+    expect(enhancementCss).toMatch(/@media \(min-width:\s*640px\)[\s\S]*?repeat\(2,\s*minmax\(0,\s*1fr\)\)/)
+    expect(enhancementCss).toMatch(/\.text\s*\{[^}]*max-height:\s*200px[^}]*overflow:\s*auto[^}]*\}/)
+  })
+
+  it('user derives model route max length from provider plus slash plus model caps for 320 and 321 boundaries', () => {
+    // Given: maximum-length provider and model ids and component overflows
+    const providerMax = 'p'.repeat(PREDICTION_MODEL_PROVIDER_MAX_CHARS)
+    const modelMax = 'm'.repeat(PREDICTION_MODEL_ID_MAX_CHARS)
+    const exact321 = providerMax + '/' + modelMax
+    const exact320 = providerMax.slice(0, providerMax.length - 1) + '/' + modelMax
+    const provider121 = 'p'.repeat(PREDICTION_MODEL_PROVIDER_MAX_CHARS + 1) + '/m'
+    const model201 = 'p/' + 'm'.repeat(PREDICTION_MODEL_ID_MAX_CHARS + 1)
+    // When: lengths and route parser run on each value
+    const results = [exact321, exact320, provider121, model201].map(value => ({ len: value.length, route: parsePredictionModelRoute(value) }))
+    // Then: derived cap is 321, 320 and 321 pass, and either component exceeding its own cap fails even under 321 total
+    expect(PREDICTION_MODEL_MAX_LENGTH).toBe(PREDICTION_MODEL_PROVIDER_MAX_CHARS + 1 + PREDICTION_MODEL_ID_MAX_CHARS)
+    expect(PREDICTION_MODEL_MAX_LENGTH).toBe(321)
+    expect(results[0]?.len).toBe(321)
+    expect(results[0]?.route).toEqual({ provider: providerMax, model: modelMax })
+    expect(results[1]?.len).toBe(320)
+    expect(results[1]?.route).toEqual({ provider: providerMax.slice(0, providerMax.length - 1), model: modelMax })
+    expect(results[2]?.route).toBeUndefined()
+    expect(results[3]?.len).toBeLessThan(321)
+    expect(results[3]?.route).toBeUndefined()
+    expect(PREDICTION_MODEL_CATALOG_TIMEOUT_MS).toBeGreaterThan(0)
+    expect(PREDICTION_MODEL_CATALOG_CLIENT_TIMEOUT_MS).toBeGreaterThan(PREDICTION_MODEL_CATALOG_TIMEOUT_MS)
+    expect(PREDICTION_MAX_OUTPUT_TOKENS).toBe(4_096)
+    expect(PREDICTION_TIMEOUT_MS).toBe(60_000)
+    expect(PREDICTION_CLIENT_TIMEOUT_MS).toBe(66_000)
+  })
+
+  it('user classifies completed turn end reasons, closing assistant text and reply context strictly', () => {
+    // Given: every TurnEndReasonMap kind plus malformed shapes and closing payloads
+    const kinds = ['completed', 'aborted', 'error', 'blocked', 'interrupted', 'max-tokens']
+    // When: end reason readers and closing/context predicates run
+    const endReasons = kinds.map(kind => readTurnEndReason({ type: 'turn/end', data: { turn: 1, reason: { kind } } }))
+    const settledFlags = kinds.map(kind => isCompletedTurnEndReason(readTurnEndReason({ type: 'turn/end', data: { reason: { kind } } })))
+    const closingChecks = [
+      hasClosingAssistantText(null),
+      hasClosingAssistantText({}),
+      hasClosingAssistantText({ blocks: [] }),
+      hasClosingAssistantText({ blocks: [{ kind: 'text', text: '   ' }] }),
+      hasClosingAssistantText({ blocks: [{ kind: 'tool-call', text: 'hidden' }] }),
+      hasClosingAssistantText({ blocks: [{ kind: 'text', text: '最终回复' }] }),
+      hasClosingAssistantText({ text: '文本回复' }),
+    ]
+    const contextChecks = [
+      hasAssistantReplyText([]),
+      hasAssistantReplyText([{ role: 'user', text: 'u' }]),
+      hasAssistantReplyText([{ role: 'assistant', text: 'old' }, { role: 'user', text: 'u2' }]),
+      hasAssistantReplyText([{ role: 'user', text: 'u' }, { role: 'assistant', text: 'answer' }]),
+      hasAssistantReplyText([{ role: 'assistant', text: 'only assistant' }]),
+    ]
+    // Then: only completed end reason and non-empty text closing and post-user assistant text qualify
+    expect(endReasons).toEqual(kinds)
+    expect(settledFlags).toEqual([true, false, false, false, false, false])
+    expect(readTurnEndReason({ reason: { kind: 'completed' } })).toBeUndefined()
+    expect(readTurnEndReason(undefined)).toBeUndefined()
+    expect(closingChecks).toEqual([false, false, false, false, false, true, true])
+    expect(contextChecks).toEqual([false, false, false, true, true])
   })
 })

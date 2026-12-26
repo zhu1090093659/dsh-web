@@ -3,14 +3,26 @@ export const PREDICTION_CLIENT_ROUTE = PREDICTION_ROUTE_PATH.slice(1)
 export const PREDICTION_ROUTE_ID = 'liangshen-prediction'
 export const PREDICTION_SLOT_ID = 'liangshen-prediction'
 
+export const PREDICTION_MODEL_ROUTE_PATH = '/liangshen/prediction/models'
+export const PREDICTION_MODEL_CLIENT_ROUTE = PREDICTION_MODEL_ROUTE_PATH.slice(1)
+export const PREDICTION_MODEL_ROUTE_ID = 'liangshen-prediction-models'
+export const PREDICTION_MODEL_PROVIDER_MAX_CHARS = 120
+export const PREDICTION_MODEL_ID_MAX_CHARS = 200
+export const PREDICTION_MODEL_MAX_LENGTH = PREDICTION_MODEL_PROVIDER_MAX_CHARS + 1 + PREDICTION_MODEL_ID_MAX_CHARS
+export const PREDICTION_MODEL_LABEL_MAX_CHARS = 160
+export const PREDICTION_MODEL_CATALOG_MAX_PROVIDERS = 100
+export const PREDICTION_MODEL_CATALOG_MAX_MODELS = 500
+export const PREDICTION_MODEL_CATALOG_TIMEOUT_MS = 10_000
+export const PREDICTION_MODEL_CATALOG_CLIENT_TIMEOUT_MS = 13_000
+
 export const PREDICTION_MIN_CANDIDATES = 1
 export const PREDICTION_DEFAULT_CANDIDATES = 3
 export const PREDICTION_MAX_CANDIDATES = 3
 
 export const PREDICTION_BODY_LIMIT_BYTES = 16 * 1024
-export const PREDICTION_TIMEOUT_MS = 20_000
-export const PREDICTION_CLIENT_TIMEOUT_MS = 26_000
-export const PREDICTION_MAX_OUTPUT_TOKENS = 700
+export const PREDICTION_TIMEOUT_MS = 60_000
+export const PREDICTION_CLIENT_TIMEOUT_MS = 66_000
+export const PREDICTION_MAX_OUTPUT_TOKENS = 4_096
 
 export const PREDICTION_CONTEXT_MAX_MESSAGES = 8
 export const PREDICTION_CONTEXT_MAX_MESSAGE_CHARS = 1_200
@@ -22,6 +34,7 @@ export const PREDICTION_MAX_SESSION_ID_CHARS = 160
 export interface PredictionConfig {
   promptPrediction: boolean
   predictionCandidates: number
+  predictionModel?: string
 }
 
 export type PredictionConfigReader = () => PredictionConfig
@@ -29,6 +42,22 @@ export type PredictionConfigReader = () => PredictionConfig
 export interface ResolvedPredictionConfig {
   readonly promptPrediction: boolean
   readonly predictionCandidates: number
+  readonly predictionModel: string
+}
+
+export interface PredictionModelOption {
+  readonly provider: string
+  readonly model: string
+  readonly label: string
+}
+
+export type PredictionModelCatalogBody =
+  | { readonly ok: true; readonly models: readonly PredictionModelOption[]; readonly partial?: boolean }
+  | { readonly ok: false; readonly error: PredictionErrorCode }
+
+export interface PredictionModelRoute {
+  readonly provider: string
+  readonly model: string
 }
 
 type MaybeVolatile<T> = T | { get(): T }
@@ -46,6 +75,49 @@ function unwrapField<T>(value: MaybeVolatile<T> | undefined, fallback: T): T {
   return value as T
 }
 
+export function isCompletedTurnEndReason(reason: unknown): boolean {
+  return reason === 'completed'
+}
+
+/** Reads SessionEvent<'turn/end'> data.reason.kind without trusting arbitrary shapes. */
+export function readTurnEndReason(turnEnd: unknown): string | undefined {
+  if (turnEnd === null || typeof turnEnd !== 'object') return undefined
+  const data = (turnEnd as { data?: unknown }).data
+  if (data === null || typeof data !== 'object') return undefined
+  const reason = (data as { reason?: unknown }).reason
+  if (reason === null || typeof reason !== 'object') return undefined
+  const kind = (reason as { kind?: unknown }).kind
+  return typeof kind === 'string' ? kind : undefined
+}
+
+/** TurnTailChatData.closing must exist and carry non-empty assistant text. */
+export function hasClosingAssistantText(closing: unknown): boolean {
+  if (closing === null || typeof closing !== 'object' || Array.isArray(closing)) return false
+  const record = closing as { blocks?: unknown; text?: unknown }
+  if (Array.isArray(record.blocks)) {
+    return record.blocks.some((block) => {
+      if (block === null || typeof block !== 'object') return false
+      const b = block as { kind?: unknown; type?: unknown; text?: unknown }
+      const isText = b.kind === 'text' || b.type === 'text'
+      return isText && typeof b.text === 'string' && b.text.trim() !== ''
+    })
+  }
+  return typeof record.text === 'string' && record.text.trim() !== ''
+}
+
+/** Bounded context must still hold non-empty assistant reply text after the last user turn. */
+export function hasAssistantReplyText(items: readonly { role: 'user' | 'assistant'; text: string }[]): boolean {
+  let lastUser = -1
+  for (let i = 0; i < items.length; i += 1) {
+    if (items[i]?.role === 'user') lastUser = i
+  }
+  for (let i = lastUser + 1; i < items.length; i += 1) {
+    const item = items[i]
+    if (item?.role === 'assistant' && item.text.trim() !== '') return true
+  }
+  return false
+}
+
 export function clampCandidateCount(value: unknown): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return PREDICTION_DEFAULT_CANDIDATES
   const integer = Math.trunc(value)
@@ -54,13 +126,87 @@ export function clampCandidateCount(value: unknown): number {
   return integer
 }
 
+function hasRouteSeparatorOrControlChars(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index)
+    if (code <= 32 || code === 127 || code === 92 || code === 160) return true
+  }
+  return false
+}
+
+export function isValidPredictionProviderId(value: unknown): value is string {
+  return typeof value === 'string'
+    && value.length > 0
+    && value.length <= PREDICTION_MODEL_PROVIDER_MAX_CHARS
+    && !value.includes('/')
+    && !hasRouteSeparatorOrControlChars(value)
+}
+
+export function isValidPredictionModelId(value: unknown): value is string {
+  return typeof value === 'string'
+    && value.length > 0
+    && value.length <= PREDICTION_MODEL_ID_MAX_CHARS
+    && !hasRouteSeparatorOrControlChars(value)
+}
+
+/** Non-empty overrides route prediction only; the first slash splits provider from a model id that may itself contain slashes. */
+export function parsePredictionModelRoute(value: unknown): PredictionModelRoute | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  if (trimmed === '' || trimmed.length > PREDICTION_MODEL_MAX_LENGTH) return undefined
+  const slash = trimmed.indexOf('/')
+  if (slash <= 0 || slash >= trimmed.length - 1) return undefined
+  const provider = trimmed.slice(0, slash).trim()
+  const model = trimmed.slice(slash + 1).trim()
+  if (!isValidPredictionProviderId(provider) || !isValidPredictionModelId(model)) return undefined
+  return { provider, model }
+}
+
+/** Projects untrusted entries onto exactly provider/model/label with deduplication and a hard cap. */
+export function normalizePredictionModelOptions(
+  raw: unknown,
+  limit: number = PREDICTION_MODEL_CATALOG_MAX_MODELS,
+): PredictionModelOption[] {
+  const max = typeof limit === 'number' && Number.isFinite(limit) && limit > 0
+    ? Math.min(Math.trunc(limit), PREDICTION_MODEL_CATALOG_MAX_MODELS)
+    : PREDICTION_MODEL_CATALOG_MAX_MODELS
+  if (!Array.isArray(raw)) return []
+  const out: PredictionModelOption[] = []
+  const seen = new Set<string>()
+  for (const entry of raw) {
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) continue
+    const record = entry as Record<string, unknown>
+    if (!isValidPredictionProviderId(record.provider) || !isValidPredictionModelId(record.model)) continue
+    const key = record.provider + '/' + record.model
+    if (seen.has(key)) continue
+    const rawLabel = typeof record.label === 'string' ? record.label.replace(/\s+/g, ' ').trim() : ''
+    const label = (rawLabel === '' ? record.model : rawLabel).slice(0, PREDICTION_MODEL_LABEL_MAX_CHARS)
+    seen.add(key)
+    out.push({ provider: record.provider, model: record.model, label })
+    if (out.length >= max) break
+  }
+  return out
+}
+
+export function parsePredictionModelCatalogBody(raw: unknown): { models: PredictionModelOption[]; partial: boolean } | undefined {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const record = raw as Record<string, unknown>
+  if (record.ok !== true || !Array.isArray(record.models)) return undefined
+  return {
+    models: normalizePredictionModelOptions(record.models),
+    partial: record.partial === true,
+  }
+}
+
 export function normalizePredictionConfig(raw: unknown): ResolvedPredictionConfig {
   const record = raw !== null && typeof raw === 'object' ? raw as Record<string, unknown> : {}
   const promptPrediction = unwrapField(record.promptPrediction as MaybeVolatile<boolean> | undefined, false) === true
   const predictionCandidates = clampCandidateCount(
     unwrapField(record.predictionCandidates as MaybeVolatile<number> | undefined, PREDICTION_DEFAULT_CANDIDATES),
   )
-  return { promptPrediction, predictionCandidates }
+  const rawModel = unwrapField<unknown>(record.predictionModel as MaybeVolatile<unknown> | undefined, '')
+  const predictionModel = typeof rawModel === 'string' ? rawModel.trim() : ''
+  return { promptPrediction, predictionCandidates, predictionModel }
 }
 
 export interface PredictionRequestBody {

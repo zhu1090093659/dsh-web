@@ -3,19 +3,143 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { LIANGSHEN_PRESET_ID } from '../core/lever.ts'
-import { PredictionDock as PredictionDockComponent } from './predictionOverlay.tsx'
+import { PredictionTurnTail as PredictionTurnTailComponent } from './predictionOverlay.tsx'
 import { en, zh, type LiangShenKey } from './locales.ts'
 import {
   PREDICTION_CLIENT_ROUTE,
   PREDICTION_CLIENT_TIMEOUT_MS,
+  PREDICTION_MODEL_CATALOG_CLIENT_TIMEOUT_MS,
+  PREDICTION_MODEL_CLIENT_ROUTE,
   PREDICTION_SLOT_ID,
+  isCompletedTurnEndReason,
   normalizeCandidates,
   normalizePredictionConfig,
+  parsePredictionModelCatalogBody,
   type PredictionConfigReader,
+  type PredictionModelOption,
   type ResolvedPredictionConfig,
 } from '../core/prediction.ts'
+
+export interface PredictionModelCatalogSnapshot {
+  readonly status: 'idle' | 'loading' | 'ready' | 'error'
+  readonly models: readonly PredictionModelOption[]
+  readonly partial: boolean
+}
+
+export interface PredictionModelCatalogStoreOptions {
+  readonly fetchImpl?: typeof fetch
+  readonly timeoutMs?: number
+}
+
+/** Rejects on abort even when the underlying promise never settles; no unhandled rejections. */
+function raceWithAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let done = false
+    const onAbort = (): void => {
+      if (done) return
+      done = true
+      reject(new Error('model catalog aborted'))
+    }
+    if (signal.aborted) {
+      onAbort()
+      return
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    work.then(
+      (value) => {
+        if (done) return
+        done = true
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      () => {
+        if (done) return
+        done = true
+        signal.removeEventListener('abort', onAbort)
+        reject(new Error('model catalog request failed'))
+      },
+    )
+  })
+}
+
+/** Browser store for the authenticated, credential-free prediction model catalog with bounded loading. */
+export class PredictionModelCatalogStore {
+  private readonly store: SnapshotStore<PredictionModelCatalogSnapshot> = createSnapshotStore({
+    status: 'idle',
+    models: [],
+    partial: false,
+  })
+  private readonly fetchImpl: typeof fetch
+  private readonly timeoutMs: number
+  private inflight: { controller: AbortController; timer: ReturnType<typeof setTimeout>; promise: Promise<void> } | undefined
+  private requestSeq = 0
+  private closed = false
+
+  constructor(options: PredictionModelCatalogStoreOptions = {}) {
+    this.fetchImpl = options.fetchImpl ?? ((...args: Parameters<typeof fetch>) => globalThis.fetch(...args))
+    this.timeoutMs = options.timeoutMs !== undefined && options.timeoutMs > 0
+      ? options.timeoutMs
+      : PREDICTION_MODEL_CATALOG_CLIENT_TIMEOUT_MS
+  }
+
+  getSnapshot = (): PredictionModelCatalogSnapshot => this.store.getSnapshot()
+
+  subscribe = (listener: () => void): (() => void) => {
+    if (this.getSnapshot().status === 'idle') void this.load()
+    return this.store.subscribe(listener)
+  }
+
+  load(): Promise<void> {
+    if (this.closed) return Promise.resolve()
+    if (this.inflight !== undefined) return this.inflight.promise
+    const controller = new AbortController()
+    const requestId = ++this.requestSeq
+    const previous = this.store.getSnapshot()
+    this.store.set({ status: 'loading', models: previous.models, partial: previous.partial })
+    const timer = setTimeout(() => { controller.abort() }, this.timeoutMs)
+
+    const promise = (async () => {
+      try {
+        const response = await raceWithAbort(this.fetchImpl(PREDICTION_MODEL_CLIENT_ROUTE, {
+          method: 'GET',
+          credentials: 'same-origin',
+          headers: { accept: 'application/json' },
+          signal: controller.signal,
+        }), controller.signal)
+        if (!response.ok) throw new Error('model catalog HTTP failure')
+        const payload: unknown = await raceWithAbort(response.json(), controller.signal)
+        const parsed = parsePredictionModelCatalogBody(payload)
+        if (parsed === undefined) throw new Error('model catalog payload invalid')
+        if (this.closed || controller.signal.aborted || requestId !== this.requestSeq) return
+        this.store.set({ status: 'ready', models: parsed.models, partial: parsed.partial })
+      } catch {
+        if (this.closed || requestId !== this.requestSeq) return
+        const current = this.store.getSnapshot()
+        this.store.set({ status: 'error', models: current.models, partial: current.partial })
+      } finally {
+        clearTimeout(timer)
+        if (this.inflight?.controller === controller) this.inflight = undefined
+      }
+    })()
+    this.inflight = { controller, timer, promise }
+    return promise
+  }
+
+  dispose(): void {
+    if (this.closed) return
+    this.closed = true
+    this.requestSeq += 1
+    const inflight = this.inflight
+    this.inflight = undefined
+    if (inflight !== undefined) {
+      clearTimeout(inflight.timer)
+      inflight.controller.abort()
+    }
+  }
+}
 
 export type PredictionLocaleKey = Extract<LiangShenKey, `prediction.${string}`>
 
@@ -30,6 +154,7 @@ export interface TokenSpanLike {
 export interface PredictionInputActionsLike {
   captureInsertion(): TokenSpanLike
   insertText(text: string, span: TokenSpanLike): boolean
+  submit?(): void
 }
 
 export interface PredictionInputFacts {
@@ -44,6 +169,12 @@ export interface PredictionInputFacts {
   readonly draft: string
   readonly draftRev: number
   readonly phase: string
+  readonly turn: number
+  readonly seq: number
+  readonly turnClosed: boolean
+  readonly turnEndReason?: string
+  readonly closingTextPresent?: boolean
+  readonly sessionModel?: string
 }
 
 export function isReadOnlySession(facts: Pick<PredictionInputFacts, 'subagentMode' | 'canPrompt'>): boolean {
@@ -51,11 +182,21 @@ export function isReadOnlySession(facts: Pick<PredictionInputFacts, 'subagentMod
   return facts.subagentMode !== null && facts.subagentMode !== 'continuable'
 }
 
-export function isPromptableNow(facts: PredictionInputFacts): boolean {
+/** Session-level prompt readiness shared by every turn tail in the same session. */
+export function isDraftPromptable(facts: PredictionInputFacts): boolean {
   if (facts.running || facts.removed || facts.blank || facts.awaitingFirstTurn) return false
   if (isReadOnlySession(facts)) return false
   if (facts.draft !== '' || facts.phase !== 'plain') return false
   return true
+}
+
+/** Only a genuinely completed reply (completed turn/end reason + non-empty closing assistant text) qualifies. */
+export function isCompletedReplyTail(facts: PredictionInputFacts): boolean {
+  return facts.turnClosed && isCompletedTurnEndReason(facts.turnEndReason) && facts.closingTextPresent === true
+}
+
+export function isPromptableNow(facts: PredictionInputFacts): boolean {
+  return isDraftPromptable(facts) && isCompletedReplyTail(facts)
 }
 
 export interface PredictionSnapshot {
@@ -64,6 +205,10 @@ export interface PredictionSnapshot {
   readonly activeIndex: number
   readonly visible: boolean
   readonly draftRev: number
+  readonly turn: number
+  readonly seq: number
+  readonly generation: number
+  readonly signature: string
 }
 
 const EMPTY_SNAPSHOT: PredictionSnapshot = {
@@ -72,11 +217,21 @@ const EMPTY_SNAPSHOT: PredictionSnapshot = {
   activeIndex: 0,
   visible: false,
   draftRev: -1,
+  turn: -1,
+  seq: -1,
+  generation: -1,
+  signature: '',
+}
+
+export interface PredictionTurnRef {
+  readonly turn: number
+  readonly seq: number
 }
 
 export interface PredictionKeyEvent {
   readonly key: string
   readonly code?: string
+  readonly target?: EventTarget | null
   readonly altKey: boolean
   readonly ctrlKey: boolean
   readonly metaKey: boolean
@@ -99,9 +254,9 @@ export interface PredictionClientFace {
   getLocaleId(): string
   subscribeLocale(listener: () => void): () => void
   canPredict(sessionId: string, agentPreset?: string | null): boolean
-  observe(facts: PredictionInputFacts, actions: PredictionInputActionsLike): void
-  detach(sessionId: string): void
-  adopt(index?: number): boolean
+  observe(facts: PredictionInputFacts, actions: PredictionInputActionsLike, observerId?: string): void
+  detach(sessionId?: string, observerId?: string): void
+  adopt(index?: number, expected?: PredictionTurnRef): boolean
   dismiss(): boolean
   selectRelative(delta: number): void
   selectIndex(index: number): void
@@ -115,15 +270,22 @@ interface InflightRequest {
   readonly requestId: number
   readonly generation: number
   readonly draftRev: number
+  readonly turn: number
+  readonly seq: number
+  readonly signature: string
 }
 
 interface SessionTrack {
   readonly sessionId: string
-  wasRunning: boolean
-  turnToken: number
+  latestTurn: number | undefined
+  latestTurnSeq: number | undefined
+  anchorReady: boolean
+  sessionModel: string
   generation: number
-  collapsedTurn: number | undefined
-  requestedTurn: number | undefined
+  lastRequestedSignature: string | undefined
+  dismissedSignature: string | undefined
+  sending: boolean
+  readonly observers: Set<string>
   inflight: InflightRequest | undefined
   actions: PredictionInputActionsLike
   latest: PredictionInputFacts
@@ -171,10 +333,47 @@ function readService<T>(ctx: Context, name: string): T | undefined {
   }
 }
 
+const BLOCKED_TARGET_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'A', 'OPTION', 'DIALOG'])
+const BLOCKED_TARGET_ROLES = new Set(['menu', 'menuitem', 'listbox', 'option', 'dialog', 'alertdialog', 'combobox'])
+
+function elementTreeAllowsPredictionKey(element: unknown): boolean {
+  if (element === null || element === undefined || typeof element !== 'object') return true
+  const candidate = element as Element
+  if (typeof candidate.tagName !== 'string') return true
+  const inComposer = typeof candidate.closest === 'function'
+    ? candidate.closest('[data-composer-input]') !== null
+    : typeof candidate.getAttribute === 'function' && candidate.getAttribute('data-composer-input') !== null
+  let node: Element | null = candidate
+  for (let depth = 0; node !== null && depth < 64; depth += 1) {
+    const tag = typeof node.tagName === 'string' ? node.tagName.toUpperCase() : ''
+    if (tag === 'BODY' || tag === 'HTML') return true
+    if (BLOCKED_TARGET_TAGS.has(tag)) return false
+    const currentNode = node
+    const getAttr = (name: string): string | null => typeof currentNode.getAttribute === 'function' ? currentNode.getAttribute(name) : null
+    const contentEditable = getAttr('contenteditable')
+    if (contentEditable !== null && contentEditable !== 'false' && !inComposer) return false
+    const role = getAttr('role')
+    if (role !== null && BLOCKED_TARGET_ROLES.has(role)) return false
+    if (getAttr('aria-modal') === 'true' || getAttr('popover') !== null || getAttr('data-menu-popup') !== null) return false
+    node = node.parentElement ?? null
+  }
+  return true
+}
+
+/** Allows body / no interactive focus or the current composer editor only; both target and activeElement must pass. */
+export function isPredictionShortcutTargetAllowed(target?: unknown, activeElement?: unknown): boolean {
+  const active = activeElement !== undefined
+    ? activeElement
+    : (typeof document !== 'undefined' ? document.activeElement : undefined)
+  return elementTreeAllowsPredictionKey(target) && elementTreeAllowsPredictionKey(active)
+}
+
 export function defaultKeyGuards(): PredictionKeyGuards {
   if (typeof document === 'undefined') return {}
   try {
-    const menuOpen = document.querySelector(
+    let popoverOpen = false
+    try { popoverOpen = document.querySelector('[popover]:popover-open') !== null } catch { popoverOpen = false }
+    const menuOpen = popoverOpen || document.querySelector(
       '[data-menu-popup], [role="menu"], [contenteditable="true"][aria-expanded="true"]',
     ) !== null
     const modalOpen = document.querySelector(
@@ -284,6 +483,10 @@ export class PredictionClientController {
       && current.visible === snapshot.visible
       && current.activeIndex === snapshot.activeIndex
       && current.draftRev === snapshot.draftRev
+      && current.turn === snapshot.turn
+      && current.seq === snapshot.seq
+      && current.generation === snapshot.generation
+      && current.signature === snapshot.signature
       && current.candidates.length === snapshot.candidates.length
       && current.candidates.every((item, index) => item === snapshot.candidates[index])
     ) {
@@ -307,27 +510,41 @@ export class PredictionClientController {
     }
   }
 
-  private trackFor(facts: PredictionInputFacts, actions: PredictionInputActionsLike): SessionTrack {
-    const existing = this.tracks.get(facts.sessionId)
-    if (existing !== undefined) return existing
-    const track: SessionTrack = {
-      sessionId: facts.sessionId,
-      wasRunning: facts.running,
-      turnToken: facts.running ? 1 : 0,
-      generation: 0,
-      collapsedTurn: undefined,
-      requestedTurn: undefined,
-      inflight: undefined,
-      actions,
-      latest: facts,
-    }
-    this.tracks.set(facts.sessionId, track)
-    if (this.tracks.size > 64) {
-      for (const key of this.tracks.keys()) {
-        if (this.tracks.size <= 64) break
-        if (key !== facts.sessionId) this.tracks.delete(key)
+  private trackFor(facts: PredictionInputFacts, actions: PredictionInputActionsLike, observerId?: string): SessionTrack {
+    let track = this.tracks.get(facts.sessionId)
+    if (track === undefined) {
+      track = {
+        sessionId: facts.sessionId,
+        latestTurn: undefined,
+        latestTurnSeq: undefined,
+        anchorReady: false,
+        sessionModel: facts.sessionModel ?? '',
+        generation: 0,
+        lastRequestedSignature: undefined,
+        dismissedSignature: undefined,
+        sending: false,
+        observers: new Set(),
+        inflight: undefined,
+        actions,
+        latest: facts,
+      }
+      this.tracks.set(facts.sessionId, track)
+      if (this.tracks.size > 64) {
+        for (const key of this.tracks.keys()) {
+          if (this.tracks.size <= 64) break
+          if (key === facts.sessionId) continue
+          const evicted = this.tracks.get(key)
+          if (evicted !== undefined) {
+            evicted.generation += 1
+            this.abortInflight(evicted)
+          }
+          this.tracks.delete(key)
+        }
       }
     }
+    track.actions = actions
+    track.latest = facts
+    track.observers.add(observerId ?? 'default')
     return track
   }
 
@@ -339,74 +556,101 @@ export class PredictionClientController {
     inflight.controller.abort()
   }
 
-  observe(facts: PredictionInputFacts, actions: PredictionInputActionsLike): void {
+  private anchorSignature(track: SessionTrack, config: ResolvedPredictionConfig): string {
+    if (track.latestTurn === undefined || track.latestTurnSeq === undefined) return ''
+    const route = config.predictionModel !== '' ? config.predictionModel : track.sessionModel
+    return [config.promptPrediction ? '1' : '0', String(config.predictionCandidates), route, String(track.latestTurn), String(track.latestTurnSeq)].join('|')
+  }
+
+  observe(facts: PredictionInputFacts, actions: PredictionInputActionsLike, observerId?: string): void {
     if (this.closed || typeof facts.sessionId !== 'string' || facts.sessionId === '') return
-    const track = this.trackFor(facts, actions)
-    track.actions = actions
-    track.latest = facts
-
-    const config = this.safeConfig()
-    if (!config.promptPrediction || !this.canPredict(facts.sessionId, facts.agentPreset)) {
-      this.abortInflight(track)
-      track.generation += 1
-      track.wasRunning = facts.running
-      this.publish(EMPTY_SNAPSHOT)
-      return
+    const track = this.trackFor(facts, actions, observerId)
+    if (facts.sessionModel !== undefined) track.sessionModel = facts.sessionModel
+    if (isCompletedReplyTail(facts) && (track.latestTurn === undefined || facts.turn >= track.latestTurn)) {
+      track.latestTurn = facts.turn
+      track.latestTurnSeq = facts.seq
+      track.anchorReady = true
     }
+    this.evaluateTrack(track, this.safeConfig())
+  }
 
-    if (facts.running) {
-      if (!track.wasRunning) {
-        track.turnToken += 1
-        track.generation += 1
-        this.abortInflight(track)
-      }
-      track.wasRunning = true
+  private evaluateTrack(track: SessionTrack, config: ResolvedPredictionConfig): void {
+    if (!config.promptPrediction || !this.canPredict(track.sessionId, track.latest.agentPreset)) {
+      track.generation += 1
+      this.abortInflight(track)
+      track.lastRequestedSignature = undefined
       this.hideFor(track.sessionId)
       return
     }
 
-    const promptable = isPromptableNow(facts)
-    if (track.inflight !== undefined && (!promptable || facts.draftRev !== track.inflight.draftRev)) {
+    const draftReady = isDraftPromptable(track.latest)
+    const signature = this.anchorSignature(track, config)
+    if (track.inflight !== undefined && (
+      !draftReady
+      || signature === ''
+      || track.inflight.signature !== signature
+      || track.inflight.draftRev !== track.latest.draftRev
+    )) {
       track.generation += 1
       this.abortInflight(track)
     }
-    if (this.store.getSnapshot().sessionId === track.sessionId) {
-      if (!promptable || facts.draftRev !== this.store.getSnapshot().draftRev || track.collapsedTurn === track.turnToken) {
-        this.hideFor(track.sessionId)
-      }
+
+    const visible = this.store.getSnapshot()
+    if (visible.sessionId === track.sessionId && (
+      !draftReady
+      || signature === ''
+      || visible.signature !== signature
+      || visible.draftRev !== track.latest.draftRev
+    )) {
+      this.hideFor(track.sessionId)
     }
 
-    const justSettled = track.wasRunning && !facts.running
-    track.wasRunning = false
-    if (!justSettled || !promptable) return
-    if (track.collapsedTurn === track.turnToken || track.requestedTurn === track.turnToken) return
+    if (!draftReady || !track.anchorReady || signature === '') return
+    if (track.lastRequestedSignature === signature || track.dismissedSignature === signature) return
+    const current = this.store.getSnapshot()
+    if (current.sessionId === track.sessionId && current.visible && current.signature === signature) return
 
     let span: TokenSpanLike
     try {
-      span = actions.captureInsertion()
+      span = track.actions.captureInsertion()
     } catch {
       return
     }
-    track.requestedTurn = track.turnToken
-    this.startRequest(track, span.draftRev, config.predictionCandidates)
+    if (span.draftRev !== track.latest.draftRev) return
+    track.lastRequestedSignature = signature
+    this.startRequest(track, span.draftRev, config.predictionCandidates, track.latestTurn as number, track.latestTurnSeq as number, signature)
   }
 
-  detach(sessionId: string): void {
+  detach(sessionId?: string, observerId?: string): void {
+    if (sessionId === undefined) {
+      for (const track of this.tracks.values()) {
+        track.generation += 1
+        this.abortInflight(track)
+      }
+      this.tracks.clear()
+      this.publish(EMPTY_SNAPSHOT)
+      return
+    }
     const track = this.tracks.get(sessionId)
     if (track === undefined) return
+    if (observerId !== undefined) {
+      track.observers.delete(observerId)
+      if (track.observers.size > 0) return
+    }
     track.generation += 1
     this.abortInflight(track)
+    this.tracks.delete(sessionId)
     this.hideFor(sessionId)
   }
 
-  private startRequest(track: SessionTrack, draftRev: number, limit: number): void {
+  private startRequest(track: SessionTrack, draftRev: number, limit: number, turn: number, seq: number, signature: string): void {
     this.abortInflight(track)
     track.generation += 1
     const generation = track.generation
     const controller = new AbortController()
     const requestId = ++this.requestSeq
     const timer = setTimeout(() => { controller.abort() }, this.timeoutMs)
-    track.inflight = { controller, timer, requestId, generation, draftRev }
+    track.inflight = { controller, timer, requestId, generation, draftRev, turn, seq, signature }
 
     const body = JSON.stringify({ sessionId: track.sessionId, draftRev, limit })
     const work = async (): Promise<void> => {
@@ -425,7 +669,7 @@ export class PredictionClientController {
           && (payload as { ok?: unknown }).ok === true
           ? normalizeCandidates((payload as { candidates?: unknown }).candidates, limit)
           : []
-        this.applyResponse(track, generation, requestId, draftRev, candidates)
+        this.applyResponse(track, generation, requestId, draftRev, turn, seq, signature, candidates)
       } catch {
       } finally {
         clearTimeout(timer)
@@ -440,14 +684,19 @@ export class PredictionClientController {
     generation: number,
     requestId: number,
     draftRev: number,
+    turn: number,
+    seq: number,
+    signature: string,
     candidates: readonly string[],
   ): void {
     if (this.closed || track.generation !== generation) return
-    if (!this.safeConfig().promptPrediction || !this.canPredict(track.sessionId, track.latest.agentPreset)) return
+    const configNow = this.safeConfig()
+    if (!configNow.promptPrediction || !this.canPredict(track.sessionId, track.latest.agentPreset)) return
     if (track.inflight?.requestId !== requestId) return
     if (candidates.length === 0) return
-    if (!isPromptableNow(track.latest)) return
-    if (track.latest.draftRev !== draftRev || track.collapsedTurn === track.turnToken) return
+    if (track.latestTurn !== turn || track.latestTurnSeq !== seq) return
+    if (this.anchorSignature(track, configNow) !== signature) return
+    if (!isDraftPromptable(track.latest) || track.latest.draftRev !== draftRev) return
     try {
       if (track.actions.captureInsertion().draftRev !== draftRev) return
     } catch {
@@ -459,6 +708,10 @@ export class PredictionClientController {
       activeIndex: 0,
       visible: true,
       draftRev,
+      turn,
+      seq,
+      generation: track.generation,
+      signature,
     })
   }
 
@@ -466,7 +719,10 @@ export class PredictionClientController {
     const current = this.store.getSnapshot()
     if (!current.visible || current.sessionId === undefined) return false
     const track = this.tracks.get(current.sessionId)
-    if (track !== undefined) track.collapsedTurn = track.turnToken
+    if (track !== undefined) {
+      track.dismissedSignature = current.signature
+      track.generation += 1
+    }
     this.publish(EMPTY_SNAPSHOT)
     return true
   }
@@ -485,52 +741,77 @@ export class PredictionClientController {
     this.publish({ ...current, activeIndex: index })
   }
 
-  adopt(index?: number): boolean {
-    if (!this.safeConfig().promptPrediction) {
+  /** Explicit activation inserts through revision-guarded InputActions and submits once; never auto-sends on arrival. */
+  adopt(index?: number, expected?: PredictionTurnRef): boolean {
+    if (this.closed || !this.safeConfig().promptPrediction) {
       this.publish(EMPTY_SNAPSHOT)
       return false
     }
     const current = this.store.getSnapshot()
     if (!current.visible || current.sessionId === undefined || current.candidates.length === 0) return false
     const track = this.tracks.get(current.sessionId)
-    if (!this.canPredict(current.sessionId, track?.latest.agentPreset)) {
-      this.hideFor(current.sessionId)
-      return false
-    }
+    if (track === undefined || track.sending) return false
+
     const target = index ?? current.activeIndex
     if (target < 0 || target >= current.candidates.length) return false
-    if (track === undefined) return false
-    if (!isPromptableNow(track.latest) || track.latest.draftRev !== current.draftRev) {
+    if (expected !== undefined && (expected.turn !== current.turn || expected.seq !== current.seq)) return false
+
+    const valid = this.canPredict(current.sessionId, track.latest.agentPreset)
+      && track.latestTurn === current.turn
+      && track.latestTurnSeq === current.seq
+      && track.dismissedSignature !== current.signature
+      && current.signature !== ''
+      && this.anchorSignature(track, this.safeConfig()) === current.signature
+      && current.generation === track.generation
+      && isDraftPromptable(track.latest)
+      && track.latest.draftRev === current.draftRev
+      && typeof track.actions.submit === 'function'
+    if (!valid) {
       this.hideFor(current.sessionId)
       return false
     }
 
-    const text = current.candidates[target]
-    if (text === undefined) return false
-    let applied = false
+    let span: TokenSpanLike
     try {
-      const span = track.actions.captureInsertion()
-      if (span.draftRev !== current.draftRev || !isPromptableNow(track.latest)) {
-        this.hideFor(current.sessionId)
-        return false
-      }
-      applied = track.actions.insertText(text, { start: span.start, end: span.end, draftRev: span.draftRev }) === true
+      span = track.actions.captureInsertion()
     } catch {
-      applied = false
-    }
-    if (!applied) {
       this.hideFor(current.sessionId)
       return false
     }
-    track.collapsedTurn = track.turnToken
-    track.requestedTurn = track.turnToken
-    this.publish(EMPTY_SNAPSHOT)
-    return true
+    if (span.draftRev !== current.draftRev) {
+      this.hideFor(current.sessionId)
+      return false
+    }
+    const text = current.candidates[target]
+    if (typeof text !== 'string' || text === '') {
+      this.hideFor(current.sessionId)
+      return false
+    }
+
+    track.sending = true
+    try {
+      const applied = track.actions.insertText(text, { start: span.start, end: span.end, draftRev: span.draftRev }) === true
+      if (!applied) {
+        this.hideFor(current.sessionId)
+        return false
+      }
+      track.dismissedSignature = current.signature
+      track.generation += 1
+      this.publish(EMPTY_SNAPSHOT)
+      track.actions.submit?.()
+      return true
+    } catch {
+      this.hideFor(current.sessionId)
+      return false
+    } finally {
+      track.sending = false
+    }
   }
 
   handleKey(event: PredictionKeyEvent, guards?: PredictionKeyGuards): boolean {
     if (this.closed) return false
     if (event.isComposing === true || event.keyCode === 229 || event.key === 'Process') return false
+    if (!isPredictionShortcutTargetAllowed(event.target)) return false
     const merged = guards ?? this.keyGuards()
     if (merged.menuOpen === true || merged.modalOpen === true) return false
 
@@ -572,22 +853,8 @@ export class PredictionClientController {
   refreshConfig(): void {
     if (this.closed) return
     const config = this.safeConfig()
-    if (!config.promptPrediction) {
-      for (const track of this.tracks.values()) {
-        track.generation += 1
-        this.abortInflight(track)
-      }
-      this.publish(EMPTY_SNAPSHOT)
-      return
-    }
-    const current = this.store.getSnapshot()
-    if (current.visible && current.candidates.length > config.predictionCandidates) {
-      const candidates = current.candidates.slice(0, config.predictionCandidates)
-      this.publish({
-        ...current,
-        candidates,
-        activeIndex: Math.min(current.activeIndex, Math.max(0, candidates.length - 1)),
-      })
+    for (const track of this.tracks.values()) {
+      this.evaluateTrack(track, config)
     }
   }
 
@@ -626,14 +893,14 @@ export function installPredictionClient(
     const slots = readService<SlotsServiceLike>(ctx, 'slots')
     if (slots !== undefined && typeof slots.inject === 'function' && typeof slots.register === 'function') {
       try {
-        const off = slots.inject('conversation.input.dock', () => {
+        const off = slots.inject('conversation.chat.turnTail', () => {
           try {
             const unregister = slots.register({
-              name: 'conversation.input.dock',
+              name: 'conversation.chat.turnTail',
               id: PREDICTION_SLOT_ID,
               order: 30,
               inject: () => ({ prediction: controller.face() }),
-            }, PredictionDockComponent)
+            }, PredictionTurnTailComponent)
             return () => { unregister() }
           } catch {
             return () => {}
@@ -686,4 +953,4 @@ export function installPredictionClient(
   return controller
 }
 
-export { PredictionDock } from './predictionOverlay.tsx'
+export { PredictionTurnTail } from './predictionOverlay.tsx'

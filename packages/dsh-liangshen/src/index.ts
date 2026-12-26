@@ -52,6 +52,7 @@ export interface Config {
   promptPrediction?: ConfigField<boolean>
   promptEnhancement?: ConfigField<boolean>
   predictionCandidates?: ConfigField<number>
+  predictionModel?: ConfigField<string>
 }
 
 export const Config = z.object({
@@ -69,6 +70,7 @@ export const Config = z.object({
   promptPrediction: z.boolean().default(false).volatile(),
   promptEnhancement: z.boolean().default(false).volatile(),
   predictionCandidates: z.number().step(1).min(1).max(3).default(3).volatile(),
+  predictionModel: z.string().default('').volatile(),
 })
 
 export interface ResolvedConfig {
@@ -83,6 +85,7 @@ export interface ResolvedConfig {
   promptPrediction: boolean
   promptEnhancement: boolean
   predictionCandidates: number
+  predictionModel: string
 }
 
 export interface LiangShenWorkflowService {
@@ -101,6 +104,7 @@ export const DEFAULT_CONFIG: ResolvedConfig = {
   promptPrediction: false,
   promptEnhancement: false,
   predictionCandidates: 3,
+  predictionModel: '',
 }
 
 /** Read volatile references through `get()`; plain values pass through. */
@@ -114,6 +118,11 @@ function readField<T>(field: ConfigField<T>, fallback: T): T {
 function readPredictionCandidates(field: ConfigField<number>): number {
   const value = readField(field, DEFAULT_CONFIG.predictionCandidates)
   return Number.isInteger(value) && value >= 1 && value <= 3 ? value : DEFAULT_CONFIG.predictionCandidates
+}
+
+function readPredictionModel(field: ConfigField<string>): string {
+  const value = readField(field, DEFAULT_CONFIG.predictionModel)
+  return typeof value === 'string' ? value.trim() : ''
 }
 
 export function resolveConfig(config?: Config): ResolvedConfig {
@@ -130,6 +139,7 @@ export function resolveConfig(config?: Config): ResolvedConfig {
     promptPrediction: readField(config?.promptPrediction, DEFAULT_CONFIG.promptPrediction),
     promptEnhancement: readField(config?.promptEnhancement, DEFAULT_CONFIG.promptEnhancement),
     predictionCandidates: readPredictionCandidates(config?.predictionCandidates),
+    predictionModel: readPredictionModel(config?.predictionModel),
   }
 }
 

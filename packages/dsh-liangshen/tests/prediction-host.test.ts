@@ -8,11 +8,19 @@ import {
   PREDICTION_BODY_LIMIT_BYTES,
   PREDICTION_CONTEXT_MAX_MESSAGES,
   PREDICTION_MAX_OUTPUT_TOKENS,
+  PREDICTION_TIMEOUT_MS,
+  PREDICTION_MODEL_CATALOG_MAX_MODELS,
+  PREDICTION_MODEL_ROUTE_PATH,
   PREDICTION_ROUTE_PATH,
   type PredictionConfig,
 } from '../src/core/prediction.ts'
+import { Config, DEFAULT_CONFIG, resolveConfig } from '../src/index.ts'
+import { EnhancementHostController } from '../src/host/enhancement.ts'
+import { LiangShenSettingsCardController, type LiangShenSettings } from '../src/client/LiangShenSettingsCard.tsx'
+import { PredictionModelCatalogStore } from '../src/client/prediction.ts'
 import {
   PredictionHostController,
+  createPredictionModelCatalogRoute,
   createPredictionRoute,
   installPredictionHost,
   type PredictionLlmLike,
@@ -22,23 +30,31 @@ import {
 class FakeSession implements PredictionSessionLike {
   readonly id: string
   seq = 0
-  readonly events: { seq: number; type: string }[] = []
+  readonly events: { seq: number; type: string; data?: unknown }[] = []
   messages: unknown[] = [
     { role: 'user', content: [{ type: 'text', text: '帮我实现一个本地缓存模块' }] },
     { role: 'assistant', content: [{ type: 'text', text: '缓存模块已实现，下一步可以补单元测试。' }] },
   ]
   routeConfig: { provider?: string; model?: string } | undefined = { provider: 'deepseek', model: 'deepseek-chat' }
   header: { agentPreset?: string } = { agentPreset: 'liangshen' }
+  projectionValues: { modelSelection?: unknown } | undefined
 
   constructor(id: string, closedTurn = true) {
     this.id = id
-    this.pushEvent('turn/start')
-    if (closedTurn) this.pushEvent('turn/end')
+    this.pushEvent('turn/start', { turn: 1 })
+    if (closedTurn) this.pushTurnEnd('completed')
   }
 
-  pushEvent(type: string): void {
-    this.events.push({ seq: this.seq, type })
+  pushEvent(type: string, data?: unknown): void {
+    const event: { seq: number; type: string; data?: unknown } = data === undefined
+      ? { seq: this.seq, type }
+      : { seq: this.seq, type, data }
+    this.events.push(event)
     this.seq += 1
+  }
+
+  pushTurnEnd(reasonKind: string): void {
+    this.pushEvent('turn/end', { turn: 1, reason: { kind: reasonKind } })
   }
 
   async readEvents(from = 0, to = this.seq): Promise<readonly { type: string }[]> {
@@ -80,6 +96,20 @@ class FakeLlm implements PredictionLlmLike {
   readonly prepareCalls: { provider: string; model: string; maxTokens?: number; signal?: AbortSignal }[] = []
   readonly streamOptions: GenerateOptions[] = []
   prepareError: unknown
+  providersValue: unknown = []
+  providersError: unknown
+  modelsValue: Record<string, unknown> = {}
+  modelsErrorFor: ReadonlySet<string> = new Set()
+  modelsHangFor: ReadonlySet<string> = new Set()
+  listProviders(): unknown {
+    if (this.providersError !== undefined) throw this.providersError
+    return this.providersValue
+  }
+  async listModels(provider: string): Promise<unknown> {
+    if (this.modelsErrorFor.has(provider)) throw new Error('listModels failed sk-catalog-secret')
+    if (this.modelsHangFor.has(provider)) return new Promise<unknown>(() => {})
+    return this.modelsValue[provider] ?? []
+  }
   streamFactory: (options: GenerateOptions, index: number) => AsyncIterable<StreamChunk> =
     () => textStream([JSON.stringify({ candidates: ['补充单元测试', '运行测试验证缓存', '检查边界条件'] })])
 
@@ -138,15 +168,23 @@ class FakeResponse extends EventEmitter {
   }
 }
 
-function makeController(sessions: readonly FakeSession[], llm: FakeLlm | undefined, config: Partial<PredictionConfig> = {}, timeoutMs?: number) {
+function makeController(
+  sessions: readonly FakeSession[],
+  llm: FakeLlm | undefined,
+  config: Partial<PredictionConfig> = {},
+  timeoutMs?: number,
+  catalogTimeoutMs?: number,
+) {
   const resolved: PredictionConfig = {
     promptPrediction: config.promptPrediction ?? true,
     predictionCandidates: config.predictionCandidates ?? 3,
+    predictionModel: config.predictionModel ?? '',
   }
   return new PredictionHostController(() => resolved, {
     getSession: id => sessions.find(session => session.id === id),
     getLlm: () => llm,
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    ...(catalogTimeoutMs === undefined ? {} : { catalogTimeoutMs }),
   })
 }
 
@@ -191,8 +229,10 @@ describe('liangshen host prediction module', () => {
     // When: a valid prediction POST arrives
     await route?.handler(pair.reqRaw, pair.resRaw)
     // Then: auth is required, candidates respect config cap, and only provider/model (never credentials) go to llm
-    expect(routes).toHaveLength(1)
+    expect(routes).toHaveLength(2)
     expect(route?.path).toBe(PREDICTION_ROUTE_PATH)
+    expect(routes[1]?.path).toBe(PREDICTION_MODEL_ROUTE_PATH)
+    expect(routes[1]?.auth).toBe('required')
     expect(route?.auth).toBe('required')
     expect(pair.res.statusCode).toBe(200)
     expect(pair.res.headers['cache-control']).toBe('no-store')
@@ -201,6 +241,7 @@ describe('liangshen host prediction module', () => {
     expect(llm.prepareCalls[0]?.provider).toBe('deepseek')
     expect(llm.prepareCalls[0]?.model).toBe('deepseek-chat')
     expect(llm.prepareCalls[0]?.maxTokens).toBe(PREDICTION_MAX_OUTPUT_TOKENS)
+    expect(llm.prepareCalls[0]?.maxTokens).toBe(4_096)
     expect(pair.res.listenerCount('close')).toBe(0)
     expect(pair.req.listenerCount('aborted')).toBe(0)
   })
@@ -324,6 +365,7 @@ describe('liangshen host prediction module', () => {
     expect(call?.provider).toBe('anthropic-main')
     expect(call?.model).toBe('claude-sonnet-current')
     expect(call?.maxTokens).toBe(PREDICTION_MAX_OUTPUT_TOKENS)
+    expect(call?.maxTokens).toBe(4_096)
     expect(call?.signal).toBeInstanceOf(AbortSignal)
     const userMessage = call?.messages[0]
     const userText = Array.isArray(userMessage?.content)
@@ -466,6 +508,523 @@ describe('liangshen host prediction module', () => {
       // Then: the timed-out call degrades to empty and a later call succeeds normally
       expect(timedOut).toEqual([])
       expect(recovered).toEqual(['超时后恢复的建议'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+  it('operator resolves predictionModel schema default, live volatile refs, and string type guard', () => {
+    // Given: default schema output, live volatile string refs, and invalid non-string overrides
+    const parsedDefault = Config({})
+    let current = ' openrouter/org/model-v1 '
+    const config = { predictionModel: { get: () => current } }
+    // When: defaults and live refs resolve
+    const initialDefault = resolveConfig(parsedDefault)
+    const first = resolveConfig(config).predictionModel
+    current = ''
+    const cleared = resolveConfig(config).predictionModel
+    const nonString = resolveConfig({ predictionModel: 42 as never }).predictionModel
+    let schemaRejected = false
+    try { Config({ predictionModel: 42 as never }) } catch { schemaRejected = true }
+    // Then: default is empty follow-session, live refs track commits, non-strings degrade to empty, schema rejects numbers
+    expect(initialDefault).toEqual(DEFAULT_CONFIG)
+    expect(initialDefault.predictionModel).toBe('')
+    expect(typeof (parsedDefault.predictionModel as { get?: unknown })?.get).toBe('function')
+    expect(first).toBe('openrouter/org/model-v1')
+    expect(cleared).toBe('')
+    expect(nonString).toBe('')
+    expect(schemaRejected).toBe(true)
+  })
+
+  it('user prediction override routes prediction to the selected provider model and tracks volatile changes live', async () => {
+    // Given: a LiangShen session on deepseek and a mutable predictionModel setting
+    const session = new FakeSession('s1')
+    const llm = new FakeLlm()
+    let modelSetting = ''
+    const controller = new PredictionHostController(() => ({
+      promptPrediction: true,
+      predictionCandidates: 3,
+      predictionModel: modelSetting,
+    }), { getSession: () => session, getLlm: () => llm })
+    // When: predictions run before override, after override with and without session route, and after clearing override
+    const first = await controller.predict({ sessionId: 's1', draftRev: 0 })
+    modelSetting = 'openrouter/anthropic/claude-3.5'
+    const second = await controller.predict({ sessionId: 's1', draftRev: 0 })
+    session.routeConfig = undefined
+    const third = await controller.predict({ sessionId: 's1', draftRev: 0 })
+    modelSetting = '   '
+    session.routeConfig = { provider: 'kimi', model: 'k3' }
+    const fourth = await controller.predict({ sessionId: 's1', draftRev: 0 })
+    // Then: empty override follows requestHeader, non-empty override routes prediction to explicit provider/model, clear restores session route
+    expect([first.length, second.length, third.length, fourth.length]).toEqual([3, 3, 3, 3])
+    expect(llm.prepareCalls.map(call => call.provider + '/' + call.model)).toEqual([
+      'deepseek/deepseek-chat',
+      'openrouter/anthropic/claude-3.5',
+      'openrouter/anthropic/claude-3.5',
+      'kimi/k3',
+    ])
+    expect(llm.streamOptions.map(call => call.provider + '/' + call.model)).toEqual([
+      'deepseek/deepseek-chat',
+      'openrouter/anthropic/claude-3.5',
+      'openrouter/anthropic/claude-3.5',
+      'kimi/k3',
+    ])
+  })
+
+  it('user malformed or unavailable predictionModel override never reroutes to session model or mutates stored setting', async () => {
+    // Given: a stored malformed override and then an unavailable override whose provider rejects
+    const session = new FakeSession('s1')
+    const llm = new FakeLlm()
+    let stored = 'missing-slash'
+    const controller = new PredictionHostController(() => ({
+      promptPrediction: true,
+      predictionCandidates: 3,
+      predictionModel: stored,
+    }), { getSession: () => session, getLlm: () => llm })
+    // When: prediction runs with malformed value, then with an unresolvable provider route
+    const malformedResult = await controller.predict({ sessionId: 's1', draftRev: 0 })
+    const callsAfterMalformed = llm.prepareCalls.length
+    stored = 'gone-provider/gone/model'
+    llm.prepareError = new Error('401 bad key sk-override-secret')
+    const unavailableResult = await controller.predict({ sessionId: 's1', draftRev: 0 })
+    // Then: both fail closed without touching deepseek session route, and stored text stays untouched
+    expect(malformedResult).toEqual([])
+    expect(callsAfterMalformed).toBe(0)
+    expect(unavailableResult).toEqual([])
+    expect(llm.prepareCalls.map(call => call.provider + '/' + call.model)).toEqual(['gone-provider/gone/model'])
+    expect(llm.streamOptions).toHaveLength(0)
+    expect(stored).toBe('gone-provider/gone/model')
+  })
+
+  it('admin model catalog route requires GET and returns bounded deduplicated credential-free models', async () => {
+    // Given: llm providers and models with duplicates, invalid ids, extra credential fields, and over-cap model counts
+    const manyModels = Array.from({ length: PREDICTION_MODEL_CATALOG_MAX_MODELS + 40 }, (_, index) => ({
+      id: 'model-' + String(index),
+      name: 'Model ' + String(index),
+      baseURL: 'https://internal-endpoint.local',
+      apiKey: 'sk-catalog-secret',
+    }))
+    const llm = new FakeLlm()
+    llm.providersValue = [{ id: 'deepseek' }, { id: 'deepseek' }, { id: 'bad/provider' }, { id: 'openrouter' }, { id: '' }]
+    llm.modelsValue = {
+      deepseek: [
+        { provider: 'deepseek', id: 'deepseek-chat', name: 'DeepSeek Chat', baseURL: 'https://internal-endpoint.local', apiKey: 'sk-catalog-secret' },
+        { provider: 'deepseek', id: 'deepseek-chat', name: 'Duplicate name' },
+        { provider: 'deepseek', id: 'deepseek-reasoner', name: '' },
+      ],
+      openrouter: [
+        { provider: 'openrouter', id: 'anthropic/claude-3.5', name: 'Claude 3.5' },
+        ...manyModels,
+      ],
+    }
+    const controller = makeController([new FakeSession('s1')], llm)
+    const route = createPredictionModelCatalogRoute(controller)
+    const postPair = fakeReqRes({}, { method: 'POST' })
+    // When: POST and GET hit the catalog route
+    await route.handler(postPair.reqRaw, postPair.resRaw)
+    const getPair = fakeReqRes({}, { method: 'GET' })
+    await route.handler(getPair.reqRaw, getPair.resRaw)
+    const body = getPair.res.json() as { ok: boolean; models: Array<Record<string, unknown>>; partial?: boolean }
+    // Then: auth is required, POST is refused, GET is bounded, deduped, safe-shaped, and never leaks credentials
+    expect(route.auth).toBe('required')
+    expect(route.path).toBe(PREDICTION_MODEL_ROUTE_PATH)
+    expect(postPair.res.statusCode).toBe(405)
+    expect(postPair.res.json()).toEqual({ ok: false, error: 'method_not_allowed' })
+    expect(getPair.res.statusCode).toBe(200)
+    expect(getPair.res.headers['cache-control']).toBe('no-store')
+    expect(body.ok).toBe(true)
+    expect(body.partial ?? false).toBe(false)
+    expect(body.models.length).toBeLessThanOrEqual(PREDICTION_MODEL_CATALOG_MAX_MODELS)
+    expect(body.models.filter(item => item.provider === 'deepseek' && item.model === 'deepseek-chat')).toHaveLength(1)
+    expect(body.models.some(item => item.provider === 'openrouter' && item.model === 'anthropic/claude-3.5' && item.label === 'Claude 3.5')).toBe(true)
+    expect(body.models.some(item => item.provider === 'bad/provider')).toBe(false)
+    expect(body.models.every(item => Object.keys(item).sort().join(',') === 'label,model,provider')).toBe(true)
+    expect(getPair.res.bodyText.includes('sk-catalog-secret')).toBe(false)
+    expect(getPair.res.bodyText.includes('internal-endpoint')).toBe(false)
+  })
+
+  it('admin model catalog route handles partial failures, empty catalogs, total failures, and missing llm cleanly', async () => {
+    // Given: partial-failure, empty, all-failing, listProviders-failing, and absent llm setups
+    const partialLlm = new FakeLlm()
+    partialLlm.providersValue = [{ id: 'p1' }, { id: 'p2' }]
+    partialLlm.modelsValue = { p1: [{ provider: 'p1', id: 'm1', name: 'M1' }], p2: [{ provider: 'p2', id: 'm2', name: 'M2' }] }
+    partialLlm.modelsErrorFor = new Set(['p2'])
+    const emptyProvidersLlm = new FakeLlm()
+    const emptyModelsLlm = new FakeLlm()
+    emptyModelsLlm.providersValue = [{ id: 'p1' }, { id: 'p2' }]
+    emptyModelsLlm.modelsValue = { p1: [], p2: [] }
+    const allFailLlm = new FakeLlm()
+    allFailLlm.providersValue = [{ id: 'p1' }, { id: 'p2' }]
+    allFailLlm.modelsErrorFor = new Set(['p1', 'p2'])
+    const providerFailLlm = new FakeLlm()
+    providerFailLlm.providersError = new Error('boom sk-catalog-secret')
+    const runRoute = async (llm: FakeLlm | undefined) => {
+      const route = createPredictionModelCatalogRoute(makeController([new FakeSession('s1')], llm))
+      const pair = fakeReqRes({}, { method: 'GET' })
+      await route.handler(pair.reqRaw, pair.resRaw)
+      return pair.res
+    }
+    // When: each scenario is queried through GET
+    const partialRes = await runRoute(partialLlm)
+    const emptyProvidersRes = await runRoute(emptyProvidersLlm)
+    const emptyModelsRes = await runRoute(emptyModelsLlm)
+    const allFailRes = await runRoute(allFailLlm)
+    const providerFailRes = await runRoute(providerFailLlm)
+    const missingLlmRes = await runRoute(undefined)
+    // Then: partial keeps surviving models with partial flag, empty is ready with empty models, failures are controlled 500s without secrets
+    expect(partialRes.statusCode).toBe(200)
+    expect(partialRes.json()).toEqual({ ok: true, partial: true, models: [{ provider: 'p1', model: 'm1', label: 'M1' }] })
+    expect(emptyProvidersRes.statusCode).toBe(200)
+    expect(emptyProvidersRes.json()).toEqual({ ok: true, models: [] })
+    expect(emptyModelsRes.statusCode).toBe(200)
+    expect(emptyModelsRes.json()).toEqual({ ok: true, models: [] })
+    for (const failed of [allFailRes, providerFailRes, missingLlmRes]) {
+      expect(failed.statusCode).toBe(500)
+      expect(failed.json()).toEqual({ ok: false, error: 'internal_error' })
+      expect(failed.bodyText.includes('sk-catalog-secret')).toBe(false)
+    }
+  })
+
+  it('operator keeps prompt enhancement on the session model route even when predictionModel override is set', async () => {
+    // Given: an enhancement config object that also carries a predictionModel override and a session on deepseek
+    const cfg = { promptEnhancement: true, predictionModel: 'openrouter/anthropic/claude-3.5' }
+    const session = new FakeSession('s1')
+    session.routeConfig = { provider: 'deepseek', model: 'deepseek-chat' }
+    const llm = new FakeLlm()
+    llm.streamFactory = () => textStream(['改写后的完整提示词'])
+    const controller = new EnhancementHostController(() => cfg, {
+      getSession: () => session,
+      getLlm: () => llm,
+    })
+    // When: enhancement runs for the session draft
+    const enhanced = await controller.enhance({ sessionId: 's1', draft: '优化缓存', draftRev: 1 })
+    // Then: enhancement uses the session route and never the prediction-only override
+    expect(enhanced).toBe('改写后的完整提示词')
+    expect(llm.prepareCalls.map(call => call.provider + '/' + call.model)).toEqual(['deepseek/deepseek-chat'])
+    expect(llm.streamOptions.map(call => call.provider + '/' + call.model)).toEqual(['deepseek/deepseek-chat'])
+  })
+
+  it('operator saving predictionModel in settings card immediately changes subsequent host prediction routes without remount', async () => {
+    // Given: a writable config form feeding resolveConfig into a live PredictionHostController and a settings card controller
+    const session = new FakeSession('s1')
+    session.routeConfig = { provider: 'deepseek', model: 'deepseek-chat' }
+    const llm = new FakeLlm()
+    const base: LiangShenSettings = { promptPrediction: true, predictionCandidates: 3, predictionModel: '' }
+    let value: LiangShenSettings = { ...base }
+    let user: LiangShenSettings = {}
+    const listeners = new Set<() => void>()
+    const scope = {
+      getSnapshot: () => ({ status: 'ready', value, base, user, revision: 1, writable: true }),
+      subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+      mutate: async (ops: Array<{ op: 'set' | 'unset', path: string[], value?: unknown }>) => {
+        const nextValue: Record<string, unknown> = { ...value }
+        const nextUser: Record<string, unknown> = { ...user }
+        for (const op of ops) {
+          const key = op.path[0] as keyof LiangShenSettings
+          if (op.op === 'set') { nextValue[key] = op.value; nextUser[key] = op.value }
+          else { nextValue[key] = base[key]; delete nextUser[key] }
+        }
+        value = nextValue as LiangShenSettings
+        user = nextUser as LiangShenSettings
+        for (const listener of listeners) listener()
+        return true
+      },
+    }
+    const catalog = new PredictionModelCatalogStore({ fetchImpl: (() => Promise.reject(new Error('not used'))) as unknown as typeof fetch })
+    const card = new LiangShenSettingsCardController(scope as never, catalog)
+    const host = new PredictionHostController(() => resolveConfig(value), {
+      getSession: () => session,
+      getLlm: () => llm,
+    })
+    const flushForm = async (): Promise<void> => {
+      for (let i = 0; i < 40; i += 1) await Promise.resolve()
+    }
+    try {
+      const face = card.inject()
+      // When: operator picks a catalog route, predicts, then resets back to follow-session and predicts again
+      face.edit('predictionModel', 'openrouter/anthropic/claude-3.5')
+      await flushForm()
+      const overriddenResult = await host.predict({ sessionId: 's1', draftRev: 0 })
+      face.edit('predictionModel', '')
+      await flushForm()
+      const followResult = await host.predict({ sessionId: 's1', draftRev: 0 })
+      // Then: same host instance routed override immediately after pick and returned to session model after clearing
+      expect(overriddenResult.length).toBe(3)
+      expect(followResult.length).toBe(3)
+      expect(llm.prepareCalls.map(call => call.provider + '/' + call.model)).toEqual([
+        'openrouter/anthropic/claude-3.5',
+        'deepseek/deepseek-chat',
+      ])
+      expect(Object.hasOwn(user, 'predictionModel')).toBe(false)
+    } finally {
+      host.dispose()
+      card.dispose()
+    }
+  })
+
+  it('operator follows live model current then modelSelection next then requestHeader in follow-session mode', async () => {
+    // Given: a session with stale requestHeader deepseek/deepseek-chat, a modelSelection next route, and a live Agent route
+    const session = new FakeSession('s1')
+    session.routeConfig = { provider: 'deepseek', model: 'stale-header-model' }
+    session.projectionValues = { modelSelection: { lastUsed: { provider: 'p', model: 'last' }, next: { provider: 'next-p', model: 'next-m' } } }
+    const llm = new FakeLlm()
+    let liveCurrent: { provider: string; model: string } | undefined = { provider: 'live-p', model: 'live-m' }
+    // When: controller uses getRoute (live model.current) and then loses it to fall back through projection and requestHeader
+    const withLive = new PredictionHostController(() => ({ promptPrediction: true, predictionCandidates: 2, predictionModel: '' }), {
+      getSession: () => session,
+      getLlm: () => llm,
+      getRoute: () => liveCurrent,
+    })
+    const first = await withLive.predict({ sessionId: 's1', draftRev: 0 })
+    liveCurrent = undefined
+    const second = await withLive.predict({ sessionId: 's1', draftRev: 0 })
+    session.projectionValues = { modelSelection: { lastUsed: { provider: 'last-p', model: 'last-m' }, next: null } }
+    const third = await withLive.predict({ sessionId: 's1', draftRev: 0 })
+    session.projectionValues = undefined
+    const fourth = await withLive.predict({ sessionId: 's1', draftRev: 0 })
+    withLive.dispose()
+    // Then: priority is live current, projection next, projection lastUsed, requestHeader fallback
+    expect([first.length, second.length, third.length, fourth.length]).toEqual([2, 2, 2, 2])
+    expect(llm.prepareCalls.map(call => call.provider + '/' + call.model)).toEqual([
+      'live-p/live-m',
+      'next-p/next-m',
+      'last-p/last-m',
+      'deepseek/stale-header-model',
+    ])
+  })
+
+  it('operator installPredictionHost default route reads live agents model.current and tracks model switch without requestHeader', async () => {
+    // Given: an installed host module whose agents service exposes live model.current and session has an older requestHeader
+    const session = new FakeSession('s1')
+    session.routeConfig = { provider: 'deepseek', model: 'old-header' }
+    let currentRoute = { provider: 'kimi', model: 'k2' }
+    const llm = new FakeLlm()
+    const routes: WebRoute[] = []
+    const effects: (() => void)[] = []
+    const ctx = {
+      get(name: string) {
+        if (name === 'webServer') return { register(route: WebRoute) { routes.push(route); return () => {} } }
+        if (name === 'llm') return llm
+        if (name === 'agents') return { get: (id: string) => (id === 's1' ? { model: { current: () => currentRoute } } : undefined) }
+        if (name === 'sessions') return { get: (id: string) => (id === 's1' ? session : undefined) }
+        return undefined
+      },
+      on() { return () => true },
+      effect(fn: () => () => void) { effects.push(fn()); return () => {} },
+      logger: { warn() {} },
+    } as unknown as Context
+    const host = installPredictionHost(ctx, () => ({ promptPrediction: true, predictionCandidates: 2 }))
+    try {
+      // When: predictions run before and after live Agent model changes from kimi/k2 to openai/gpt
+      const a = await host.predict({ sessionId: 's1', draftRev: 0 })
+      currentRoute = { provider: 'openai', model: 'gpt-next' }
+      const b = await host.predict({ sessionId: 's1', draftRev: 0 })
+      // Then: both predictions used live current route rather than stale requestHeader
+      expect(a).toHaveLength(2)
+      expect(b).toHaveLength(2)
+      expect(llm.prepareCalls.map(call => call.provider + '/' + call.model)).toEqual(['kimi/k2', 'openai/gpt-next'])
+      expect(routes).toHaveLength(2)
+    } finally {
+      for (const dispose of effects) dispose()
+      host.dispose()
+    }
+  })
+
+  it('operator host refuses every non-completed turn end reason and completed turns without assistant reply text', async () => {
+    // Given: sessions ending in aborted, error, blocked, interrupted, max-tokens or completed without assistant text
+    const reasons = ['aborted', 'error', 'blocked', 'interrupted', 'max-tokens']
+    const badSessions = reasons.map((reason, index) => {
+      const s = new FakeSession('bad-' + String(index))
+      s.pushEvent('turn/start', { turn: 2 })
+      s.pushEvent('turn/end', { turn: 2, reason: reason === 'error' ? { kind: 'error', error: { message: 'x' } } : reason === 'aborted' ? { kind: 'aborted', reason: 'user' } : { kind: reason } })
+      return s
+    })
+    const noTextSession = new FakeSession('no-text')
+    noTextSession.messages = [{ role: 'user', content: [{ type: 'text', text: '只有用户消息' }] }]
+    const beforeUserOnlyAssistant = new FakeSession('old-assistant')
+    beforeUserOnlyAssistant.messages = [
+      { role: 'user', content: [{ type: 'text', text: '第一问' }] },
+      { role: 'assistant', content: [{ type: 'text', text: '第一答' }] },
+      { role: 'user', content: [{ type: 'text', text: '第二问没有助手正文' }] },
+    ]
+    const llm = new FakeLlm()
+    const sessions = [...badSessions, noTextSession, beforeUserOnlyAssistant]
+    const controller = makeController(sessions, llm)
+    // When: predictions are attempted for every such session
+    const results: string[][] = []
+    for (const s of sessions) results.push(await controller.predict({ sessionId: s.id, draftRev: 0 }))
+    // Then: all refuse with empty candidates and never call prepareCall
+    expect(results).toEqual(sessions.map(() => []))
+    expect(llm.prepareCalls).toHaveLength(0)
+    expect(llm.streamOptions).toHaveLength(0)
+  })
+
+  it('operator full chain saves 321-character route in card and uses it on next host prediction unchanged', async () => {
+    // Given: a settings card controller over a fake host form and a PredictionHostController reading resolveConfig
+    const p120 = 'p'.repeat(120)
+    const m200 = 'm'.repeat(200)
+    const route321 = p120 + '/' + m200
+    const session = new FakeSession('s1')
+    const llm = new FakeLlm()
+    const base: LiangShenSettings = { promptPrediction: true, predictionCandidates: 3, predictionModel: '' }
+    let value: LiangShenSettings = { ...base }
+    let user: LiangShenSettings = {}
+    const listeners = new Set<() => void>()
+    const scope = {
+      getSnapshot: () => ({ status: 'ready', value, base, user, revision: 1, writable: true }),
+      subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+      mutate: async (ops: Array<{ op: 'set' | 'unset', path: string[], value?: unknown }>) => {
+        const nextValue: Record<string, unknown> = { ...value }
+        const nextUser: Record<string, unknown> = { ...user }
+        for (const op of ops) {
+          const key = op.path[0] as keyof LiangShenSettings
+          if (op.op === 'set') { nextValue[key] = op.value; nextUser[key] = op.value }
+          else { nextValue[key] = base[key]; delete nextUser[key] }
+        }
+        value = nextValue as LiangShenSettings
+        user = nextUser as LiangShenSettings
+        for (const listener of listeners) listener()
+        return true
+      },
+    }
+    const catalog = new PredictionModelCatalogStore({ fetchImpl: (() => Promise.reject(new Error('unused'))) as unknown as typeof fetch })
+    const card = new LiangShenSettingsCardController(scope as never, catalog)
+    const host = new PredictionHostController(() => resolveConfig(value), { getSession: () => session, getLlm: () => llm })
+    try {
+      // When: 321-character route is committed from card and prediction runs, then component overflow 322 is edited
+      card.inject().edit('predictionModel', route321)
+      for (let i = 0; i < 40; i += 1) await Promise.resolve()
+      const candidates = await host.predict({ sessionId: 's1', draftRev: 0 })
+      card.inject().edit('predictionModel', p120 + '/' + m200 + 'x')
+      for (let i = 0; i < 40; i += 1) await Promise.resolve()
+      const invalidSnapshot = card.inject().hooks.liangShenSettingsCard.getSnapshot().predictionModel
+      const afterInvalid = await host.predict({ sessionId: 's1', draftRev: 0 })
+      // Then: 321 route committed and reached prepareCall verbatim; 322 draft stayed invalid unwritten and Host still used stored 321 route
+      expect(candidates).toHaveLength(3)
+      expect(llm.prepareCalls[0]?.provider).toBe(p120)
+      expect(llm.prepareCalls[0]?.model).toBe(m200)
+      expect(llm.prepareCalls[0]?.provider.length + 1 + llm.prepareCalls[0]!.model.length).toBe(321)
+      expect(invalidSnapshot.invalid).toBe(true)
+      expect(value.predictionModel).toBe(route321)
+      expect(afterInvalid).toHaveLength(3)
+    } finally {
+      host.dispose()
+      card.dispose()
+    }
+  })
+
+  it('admin model catalog bounds hanging provider listModels with partial timeout and full timeout clearing timers', async () => {
+    // Given: fake timers and one hanging provider plus one healthy provider
+    vi.useFakeTimers()
+    try {
+      const llm = new FakeLlm()
+      llm.providersValue = [{ id: 'fast' }, { id: 'slow' }]
+      llm.modelsValue = { fast: [{ id: 'm1', name: 'M1' }], slow: [{ id: 'm2', name: 'M2' }] }
+      llm.modelsHangFor = new Set(['slow'])
+      const partialController = makeController([new FakeSession('s1')], llm, {}, undefined, 1_000)
+      const partialPromise = partialController.modelCatalog()
+      // When: the catalog timeout elapses for the hanging provider
+      await vi.advanceTimersByTimeAsync(1_000)
+      const partial = await partialPromise
+      // Then: healthy provider models survive with partial flag and no timer remains
+      expect(partial).toEqual({ models: [{ provider: 'fast', model: 'm1', label: 'M1' }], partial: true })
+      expect(vi.getTimerCount()).toBe(0)
+
+      // Given: both providers hang forever
+      const allHangLlm = new FakeLlm()
+      allHangLlm.providersValue = [{ id: 'h1' }, { id: 'h2' }]
+      allHangLlm.modelsHangFor = new Set(['h1', 'h2'])
+      const allHangController = makeController([new FakeSession('s1')], allHangLlm, {}, undefined, 500)
+      const route = createPredictionModelCatalogRoute(allHangController)
+      const pair = fakeReqRes({}, { method: 'GET' })
+      // When: route GET exceeds the per-provider timeout for all providers
+      const httpWork = route.handler(pair.reqRaw, pair.resRaw)
+      await vi.advanceTimersByTimeAsync(500)
+      await httpWork
+      // Then: route answers controlled 500 internal_error without details or leaked timers
+      expect(pair.res.statusCode).toBe(500)
+      expect(pair.res.json()).toEqual({ ok: false, error: 'internal_error' })
+      expect(vi.getTimerCount()).toBe(0)
+      partialController.dispose()
+      allHangController.dispose()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('admin model catalog abort and controller dispose and client close cancel hanging reads without leaks', async () => {
+    // Given: fake timers and controllers with hanging provider reads
+    vi.useFakeTimers()
+    try {
+      const llm = new FakeLlm()
+      llm.providersValue = [{ id: 'hang' }]
+      llm.modelsHangFor = new Set(['hang'])
+      const abortController = makeController([new FakeSession('s1')], llm, {}, undefined, 10_000)
+      const signalAbort = new AbortController()
+      const callerWork = abortController.modelCatalog(signalAbort.signal).then(
+        () => 'resolved',
+        () => 'rejected',
+      )
+      // When: caller abort, controller dispose, and socket close each fire while reads hang
+      signalAbort.abort()
+      const callerOutcome = await callerWork
+      expect(vi.getTimerCount()).toBe(0)
+
+      const disposeHost = makeController([new FakeSession('s1')], llm, {}, undefined, 10_000)
+      const disposedWork = disposeHost.modelCatalog().then(() => 'resolved', () => 'rejected')
+      disposeHost.dispose()
+      const disposeOutcome = await disposedWork
+
+      const closeHost = makeController([new FakeSession('s1')], llm, {}, undefined, 10_000)
+      const route = createPredictionModelCatalogRoute(closeHost)
+      const pair = fakeReqRes({}, { method: 'GET' })
+      const routeWork = route.handler(pair.reqRaw, pair.resRaw)
+      pair.res.emit('close')
+      await routeWork
+      // Then: caller abort, dispose, and socket close all stop work immediately with zero timers and no response body
+      expect(callerOutcome).toBe('rejected')
+      expect(disposeOutcome).toBe('rejected')
+      expect(pair.res.endedBodies).toEqual([])
+      expect(vi.getTimerCount()).toBe(0)
+      closeHost.dispose()
+      abortController.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('operator default budget passes 4096 tokens and 60s timeout aborts once without auto-retry or reasoningEffort override', async () => {
+    // Given: fake timers and default timeoutMs (not overridden) on a hanging first stream and immediate second stream
+    vi.useFakeTimers()
+    try {
+      const session = new FakeSession('s1')
+      const llm = new FakeLlm()
+      llm.streamFactory = () => hangingStream()
+      const controller = makeController([session], llm)
+      // When: prediction runs up to 59s and then crosses the 60s Host deadline, followed by one explicit next call
+      const firstPromise = controller.predict({ sessionId: 's1', draftRev: 0 })
+      await vi.advanceTimersByTimeAsync(59_000)
+      const aliveAt59s = llm.streamOptions[0]?.signal?.aborted === false
+      await vi.advanceTimersByTimeAsync(1_000)
+      const timedOutResult = await firstPromise
+      const abortedAt60s = llm.streamOptions[0]?.signal?.aborted === true
+      const callsAfterTimeout = llm.prepareCalls.length
+      llm.streamFactory = () => textStream([JSON.stringify({ candidates: ['立即返回的建议'] })])
+      const fastResult = await controller.predict({ sessionId: 's1', draftRev: 0 })
+      // Then: constants are pinned at 60s and 4096, stream aborts only at 60s with zero auto-retry and no reasoningEffort override
+      expect(PREDICTION_TIMEOUT_MS).toBe(60_000)
+      expect(PREDICTION_MAX_OUTPUT_TOKENS).toBe(4_096)
+      expect(aliveAt59s).toBe(true)
+      expect(timedOutResult).toEqual([])
+      expect(abortedAt60s).toBe(true)
+      expect(callsAfterTimeout).toBe(1)
+      expect(llm.streamOptions).toHaveLength(2)
+      expect(llm.prepareCalls[0]?.maxTokens).toBe(4_096)
+      expect('reasoningEffort' in (llm.prepareCalls[0] ?? {})).toBe(false)
+      expect(llm.streamOptions[0]?.reasoningEffort).toBeUndefined()
+      expect(fastResult).toEqual(['立即返回的建议'])
+      expect(llm.prepareCalls[1]?.maxTokens).toBe(4_096)
+      expect(vi.getTimerCount()).toBe(0)
     } finally {
       vi.useRealTimers()
     }

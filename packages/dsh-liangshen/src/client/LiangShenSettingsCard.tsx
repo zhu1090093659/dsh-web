@@ -1,11 +1,15 @@
 /** The card edits host-side preset settings; no client field mutates the preset directly. */
 
+import { useEffect } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
+import { parsePredictionModelRoute } from '../core/prediction.ts'
 import { LiangShenMark } from './LiangShenMark.tsx'
-import { BooleanField, ChoiceField, PluginSettingsCard, ValueField } from './PluginSettingsCard.tsx'
+import { BooleanField, ChoiceField, PluginSettingsCard, SegmentField, ValueField, type FieldProps } from './PluginSettingsCard.tsx'
 import { CardForm, booleanField, choiceField, numberField, textField, type CardActions, type CardShell, type FieldSpec, type FieldState as CardFieldState } from './settings-form.ts'
+import cardCss from './settings-card.module.css'
+import { PredictionModelCatalogStore, type PredictionModelCatalogSnapshot } from './prediction.ts'
 
 const FAMILY_ENTRY_RE = /^[^*]+\*$/
 
@@ -23,6 +27,32 @@ export function pagedToolPatternsField(field: string): FieldSpec {
 }
 
 export const PRESENTATION_CHOICES = ['ptc', 'native'] as const
+export const PREDICTION_CANDIDATE_CHOICES = ['1', '2', '3'] as const
+
+/** Picks write immediately; an empty value clears the override so prediction follows the session model. */
+export function predictionModelField(field: string): FieldSpec {
+  return {
+    field,
+    entry: 'pick',
+    format: value => typeof value === 'string' ? value : '',
+    parse: (text) => {
+      if (text === '') return { kind: 'clear' }
+      return parsePredictionModelRoute(text) === undefined ? undefined : { kind: 'set', value: text }
+    },
+  }
+}
+
+export function predictionCandidatesField(field: string): FieldSpec {
+  return {
+    field,
+    entry: 'pick',
+    format: value => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 3 ? String(value) : '',
+    parse: (text) => {
+      if (text === '') return { kind: 'clear' }
+      return (PREDICTION_CANDIDATE_CHOICES as readonly string[]).includes(text) ? { kind: 'set', value: Number(text) } : undefined
+    },
+  }
+}
 
 export interface LiangShenSettings {
   enabled?: boolean
@@ -36,6 +66,7 @@ export interface LiangShenSettings {
   promptPrediction?: boolean
   promptEnhancement?: boolean
   predictionCandidates?: number
+  predictionModel?: string
 }
 
 export interface LiangShenSettingsCardState extends CardShell {
@@ -50,19 +81,23 @@ export interface LiangShenSettingsCardState extends CardShell {
   promptPrediction: CardFieldState
   promptEnhancement: CardFieldState
   predictionCandidates: CardFieldState
+  predictionModel: CardFieldState
 }
 
 export interface LiangShenSettingsCardFace extends CardActions {
   hooks: {
     liangShenSettingsCard: SnapshotStore<LiangShenSettingsCardState>
+    predictionModelCatalog: PredictionModelCatalogStore
   }
+  loadPredictionModels: () => Promise<void>
 }
 
 export class LiangShenSettingsCardController {
   private readonly form: CardForm<LiangShenSettings>
   private readonly store: SnapshotStore<LiangShenSettingsCardState>
+  private readonly modelCatalog: PredictionModelCatalogStore
 
-  constructor(scope: ConfigForm<LiangShenSettings>) {
+  constructor(scope: ConfigForm<LiangShenSettings>, modelCatalog?: PredictionModelCatalogStore) {
     this.form = new CardForm(scope, [
       booleanField('enabled'),
       booleanField('announceToAgent'),
@@ -74,10 +109,14 @@ export class LiangShenSettingsCardController {
       booleanField('planApprovalGate'),
       booleanField('promptPrediction'),
       booleanField('promptEnhancement'),
-      numberField('predictionCandidates', { integer: true, min: 1, max: 3 }),
+      predictionCandidatesField('predictionCandidates'),
+      predictionModelField('predictionModel'),
     ])
+    this.modelCatalog = modelCatalog ?? new PredictionModelCatalogStore()
     this.store = this.form.bind(() => this.projection())
   }
+
+  loadPredictionModels = (): Promise<void> => this.modelCatalog.load()
 
   private projection(): LiangShenSettingsCardState {
     return {
@@ -93,16 +132,116 @@ export class LiangShenSettingsCardController {
       promptPrediction: this.form.field('promptPrediction'),
       promptEnhancement: this.form.field('promptEnhancement'),
       predictionCandidates: this.form.field('predictionCandidates'),
+      predictionModel: this.form.field('predictionModel'),
     }
   }
 
   inject(): LiangShenSettingsCardFace {
-    return { hooks: { liangShenSettingsCard: this.store }, ...this.form.actions() }
+    return {
+      hooks: { liangShenSettingsCard: this.store, predictionModelCatalog: this.modelCatalog },
+      ...this.form.actions(),
+      loadPredictionModels: this.loadPredictionModels,
+    }
   }
 
   dispose(): void {
     this.form.dispose()
+    this.modelCatalog.dispose()
   }
+}
+
+interface PredictionModelFieldProps extends FieldProps {
+  inheritLabel: string
+  unavailableLabel: string
+  loadingHint: string
+  emptyHint: string
+  partialHint: string
+  errorHint: string
+  unavailableHint: string
+  retryLabel: string
+  catalog: PredictionModelCatalogSnapshot
+  onRetry: () => void
+}
+
+function PredictionModelField(props: PredictionModelFieldProps) {
+  const { catalog, text } = props
+  const inCatalog = text !== '' && catalog.models.some(item => item.provider + '/' + item.model === text)
+  const showStored = text !== '' && !inCatalog
+  const storedUnavailable = catalog.status === 'ready'
+  let hint = props.hint
+  if (catalog.status === 'idle' || catalog.status === 'loading') hint = props.loadingHint
+  else if (catalog.status === 'error') hint = props.errorHint
+  else if (showStored) hint = props.unavailableHint
+  else if (catalog.partial) hint = props.partialHint
+  else if (catalog.models.length === 0) hint = props.emptyHint
+
+  return (
+    <div className={cardCss.field} data-catalog-status={catalog.status}>
+      <div className={cardCss.head}>
+        <label className={cardCss.label} htmlFor={props.id}>{props.label}</label>
+        {props.overridden
+          ? (
+            <span className={cardCss.badges}>
+              <span className={cardCss.badge}>{props.overriddenLabel}</span>
+              <button
+                type="button"
+                className={cardCss.reset}
+                disabled={props.disabled}
+                onClick={props.onReset}
+              >
+                {props.resetLabel}
+              </button>
+            </span>
+          )
+          : null}
+      </div>
+      <select
+        id={props.id}
+        className={cardCss.select}
+        value={text}
+        disabled={props.disabled}
+        aria-invalid={props.invalid || undefined}
+        aria-busy={catalog.status === 'loading' ? 'true' : 'false'}
+        onChange={(event) => { props.onEdit(event.target.value) }}
+      >
+        <option value="">{props.inheritLabel}</option>
+        {showStored
+          ? (
+            <option value={text}>
+              {storedUnavailable ? `${text} (${props.unavailableLabel})` : text}
+            </option>
+          )
+          : null}
+        {catalog.models.map((item) => {
+          const value = item.provider + '/' + item.model
+          return (
+            <option key={value} value={value}>
+              {item.label === item.model ? value : `${item.label} (${value})`}
+            </option>
+          )
+        })}
+      </select>
+      <p className={props.invalid ? cardCss.invalid : cardCss.hint} title={hint}>
+        {props.invalid ? props.invalidLabel : hint}
+        {catalog.status === 'error'
+          ? (
+            <>
+              {' '}
+              <button
+                type="button"
+                className={cardCss.reset}
+                disabled={props.disabled}
+                data-testid="liangshen-prediction-model-retry"
+                onClick={props.onRetry}
+              >
+                {props.retryLabel}
+              </button>
+            </>
+          )
+          : null}
+      </p>
+    </div>
+  )
 }
 
 export type LiangShenSettingsCardProps =
@@ -113,6 +252,11 @@ export type LiangShenSettingsCardProps =
 export function LiangShenSettingsCard(props: LiangShenSettingsCardProps) {
   const { t } = props
   const state = props.useLiangShenSettingsCard((snapshot: LiangShenSettingsCardState) => snapshot)
+  const catalog = props.usePredictionModelCatalog((snapshot: PredictionModelCatalogSnapshot) => snapshot)
+  const loadModels = props.loadPredictionModels
+  useEffect(() => {
+    if (typeof loadModels === 'function') void loadModels()
+  }, [loadModels])
   const fieldProps = {
     overriddenLabel: t('settings.overridden'),
     resetLabel: t('settings.reset'),
@@ -232,6 +376,58 @@ export function LiangShenSettingsCard(props: LiangShenSettingsCardProps) {
         onEdit={(text) => { props.edit('promptPrediction', text) }}
         onReset={() => { props.resetField('promptPrediction') }}
       />
+      <PredictionModelField
+        {...fieldProps}
+        {...state.predictionModel}
+        id="settings-liangshen-prediction-model"
+        label={t('settings.predictionModel')}
+        hint={t('settings.predictionModelHint')}
+        invalidLabel={t('settings.predictionModelInvalid')}
+        inheritLabel={t('settings.predictionModelFollow')}
+        unavailableLabel={t('settings.predictionModelUnavailable')}
+        loadingHint={t('settings.predictionModelLoading')}
+        emptyHint={t('settings.predictionModelEmptyHint')}
+        partialHint={t('settings.predictionModelPartialHint')}
+        errorHint={t('settings.predictionModelLoadError')}
+        unavailableHint={t('settings.predictionModelUnavailableHint')}
+        retryLabel={t('settings.predictionModelRetry')}
+        catalog={catalog}
+        onRetry={() => { if (typeof loadModels === 'function') void loadModels() }}
+        onEdit={(text) => { props.edit('predictionModel', text) }}
+        onReset={() => { props.resetField('predictionModel') }}
+      />
+      <div className={cardCss.field}>
+        <div className={cardCss.head}>
+          <span className={cardCss.label}>{t('settings.predictionCandidates')}</span>
+          {state.predictionCandidates.overridden
+            ? (
+              <span className={cardCss.badges}>
+                <span className={cardCss.badge}>{fieldProps.overriddenLabel}</span>
+                <button
+                  type="button"
+                  className={cardCss.reset}
+                  disabled={fieldProps.disabled}
+                  onClick={() => { props.resetField('predictionCandidates') }}
+                >
+                  {fieldProps.resetLabel}
+                </button>
+              </span>
+            )
+            : null}
+        </div>
+        <SegmentField
+          id="settings-liangshen-prediction-candidates"
+          label={t('settings.predictionCandidates')}
+          options={PREDICTION_CANDIDATE_CHOICES.map(value => ({ value, label: value }))}
+          value={state.predictionCandidates.text}
+          disabled={fieldProps.disabled}
+          invalid={state.predictionCandidates.invalid}
+          onEdit={(text) => { props.edit('predictionCandidates', text) }}
+        />
+        <p className={state.predictionCandidates.invalid ? cardCss.invalid : cardCss.hint} title={t('settings.predictionCandidatesHint')}>
+          {state.predictionCandidates.invalid ? t('settings.predictionCandidatesInvalid') : t('settings.predictionCandidatesHint')}
+        </p>
+      </div>
       <BooleanField
         id="settings-liangshen-prompt-enhancement"
         label={t('settings.promptEnhancement')}
@@ -242,18 +438,6 @@ export function LiangShenSettingsCard(props: LiangShenSettingsCardProps) {
         {...state.promptEnhancement}
         onEdit={(text) => { props.edit('promptEnhancement', text) }}
         onReset={() => { props.resetField('promptEnhancement') }}
-      />
-      <ValueField
-        id="settings-liangshen-prediction-candidates"
-        label={t('settings.predictionCandidates')}
-        hint={t('settings.predictionCandidatesHint')}
-        placeholder="3"
-        numeric
-        {...fieldProps}
-        invalidLabel={t('settings.predictionCandidatesInvalid')}
-        {...state.predictionCandidates}
-        onEdit={(text) => { props.edit('predictionCandidates', text) }}
-        onReset={() => { props.resetField('predictionCandidates') }}
       />
     </PluginSettingsCard>
   )

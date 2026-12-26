@@ -121,8 +121,8 @@ export function EnhancementButton(props: EnhancementButtonProps) {
       data-dsh-plugin="liangshen"
       data-dsh-part="enhancement-button"
       data-testid="liangshen-enhancement-button"
-      aria-label={enhancement.text('enhancement.buttonLabel')}
-      title={enhancement.text('enhancement.buttonLabel')}
+      aria-label={enhancement.text('enhancement.buttonAria')}
+      title={busy ? enhancement.text('enhancement.buttonBusy') : enhancement.text('enhancement.buttonAria')}
       aria-busy={busy ? 'true' : 'false'}
       disabled={!enabled}
       onMouseDown={keepFocus}
@@ -131,7 +131,22 @@ export function EnhancementButton(props: EnhancementButtonProps) {
         enhancement.request(currentSessionId)
       }}
     >
-      {enhancement.text('enhancement.buttonLabel')}
+      {busy
+        ? (
+          <svg className={`${css.triggerIcon} ${css.spinner}`} width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false">
+            <circle cx="8" cy="8" r="5.5" stroke="currentColor" strokeOpacity="0.25" strokeWidth="1.5" />
+            <path d="M8 2.5A5.5 5.5 0 0 1 13.5 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+        )
+        : (
+          <svg className={css.triggerIcon} width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false">
+            <path d="M9.5 2.2L10.5 5L13.3 6L10.5 7L9.5 9.8L8.5 7L5.7 6L8.5 5L9.5 2.2Z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+            <path d="M3.8 10.4L4.3 11.7L5.6 12.2L4.3 12.7L3.8 14L3.3 12.7L2 12.2L3.3 11.7L3.8 10.4Z" stroke="currentColor" strokeWidth="1" strokeLinejoin="round" />
+          </svg>
+        )}
+      <span className={css.triggerLabel}>
+        {busy ? enhancement.text('enhancement.buttonBusyShort') : enhancement.text('enhancement.buttonLabel')}
+      </span>
     </button>
   )
 }
@@ -162,10 +177,11 @@ export function EnhancementPreviewDock(props: EnhancementPreviewDockProps) {
       data-testid="liangshen-enhancement-dock"
       data-status={snapshot.status}
       role="group"
+      aria-busy={snapshot.status === 'loading' ? 'true' : 'false'}
       aria-label={enhancement.text('enhancement.previewAriaLabel')}
     >
       <div className={css.bar}>
-        <span className={css.hint} data-dsh-part="enhancement-status">{banner}</span>
+        <span className={css.hint} data-dsh-part="enhancement-status" role="status" aria-live="polite">{banner}</span>
         <button
           type="button"
           className={css.dismiss}
@@ -186,6 +202,18 @@ export function EnhancementPreviewDock(props: EnhancementPreviewDockProps) {
           <div className={css.column}>
             <span className={css.label}>{enhancement.text('enhancement.enhancedLabel')}</span>
             <pre className={css.text} data-dsh-part="enhancement-enhanced">{snapshot.enhanced}</pre>
+          </div>
+        ) : null}
+        {snapshot.status === 'loading' ? (
+          <div className={css.column}>
+            <span className={css.label}>{enhancement.text('enhancement.enhancedLabel')}</span>
+            <div className={css.loadingBox} data-testid="liangshen-enhancement-loading">
+              <svg className={`${css.triggerIcon} ${css.spinner}`} width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false">
+                <circle cx="8" cy="8" r="5.5" stroke="currentColor" strokeOpacity="0.25" strokeWidth="1.5" />
+                <path d="M8 2.5A5.5 5.5 0 0 1 13.5 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              </svg>
+              <span>{enhancement.text('enhancement.buttonBusyShort')}</span>
+            </div>
           </div>
         ) : null}
       </div>

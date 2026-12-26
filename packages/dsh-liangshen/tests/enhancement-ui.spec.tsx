@@ -17,6 +17,9 @@ import {
   type EnhancementButtonProps,
   type EnhancementPreviewDockProps,
 } from '../src/client/enhancementOverlay.tsx'
+import css from '../src/client/enhancement.module.css'
+import { zh } from '../src/client/locales.ts'
+
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -293,6 +296,135 @@ describe('liangshen enhancement overlay components', () => {
     expect(dock?.querySelector('[data-dsh-part="enhancement-status"]')?.textContent).toContain('Draft or session state changed')
     expect(view.dockHost.querySelector('[data-testid="liangshen-enhancement-apply"]')).toBeNull()
     expect(fake.state.draft).toBe('Другой черновик пользователя')
+    expect(fake.setDraftCalls).toEqual([])
+    expect(fake.submitCalls).toEqual([])
+  })
+
+  it('user enhancement button shows short localized label, non-emoji icon, accessible name, and clear busy state with cancel', async () => {
+    // Given: a deferred enhancement fetch so the request stays in loading until released
+    const deferred = Promise.withResolvers<Response>()
+    let requestSignal: AbortSignal | undefined
+    const fetchImpl = ((_url: string, init: RequestInit = {}) => {
+      requestSignal = init.signal ?? undefined
+      return deferred.promise
+    }) as unknown as typeof fetch
+    const { controller, fake } = setup({ fetchImpl })
+    const view = mountPair(controller, fake)
+    const button = view.buttonHost.querySelector('button[data-testid="liangshen-enhancement-button"]') as HTMLButtonElement
+    const idleLabel = button.textContent
+    const idleAria = button.getAttribute('aria-label')
+    const idleHasIcon = button.querySelector('svg[aria-hidden="true"]') !== null
+    // When: user clicks enhance and loading starts
+    await renderSettled(() => {
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const busyLabel = button.textContent
+    const busyAria = button.getAttribute('aria-busy')
+    const busyDisabled = button.disabled
+    const hasBusySvg = button.querySelector('svg[aria-hidden="true"]') !== null
+    const dock = view.dockHost.querySelector('[data-testid="liangshen-enhancement-dock"]')
+    const status = view.dockHost.querySelector('[data-dsh-part="enhancement-status"]')
+    const placeholder = view.dockHost.querySelector('[data-testid="liangshen-enhancement-loading"]')
+    const applyDuringLoad = view.dockHost.querySelector('[data-testid="liangshen-enhancement-apply"]')
+    const cancel = view.dockHost.querySelector('button[data-dsh-part="enhancement-dismiss"]') as HTMLButtonElement
+    // Then: idle button had short label, icon, and accessible name; busy button, status region, spinner box, and cancel show loading
+    expect(idleLabel).toBe('增强')
+    expect(idleAria).toBe('增强提示词')
+    expect(idleHasIcon).toBe(true)
+    expect(busyLabel).toBe('增强中…')
+    expect(busyAria).toBe('true')
+    expect(busyDisabled).toBe(true)
+    expect(hasBusySvg).toBe(true)
+    expect(dock?.getAttribute('data-status')).toBe('loading')
+    expect(dock?.getAttribute('aria-busy')).toBe('true')
+    expect(status?.getAttribute('role')).toBe('status')
+    expect(status?.textContent).toBe(zh['enhancement.buttonBusy'])
+    expect(placeholder?.textContent).toBe('增强中…')
+    expect(applyDuringLoad).toBeNull()
+    expect(cancel.disabled).toBe(false)
+    // When: user cancels from the preview and the network later resolves anyway
+    await renderSettled(() => {
+      cancel.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await renderSettled(() => {
+      deferred.resolve(jsonResponse({ ok: true, enhanced: '迟到的增强结果' }))
+    })
+    // Then: cancel aborted the request, closed the dock, and the late response neither reopened nor changed draft
+    expect(requestSignal?.aborted).toBe(true)
+    expect(view.dockHost.querySelector('[data-testid="liangshen-enhancement-dock"]')).toBeNull()
+    expect(button.getAttribute('aria-busy')).toBe('false')
+    expect(button.textContent).toBe('增强')
+    expect(fake.state.draft).toBe('帮我优化缓存策略')
+    expect(fake.setDraftCalls).toEqual([])
+    expect(fake.submitCalls).toEqual([])
+  })
+
+  it('user enhancement preview pairs two scrollable text columns with reachable actions and responsive grid CSS', async () => {
+    // Given: a visible preview produced from a long original draft
+    const longDraft = '请优化缓存策略并补充边界测试，'.repeat(30)
+    const { controller, fake } = setup({ draft: longDraft })
+    const view = mountPair(controller, fake, { draft: longDraft })
+    const button = view.buttonHost.querySelector('button[data-testid="liangshen-enhancement-button"]') as HTMLButtonElement
+    await renderSettled(() => {
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    // When: preview renders and we inspect column structure, text classes, and action placement
+    const dock = view.dockHost.querySelector('[data-testid="liangshen-enhancement-dock"]')
+    const original = view.dockHost.querySelector('[data-dsh-part="enhancement-original"]')
+    const enhanced = view.dockHost.querySelector('[data-dsh-part="enhancement-enhanced"]')
+    const apply = view.dockHost.querySelector('button[data-testid="liangshen-enhancement-apply"]') as HTMLButtonElement
+    const cancel = view.dockHost.querySelector('button[data-dsh-part="enhancement-dismiss"]') as HTMLButtonElement
+    const originalColumn = original?.parentElement
+    const enhancedColumn = enhanced?.parentElement
+    const compareBox = originalColumn?.parentElement
+    // Then: two separate sibling columns hold pre text blocks with shared scroll class; actions sit outside scrolling text
+    expect(dock?.getAttribute('data-status')).toBe('preview')
+    expect(original?.tagName).toBe('PRE')
+    expect(enhanced?.tagName).toBe('PRE')
+    expect(original?.className).toBe(css.text)
+    expect(enhanced?.className).toBe(css.text)
+    expect(originalColumn === enhancedColumn).toBe(false)
+    expect(enhancedColumn?.parentElement).toBe(compareBox)
+    expect(compareBox?.className).toBe(css.compare)
+    expect(original?.textContent).toBe(longDraft)
+    expect(apply.disabled).toBe(false)
+    expect(cancel.disabled).toBe(false)
+    expect(enhanced?.contains(apply)).toBe(false)
+    expect(compareBox?.contains(apply)).toBe(false)
+  })
+
+  it('user enhancement Apply never appears for revision-drifted or other-session previews and never auto-sends', async () => {
+    // Given: a ready preview on session s1 at draftRev 4
+    const { controller, fake } = setup()
+    const view = mountPair(controller, fake)
+    const button = view.buttonHost.querySelector('button[data-testid="liangshen-enhancement-button"]') as HTMLButtonElement
+    await renderSettled(() => {
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    // When: only draftRev changes while text stays identical
+    fake.state.draftRev = 99
+    await renderSettled(() => {
+      view.render({})
+    })
+    const afterRevStatus = view.dockHost.querySelector('[data-testid="liangshen-enhancement-dock"]')?.getAttribute('data-status')
+    const afterRevApply = view.dockHost.querySelector('[data-testid="liangshen-enhancement-apply"]')
+    // When: a separate preview dock renders for s2 against a snapshot belonging to another session
+    await renderSettled(() => {
+      controller.request('s1')
+    })
+    const crossHost = document.createElement('div')
+    document.body.append(crossHost)
+    const crossRoot = createRoot(crossHost)
+    roots.push(crossRoot)
+    const crossProps = { ...propsFor(controller, fake, {}), sessionId: 's2' } as unknown as EnhancementPreviewDockProps
+    act(() => {
+      crossRoot.render(<EnhancementPreviewDock {...crossProps} />)
+    })
+    // Then: revision drift marks stale without Apply; cross-session dock renders nothing; no draft write or submit happened
+    expect(afterRevStatus).toBe('stale')
+    expect(afterRevApply).toBeNull()
+    expect(crossHost.querySelector('[data-testid="liangshen-enhancement-dock"]')).toBeNull()
+    expect(fake.state.draft).toBe('帮我优化缓存策略')
     expect(fake.setDraftCalls).toEqual([])
     expect(fake.submitCalls).toEqual([])
   })

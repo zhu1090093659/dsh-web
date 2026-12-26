@@ -130,6 +130,7 @@ export function apply(ctx: ClientContext): void {
     return {
       promptPrediction: value?.promptPrediction === true,
       predictionCandidates: value?.predictionCandidates ?? 3,
+      predictionModel: typeof value?.predictionModel === 'string' ? value.predictionModel : '',
     }
   }, {
     subscribeConfig: listener => settingsForm?.subscribe(listener) ?? (() => {}),

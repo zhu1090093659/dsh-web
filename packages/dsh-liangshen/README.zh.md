@@ -56,11 +56,11 @@
 
 ## 输入框辅助
 
-「Web 扩展 → 梁神模式」设置卡集中提供输入框辅助开关。预测与增强只在组合预设为 `liangshen` 的会话中运行，其他预设保持原有输入框行为。
+「Web 扩展 → 梁神模式」设置卡集中提供输入框辅助开关、预测模型下拉框与候选数分段控件。预测与增强只在组合预设为 `liangshen` 的会话中运行，其他预设保持原有对话与输入框行为。
 
-- **下一条指令预测**默认关闭。助手回合结束且草稿为空、可编辑时，Host 使用会话当前模型路由给出 1 到 3 条完整的后续指令。点击候选或按 `Alt+Enter` 只填入草稿，不会发送；`Alt+Up` / `Alt+Down` 切换候选，`Esc` 收起。输入文字、切换会话或开始新回合都会使待返回或已显示的建议失效。
-- **Prompt 增强**默认关闭。草稿为纯文本且非空时，增强操作让同一 Host 模型路由在保留原意、语言、约束和标识符的前提下改写。结果与原文一起显示，绝不自动发送；只有文字和修订号都未变化时，「应用」才会替换草稿，过期结果不会覆盖后续输入。含引用 chip 的草稿不可增强。
-- 两项能力都使用需要鉴权的 Host 路由和现有 Host LLM 服务，不向浏览器下发额外凭据，也不增加独立模型端点。
+- **下一条指令预测**默认关闭。当草稿为空、处于 plain 且可编辑时，轻量建议菜单只出现在官方最新一条合格已完成回复的尾部槽位（`conversation.chat.turnTail`）中。合格回复要求 `turn.end` 的 reason 为 `completed`、官方 `turn-tail` 数据的 `closing` 非空且带有非空助手正文，且回合状态为 closed；以 `aborted`、`error`、`blocked`、`interrupted` 或 `max-tokens` 结束的回合，以及虽 completed 但无助手正文的回合，都不生成、不显示候选，也不会顶掉上一条合格回复的建议。历史回合不会堆叠菜单。`predictionModel` 非空时 Host 使用该模型路由，否则使用当前会话模型（实时模型选择，跟随 `model/selection`）；跟随模式下切换当前会话模型会取消待返回请求、收起旧建议，并针对当前回复重新生成。点击候选或按 `Alt+Enter` 会通过公开 `InputActions` 直接发送该指令（带修订号防护的 `insertText` 后紧接同步调用 `submit`，绝不走 `setDraft`）；生成候选本身绝不发送。激活前重新核对会话、预设、运行与权限状态、空 plain 草稿、`draftRev`（含实时编辑器修订号）、`TurnTailOwnerProps` 的 owner `turn` 编号与 owner `seq`（Chat 提供的收尾助手消息节点序列）以及候选代次/请求签名，任一检查不通过即不执行；通过后立即收起并防止重复点击或重复快捷键再次触发。`Alt+Up` / `Alt+Down` 切换高亮，`Esc` 或带 `Esc` 提示的图标关闭按钮收起；列表上方是紧凑 `kbd` 提示，候选文本最多显示两行。键盘快捷键只在 `document.activeElement` 与事件目标同为 `body`/无交互焦点，或当前输入框编辑器（`data-composer-input`）内时触发；`input`、`textarea`、`select`、`button`、`a`、其它 contenteditable 区域以及菜单、对话框、模态层或 popover 容器一律原样放行，绝不 `preventDefault` 或 `stopPropagation`（点击候选本身不受影响，输入法组合输入也依然放行）。修改 `predictionModel`、跟随模式下的当前会话模型、`predictionCandidates` 或 `promptPrediction` 会使完整请求签名失效并为当前回合重新请求一次；空结果或失败本身绝不引发循环重试。输入文字、切换会话或开始新回合同样会使待返回或已显示的建议失效。每次预测都是一次有界 Host 模型调用，输出 token 与超时预算为推理模型在推理之后留出可见正文空间；更大预算是保留预算空间，并不保证每个模型都产出候选。插件绝不改写 `reasoningEffort`，不按 provider 特判，也绝不自动重试或重复模型调用。
+- **Prompt 增强**默认关闭。草稿为纯文本且非空时，**增强**按钮（带非 emoji 图标、可访问名称，加载时显示旋转图标与加载文案）让会话当前模型路由（绝不使用 `predictionModel`）在保留原意、语言、约束和标识符的前提下改写。视口宽度至少 640px 时预览把原文与增强结果并排为双栏，低于 640px 时上下单栏排列；两段文本各自在限高框内滚动，取消与应用按钮始终在滚动框外可达。结果绝不自动发送；只有会话、预设、文字、修订号与 phase 都未变化时，应用才会替换草稿，过期结果不会覆盖后续输入。含引用 chip 的草稿不可增强。
+- 两项能力都只在组合预设为 `liangshen` 的会话中运行（Host 与客户端双侧检查），其 Host 路由都要求 Web 鉴权，且只经 Host LLM 服务调用模型。预测模型下拉框从一条需要鉴权、只读的 Host 模型目录路由（`GET /liangshen/prediction/models`）读取选项；该路由调用 `listProviders()` 与 `listModels(provider)`，只返回有界、去重的 `provider`、`model`、`label` 三个字段，绝不返回 API Key、端点地址或其他凭据材料。Host 单 provider 读取与浏览器 GET 都有有界超时（10 秒与 13 秒）：部分 provider 超时保留读取成功的模型并提示列表可能不完整；全部超时或请求失败进入错误状态，保留上一份 ready 选项与当前已存值且不标注模型不可用（只有成功加载的 `ready` 目录确认缺少该已存模型时才标注当前不可用）。
 
 ## 智能体团队协作
 
@@ -144,13 +144,14 @@ dsh plugin --profile web remove @linxin666/dsh-liangshen
 | `idleReclaimSteps` | `0` | 空闲收回步数（插件设置卡片中的「空闲收回步数」数字字段）：非负整数，经覆盖层同时写入所声明 preset 的 `tool-catalog`、`tool-activate` 与 `working-context` 三行（三行按同一阈值重放会话日志，必须同源，否则目录的扣留、`tool_activate` 的判定与 working-context 的投影会对「哪些命名空间仍活跃」发生分叉）。`0` 或留空/重置继承出厂的「不收回」；负数或小数在设置卡片中保持草稿未写入，Host schema 以 `min(0)` 拒绝。收回是延迟的：过期只在下一次激活或压缩边界应用，不新增前缀缓存重建。 |
 | `autoPlanEntry` | `true` | 允许本地 auto-router 在梁神新任务需要计划批准时自动进入官方 Plan 模式。路由实时读取该设置，其他预设不受影响。 |
 | `planApprovalGate` | `true` | 启用梁神计划批准执行门禁。关闭后只放开这道门禁，子代理调用主控工具的限制与运行中子代理的纯等待守卫仍保留。设置经预设重声明生效，对之后组合的会话生效。 |
-| `promptPrediction` | `false` | 在梁神回合结束且草稿为空时启用下一条指令建议。只有明确采用建议才填入草稿，绝不自动发送。 |
+| `promptPrediction` | `false` | 在最新已完成回合尾部为真正完成的回复（`completed` 结束原因且收尾助手含非空正文）且草稿为空时启用下一条指令建议。候选生成后绝不自动发送；点击候选或按 `Alt+Enter` 才明确发送。每次调用使用 `maxTokens` 4096（`PREDICTION_MAX_OUTPUT_TOKENS`）、Host 超时 60 秒（`PREDICTION_TIMEOUT_MS`）和浏览器客户端超时 66 秒（`PREDICTION_CLIENT_TIMEOUT_MS`，让 Host 截止时间先触发）。非推理模型在流结束即立即返回而不等满窗口；慢推理模型在有界窗口与输出 token 预算内获得正文空间，但这不保证必有候选。非 `stop` 完成（含无可用正文的 `max-tokens`）、超时与中止都返回空候选且不改动任何内容。 |
+| `predictionModel` | `''` | 预测模型路由，写作 `provider/model`（首个 `/` 分隔 provider，模型 id 可继续含 `/`；组合最大长度由 120 + 1 + 200 = 321 派生）。留空跟随当前会话模型；非空只影响预测，增强仍使用当前会话模型，且当覆盖值非法或模型不可用时绝不悄悄改投其他模型（预测直接返回空候选）。设置卡使用原生 `<select>`，首项为跟随会话模型，其后为目录中的模型，不允许自由文本输入；只有加载完成的 `ready` 目录确认缺少已存模型时才标注当前不可用。加载中保留上一份可用选项，与跟随会话模型和已存值一起保持可选；部分 provider 失败或超时保留可用来源模型并提示列表可能不完整，全部失败或超时时在错误状态保留上一份 ready 选项且不标注已存模型不可用；空目录显示专属提示。 |
 | `promptEnhancement` | `false` | 为非空纯文本梁神草稿启用增强操作。增强文本必须经预览，并由用户明确执行带修订号防护的应用。 |
-| `predictionCandidates` | `3` | 预测建议条数，取 1 到 3 的整数。 |
+| `predictionCandidates` | `3` | 预测建议条数，取 1 到 3 的整数。设置卡提供 1/2/3 分段选择控件，不再使用数字文本输入框。 |
 
 各字段都可在 Web 设置界面（插件配置）或 profile patch（`dsh plugin` / `cordis.patch.yml`）中编辑。0.1.7 的设置契约下，插件自身的 Config 就是它的设置页：Host 为每个 profile entry 生成一张表单（entry id 为 `liangshen`，聚合安装下为生成的 `web-ui-liangshen` 行），每个字段都声明为 `volatile()`，因此写入被提交进运行中的插件实例，而不是重挂该行。塑造 preset 的字段（`presentation`、`dispatcher`、`pagedToolPatterns`、`idleReclaimSteps` 与 `planApprovalGate`）再经声明抵达会话：插件把已提交的取值应用到 `presets/liangshen/agent.cordis.yml` 的对应行并重新声明 preset，因此真正被会话运行的是设置界面的取值，而不是包内文件。组合里没有的行或键绝不会被凭空写入——覆写只会收窄出厂配置。改动对之后新建的会话生效；已开始的会话保持其已声明的组合，因为 registry 拒绝重组已开始的会话。
 
-`autoPlanEntry`、`promptPrediction`、`promptEnhancement` 与 `predictionCandidates` 实时读取。两项输入框能力仍要求当前会话记录的预设为 `liangshen`；打开设置不会让其他预设获得这些能力。
+`autoPlanEntry`、`promptPrediction`、`predictionModel`、`promptEnhancement` 与 `predictionCandidates` 实时读取。两项输入框能力仍要求当前会话记录的预设为 `liangshen`；打开设置不会让其他预设获得这些能力。
 
 ## 行为与限制
 
@@ -172,7 +173,7 @@ dsh plugin --profile web remove @linxin666/dsh-liangshen
 - shell 挂载上游标准 Stdio 栈，POSIX 注册 `bash`，win32 注册 `pwsh`——每个宿主恰好挂一个 shell 工具，带简短功能描述标题卡片与确定性退出码；
 - 文件工具继承宿主文件沙箱（不挂载裸 `dsh-fs-local`）；
 - preset 与 shell 访问具有相同信任等级，安装前可自行审阅 `presets/liangshen/`；
-- 插件不增加遥测。预测与增强只在使用对应 opt-in 功能时经现有 Host LLM 服务发起模型请求，不增加独立端点或凭据存储；
+- 插件不增加遥测。预测与增强只在使用对应 opt-in 功能时经现有 Host LLM 服务发起模型请求，不增加独立模型推理端点或凭据存储；预测模型下拉框另外经一条需要鉴权、只读的模型目录路由读取仅含 provider、模型与显示名的字段；
 - 不要在已经产生内容的会话中途切换 preset；
 - 需要 DSH 0.3.0-rc.4 或更高版本。
 

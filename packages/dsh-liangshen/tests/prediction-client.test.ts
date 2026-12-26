@@ -1,8 +1,15 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { PREDICTION_CLIENT_ROUTE, PREDICTION_SLOT_ID } from '../src/core/prediction.ts'
+import {
+  PREDICTION_CLIENT_ROUTE,
+  PREDICTION_CLIENT_TIMEOUT_MS,
+  PREDICTION_MODEL_CLIENT_ROUTE,
+  PREDICTION_SLOT_ID,
+  PREDICTION_TIMEOUT_MS,
+} from '../src/core/prediction.ts'
 import {
   PredictionClientController,
+  PredictionModelCatalogStore,
   installPredictionClient,
   type PredictionInputActionsLike,
   type PredictionInputFacts,
@@ -31,7 +38,7 @@ function makeFakeActions(initial: Partial<FakeEditorState> = {}) {
   }
   const insertCalls: { text: string; span: TokenSpanLike }[] = []
   const setDraftCalls: string[] = []
-  const submitCalls: number[] = []
+  const submitCalls: string[] = []
   const actions: PredictionInputActionsLike & { setDraft(t: string): void; submit(): void } = {
     captureInsertion(): TokenSpanLike {
       return { start: 0, end: 0, draftRev: state.draftRev }
@@ -53,7 +60,9 @@ function makeFakeActions(initial: Partial<FakeEditorState> = {}) {
       state.chipTokens = []
     },
     submit(): void {
-      submitCalls.push(state.draftRev)
+      submitCalls.push(state.draft)
+      state.draft = ''
+      state.draftRev += 1
     },
   }
   return { actions, state, insertCalls, setDraftCalls, submitCalls }
@@ -90,15 +99,27 @@ function facts(overrides: Partial<PredictionInputFacts> = {}): PredictionInputFa
     draft: '',
     draftRev: 5,
     phase: 'plain',
+    turn: 1,
+    seq: 10,
+    turnClosed: true,
+    turnEndReason: 'completed',
+    closingTextPresent: true,
+    sessionModel: 'deepseek/deepseek-chat',
     ...overrides,
   }
 }
 
+interface HarnessConfig {
+  promptPrediction: boolean
+  predictionCandidates: number
+  predictionModel?: string
+}
+
 function makeHarness(options: {
-  config?: { promptPrediction: boolean; predictionCandidates: number }
+  config?: HarnessConfig
   extraOptions?: Omit<PredictionClientOptions, 'fetchImpl'>
 } = {}) {
-  let config = options.config ?? { promptPrediction: true, predictionCandidates: 3 }
+  let config: HarnessConfig = options.config ?? { promptPrediction: true, predictionCandidates: 3 }
   const fetchCalls: FetchCallRecord[] = []
   let respond: (record: FetchCallRecord) => Promise<Response> = () =>
     Promise.resolve(okResponse(['补充单元测试', '运行测试验证', '总结本次改动']))
@@ -118,13 +139,12 @@ function makeHarness(options: {
     controller,
     fetchCalls,
     respond(fn: (record: FetchCallRecord) => Promise<Response>) { respond = fn },
-    setConfig(next: { promptPrediction: boolean; predictionCandidates: number }) { config = next },
+    setConfig(next: HarnessConfig) { config = next },
   }
 }
 
-async function showCandidates(h: ReturnType<typeof makeHarness>, fake: ReturnType<typeof makeFakeActions>, sessionId = 's1') {
-  h.controller.observe(facts({ sessionId, running: true }), fake.actions)
-  h.controller.observe(facts({ sessionId, running: false }), fake.actions)
+async function showLatest(h: ReturnType<typeof makeHarness>, fake: ReturnType<typeof makeFakeActions>, turn = 1, seq = 10, sessionId = 's1') {
+  h.controller.observe(facts({ sessionId, turn, seq }), fake.actions, 'obs-' + sessionId + '-' + String(turn))
   await flushMicrotasks()
 }
 
@@ -152,39 +172,45 @@ afterEach(() => {
 })
 
 describe('liangshen client prediction controller', () => {
-  it('user only requests after a running-to-settled transition with empty plain draft and deduplicates per turn', async () => {
-    // Given: an idle session observed for the first time and a fake fetch transport
+  it('user requests for latest completed turn only, deduplicates per turn and seq, and never auto-sends on response', async () => {
+    // Given: a LiangShen session with a completed turn 1 already settled and a fake transport
     const h = makeHarness()
-    const { actions } = makeFakeActions()
-    // When: initial idle observation, running frames and then one settle with repeated idle notifications occur
-    h.controller.observe(facts({ running: false }), actions)
-    h.controller.observe(facts({ running: true }), actions)
-    h.controller.observe(facts({ running: true }), actions)
-    const beforeSettle = h.fetchCalls.length
-    h.controller.observe(facts({ running: false }), actions)
+    const fake = makeFakeActions()
+    // When: turn 1 is observed without any local running transition, then an older tail and a newer turn 2 arrive
+    await showLatest(h, fake, 1, 10)
+    const afterFirst = { calls: h.fetchCalls.length, visible: h.controller.getSnapshot().visible }
+    h.controller.observe(facts({ turn: 0, seq: 4 }), fake.actions, 'older-tail')
     await flushMicrotasks()
-    h.controller.observe(facts({ running: false }), actions)
-    h.controller.observe(facts({ running: false }), actions)
-    // Then: exactly one POST fired on settle and repeated idle frames do not re-request
-    expect(beforeSettle).toBe(0)
-    expect(h.fetchCalls).toHaveLength(1)
-    const call = h.fetchCalls[0]
-    expect(call?.url).toBe(PREDICTION_CLIENT_ROUTE)
-    expect(call?.init.method).toBe('POST')
-    expect(call?.init.credentials).toBe('same-origin')
-    expect(call?.body).toEqual({ sessionId: 's1', draftRev: 5, limit: 3 })
+    const afterOlderTail = h.fetchCalls.length
+    await showLatest(h, fake, 2, 22)
+    await showLatest(h, fake, 2, 22)
+    // Then: one request per distinct latest turn and seq, older turn never re-triggers, and responses never insert or submit
+    expect(afterFirst).toEqual({ calls: 1, visible: true })
+    expect(afterOlderTail).toBe(1)
+    expect(h.fetchCalls).toHaveLength(2)
+    expect(h.fetchCalls[0]?.url).toBe(PREDICTION_CLIENT_ROUTE)
+    expect(h.fetchCalls[0]?.init.method).toBe('POST')
+    expect(h.fetchCalls[0]?.init.credentials).toBe('same-origin')
+    expect(h.fetchCalls[0]?.body).toEqual({ sessionId: 's1', draftRev: 5, limit: 3 })
     expect(h.controller.getSnapshot()).toMatchObject({
       visible: true,
       sessionId: 's1',
       candidates: ['补充单元测试', '运行测试验证', '总结本次改动'],
       activeIndex: 0,
       draftRev: 5,
+      turn: 2,
+      seq: 22,
     })
+    expect(fake.insertCalls).toEqual([])
+    expect(fake.submitCalls).toEqual([])
+    expect(fake.state.draft).toBe('')
   })
 
-  it('user never requests for running, non-empty draft, busy phase, blank, removed or read-only subagent states', async () => {
-    // Given: twelve state combinations evaluated from an already-running session
+  it('user never requests for running, non-closed turn, non-empty draft, busy phase, blank, removed or read-only states', async () => {
+    // Given: state combinations observed on the latest turn tail including non-completed end reasons and textless closing
     const variants: Partial<PredictionInputFacts>[] = [
+      { running: true },
+      { turnClosed: false },
       { draft: 'draft text' },
       { phase: 'submitting' },
       { phase: 'adjudicating' },
@@ -197,55 +223,58 @@ describe('liangshen client prediction controller', () => {
       { subagentMode: 'one-shot' },
       { subagentMode: 'unknown' },
       { subagentMode: 'continuable', canPrompt: false },
+      { turnEndReason: 'aborted' },
+      { turnEndReason: 'error' },
+      { turnEndReason: 'blocked' },
+      { turnEndReason: 'interrupted' },
+      { turnEndReason: 'max-tokens' },
+      { closingTextPresent: false },
       { subagentMode: 'continuable', canPrompt: true },
     ]
     const counts: number[] = []
-    // When: each variant transitions from running to settled
+    // When: each variant is observed repeatedly
     for (const variant of variants) {
       const h = makeHarness()
       const { actions } = makeFakeActions()
-      h.controller.observe(facts({ running: true, ...variant }), actions)
-      h.controller.observe(facts({ running: false, ...variant }), actions)
+      h.controller.observe(facts(variant), actions)
+      h.controller.observe(facts(variant), actions)
       await flushMicrotasks()
       counts.push(h.fetchCalls.length)
       h.controller.dispose()
     }
-    // Then: every ineligible state made zero requests while only the continuable writable subagent requested
-    expect(counts).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])
+    // Then: only the continuable writable subagent turn tail requests
+    expect(counts).toEqual(variants.map((_, index) => (index === variants.length - 1 ? 1 : 0)))
   })
 
-  it('user never requests or displays predictions outside the LiangShen preset', async () => {
+  it('user never requests or sends predictions outside the LiangShen preset', async () => {
     // Given: an enabled controller whose current session resolves to another preset
     const h = makeHarness({ extraOptions: { isLiangShenSession: () => false } })
     const fake = makeFakeActions()
-    // When: a running turn settles with an empty draft
-    h.controller.observe(facts({ running: true }), fake.actions)
-    h.controller.observe(facts({ running: false }), fake.actions)
-    await flushMicrotasks()
-    // Then: no request, visible candidate, adoption, or draft write occurs
+    // When: latest completed turn tail is observed and adoption is attempted
+    await showLatest(h, fake, 1, 10)
+    // Then: no request, visible candidate, insertion, or submit occurs
     expect(h.fetchCalls).toHaveLength(0)
     expect(h.controller.getSnapshot().visible).toBe(false)
     expect(h.controller.adopt()).toBe(false)
     expect(fake.state.draft).toBe('')
+    expect(fake.submitCalls).toEqual([])
   })
 
   it('user honors promptPrediction off and discards an in-flight response when disabled mid-flight', async () => {
-    // Given: prediction disabled in live settings and then enabled for one request
+    // Given: prediction disabled in live settings and then enabled for one latest turn
     const h = makeHarness({ config: { promptPrediction: false, predictionCandidates: 3 } })
     const { actions } = makeFakeActions()
-    h.controller.observe(facts({ running: true }), actions)
-    h.controller.observe(facts({ running: false }), actions)
-    await flushMicrotasks()
+    await showLatest(h, makeFakeActions(), 1, 10)
     const disabledCalls = h.fetchCalls.length
 
     const pendingResponse = Promise.withResolvers<Response>()
     h.respond(() => pendingResponse.promise)
+    // When: prediction is enabled for turn 2 and then disabled again while its request is in flight
     h.setConfig({ promptPrediction: true, predictionCandidates: 3 })
-    h.controller.observe(facts({ running: true }), actions)
-    h.controller.observe(facts({ running: false }), actions)
+    await showLatest(h, makeFakeActions(), 2, 20)
     const inflightCalls = h.fetchCalls.length
     h.setConfig({ promptPrediction: false, predictionCandidates: 3 })
-    h.controller.observe(facts({ running: false }), actions)
+    h.controller.observe(facts({ turn: 2, seq: 20 }), actions)
     const abortedOnDisable = h.fetchCalls[0]?.signal?.aborted
     pendingResponse.resolve(okResponse(['不应显示的旧候选']))
     await flushMicrotasks()
@@ -253,13 +282,11 @@ describe('liangshen client prediction controller', () => {
     const hRace = makeHarness({ config: { promptPrediction: true, predictionCandidates: 3 } })
     const pendingRace = Promise.withResolvers<Response>()
     hRace.respond(() => pendingRace.promise)
-    hRace.controller.observe(facts({ running: true }), actions)
-    hRace.controller.observe(facts({ running: false }), actions)
+    await showLatest(hRace, makeFakeActions(), 1, 10)
     hRace.setConfig({ promptPrediction: false, predictionCandidates: 3 })
     pendingRace.resolve(okResponse(['被动丢弃的迟到候选']))
     await flushMicrotasks()
-    // When: the response arrives after the config toggle disabled prediction
-    // Then: nothing becomes visible and active disable aborts the in-flight signal
+    // Then: nothing becomes visible and active disable aborted the in-flight signal
     expect(disabledCalls).toBe(0)
     expect(inflightCalls).toBe(1)
     expect(abortedOnDisable).toBe(true)
@@ -274,31 +301,30 @@ describe('liangshen client prediction controller', () => {
     hThree.respond(() => Promise.resolve(okResponse(six)))
     const hTwo = makeHarness({ config: { promptPrediction: true, predictionCandidates: 2 } })
     hTwo.respond(() => Promise.resolve(okResponse(six)))
-    const a1 = makeFakeActions().actions
-    const a2 = makeFakeActions().actions
-    // When: both settle and receive responses
-    hThree.controller.observe(facts({ running: true }), a1)
-    hThree.controller.observe(facts({ running: false }), a1)
-    hTwo.controller.observe(facts({ running: true }), a2)
-    hTwo.controller.observe(facts({ running: false }), a2)
-    await flushMicrotasks()
-    // Then: lists are capped to 3 and 2 and request body carries configured limit
+    const f1 = makeFakeActions()
+    const f2 = makeFakeActions()
+    // When: both latest turns complete and receive responses
+    await showLatest(hThree, f1, 1, 10)
+    await showLatest(hTwo, f2, 1, 10)
+    // Then: lists are capped to 3 and 2, request body carries configured limit, and nothing auto-sends
     expect(hThree.controller.getSnapshot().candidates).toEqual(six.slice(0, 3))
     expect(hTwo.controller.getSnapshot().candidates).toEqual(six.slice(0, 2))
     expect(hTwo.fetchCalls[0]?.body.limit).toBe(2)
+    expect(f1.submitCalls).toEqual([])
+    expect(f2.submitCalls).toEqual([])
   })
 
-  it('user adopts a candidate via insertText CAS without setDraft, submit or attachment chip loss', async () => {
-    // Given: predictions visible above an empty draft that still owns an attachment chip
+  it('user explicit candidate click sends once via insertText CAS and submit and immediately collapses', async () => {
+    // Given: visible predictions for turn 1 above an empty draft with an attachment chip
     const h = makeHarness()
     const fake = makeFakeActions({ attachmentIds: ['file-chip-1'], chipTokens: ['chip-token'] })
-    await showCandidates(h, fake)
-    expect(h.controller.getSnapshot().visible).toBe(true)
-    // When: the user clicks the second candidate, clicks again and later clears draft back to empty
-    const firstAdopt = h.controller.adopt(1)
-    const secondAdopt = h.controller.adopt(1)
-    h.controller.observe(facts({ running: false, draft: '', draftRev: fake.state.draftRev }), fake.actions)
-    // Then: exactly one insertText ran, no setDraft/submit ran, chips survived and UI stayed collapsed
+    await showLatest(h, fake, 1, 10)
+    // When: user clicks candidate 1 twice rapidly and observes the same turn again
+    const firstAdopt = h.controller.adopt(1, { turn: 1, seq: 10 })
+    const secondAdopt = h.controller.adopt(1, { turn: 1, seq: 10 })
+    h.controller.observe(facts({ turn: 1, seq: 10 }), fake.actions, 'obs-s1-1')
+    await flushMicrotasks()
+    // Then: exactly one CAS insert and one submit happened, never setDraft, and re-observe cannot reopen this turn
     expect(firstAdopt).toBe(true)
     expect(secondAdopt).toBe(false)
     expect(fake.insertCalls).toEqual([{
@@ -306,31 +332,47 @@ describe('liangshen client prediction controller', () => {
       span: { start: 0, end: 0, draftRev: 5 },
     }])
     expect(fake.setDraftCalls).toEqual([])
-    expect(fake.submitCalls).toEqual([])
-    expect(fake.state.draft).toBe('运行测试验证')
+    expect(fake.submitCalls).toEqual(['运行测试验证'])
+    expect(fake.state.draft).toBe('')
     expect(fake.state.attachmentIds).toEqual(['file-chip-1'])
-    expect(fake.state.chipTokens).toEqual(['chip-token'])
     expect(h.controller.getSnapshot().visible).toBe(false)
+    expect(h.fetchCalls).toHaveLength(1)
   })
 
-  it('user discards adoption when user typed before clicking, including before React re-observes', async () => {
+  it('user click from an older turn tail ref is a pure no-op that leaves current suggestions untouched', async () => {
+    // Given: turn 2 suggestions are visible and an old turn 1 tail still has a stale handler reference
+    const h = makeHarness()
+    const fake = makeFakeActions()
+    await showLatest(h, fake, 1, 10)
+    await showLatest(h, fake, 2, 20)
+    // When: the stale turn 1 button calls adopt with its old turn/seq ref
+    const staleClick = h.controller.adopt(0, { turn: 1, seq: 10 })
+    // Then: nothing inserts or submits and turn 2 suggestions remain visible
+    expect(staleClick).toBe(false)
+    expect(fake.insertCalls).toEqual([])
+    expect(fake.submitCalls).toEqual([])
+    expect(h.controller.getSnapshot().visible).toBe(true)
+    expect(h.controller.getSnapshot().turn).toBe(2)
+  })
+
+  it('user discards send when user typed before clicking, including before React re-observes', async () => {
     // Given: visible predictions for draftRev 5 and two editor states where user typed first
     const hObserved = makeHarness()
     const fObserved = makeFakeActions()
-    await showCandidates(hObserved, fObserved)
+    await showLatest(hObserved, fObserved, 1, 10)
     fObserved.state.draft = '我已经在输入'
     fObserved.state.draftRev = 6
-    hObserved.controller.observe(facts({ draft: '我已经在输入', draftRev: 6 }), fObserved.actions)
+    hObserved.controller.observe(facts({ draft: '我已经在输入', draftRev: 6 }), fObserved.actions, 'obs-s1-1')
     const afterObservedAdopt = hObserved.controller.adopt()
 
     const hRace = makeHarness()
     const fRace = makeFakeActions()
-    await showCandidates(hRace, fRace)
+    await showLatest(hRace, fRace, 1, 10)
     fRace.state.draft = '抢先输入'
     fRace.state.draftRev = 6
     // When: user clicks before the next observe effect runs
     const raceAdopt = hRace.controller.adopt()
-    // Then: neither path overwrites the user draft or uses setDraft/submit
+    // Then: neither path overwrites the user draft or submits
     expect(afterObservedAdopt).toBe(false)
     expect(raceAdopt).toBe(false)
     expect(fObserved.state.draft).toBe('我已经在输入')
@@ -341,101 +383,134 @@ describe('liangshen client prediction controller', () => {
     expect(hRace.controller.getSnapshot().visible).toBe(false)
   })
 
-  it('user discards adoption when submission phase locks the editor or insertText CAS refuses', async () => {
-    // Given: visible predictions whose editor phase silently moved to submitting without a React re-render yet
-    const h = makeHarness()
-    const fake = makeFakeActions()
-    await showCandidates(h, fake)
-    fake.state.phase = 'submitting'
-    fake.state.insertForceFalse = true
-    // When: adoption is attempted against the live locked editor
-    const adopted = h.controller.adopt(0)
-    // Then: insertText refusal is honored, draft untouched, prediction hidden and nothing submitted
-    expect(adopted).toBe(false)
-    expect(fake.insertCalls).toHaveLength(1)
-    expect(fake.state.draft).toBe('')
-    expect(fake.setDraftCalls).toEqual([])
-    expect(fake.submitCalls).toEqual([])
-    expect(h.controller.getSnapshot().visible).toBe(false)
+  it('user discards send when insertion CAS refuses or session starts running before click', async () => {
+    // Given: two visible predictions controllers, one with CAS refusal and one starting a new turn
+    const hCas = makeHarness()
+    const fCas = makeFakeActions()
+    await showLatest(hCas, fCas, 1, 10)
+    fCas.state.insertForceFalse = true
+    const hRun = makeHarness()
+    const fRun = makeFakeActions()
+    await showLatest(hRun, fRun, 1, 10)
+    hRun.controller.observe(facts({ turn: 1, seq: 10, running: true }), fRun.actions, 'obs-s1-1')
+    // When: adoption is attempted after CAS failure or while session is running
+    const casResult = hCas.controller.adopt(0)
+    const runningResult = hRun.controller.adopt(0)
+    // Then: both refuse, neither submits, and draft stays empty
+    expect(casResult).toBe(false)
+    expect(fCas.insertCalls).toHaveLength(1)
+    expect(fCas.submitCalls).toEqual([])
+    expect(runningResult).toBe(false)
+    expect(fRun.insertCalls).toEqual([])
+    expect(fRun.submitCalls).toEqual([])
+    expect(hCas.controller.getSnapshot().visible).toBe(false)
+    expect(hRun.controller.getSnapshot().visible).toBe(false)
   })
 
   it('user discards a stale response when draftRev changed in place before re-observe', async () => {
-    // Given: an in-flight manual response and a user who typed and deleted back to empty (draftRev advanced)
+    // Given: an in-flight request for draftRev 5 and a user who typed and deleted back to empty (draftRev advanced)
     const h = makeHarness()
     const fake = makeFakeActions()
     const deferred = Promise.withResolvers<Response>()
     h.respond(() => deferred.promise)
-    h.controller.observe(facts({ running: true }), fake.actions)
-    h.controller.observe(facts({ running: false }), fake.actions)
+    h.controller.observe(facts({ turn: 1, seq: 10 }), fake.actions, 'obs-1')
     fake.state.draftRev = 7
     fake.state.draft = ''
     // When: the old response arrives before React re-observed the new draftRev
     deferred.resolve(okResponse(['过期候选指令']))
     await flushMicrotasks()
-    // Then: CAS revision comparison drops it and keeps the dock hidden
+    // Then: CAS revision comparison drops it and keeps the menu hidden without sending
     expect(h.controller.getSnapshot().visible).toBe(false)
     expect(h.controller.getSnapshot().candidates).toEqual([])
     expect(fake.setDraftCalls).toEqual([])
+    expect(fake.submitCalls).toEqual([])
   })
 
-  it('user aborts and discards in-flight predictions when running resumes, draft grows or session detaches', async () => {
-    // Given: three separate in-flight requests for three sessions
+  it('user aborts in-flight work on running, draft, or last detach while ignoring partial tail unmounts', async () => {
+    // Given: four in-flight requests on sessions A, B, C, D where D has two mounted tail observers
     const h = makeHarness()
-    const pending = [Promise.withResolvers<Response>(), Promise.withResolvers<Response>(), Promise.withResolvers<Response>()]
+    const pending = Array.from({ length: 4 }, () => Promise.withResolvers<Response>())
     let callIndex = 0
     h.respond(() => pending[callIndex++]!.promise)
     const a1 = makeFakeActions().actions
     const a2 = makeFakeActions().actions
     const a3 = makeFakeActions().actions
-    h.controller.observe(facts({ sessionId: 'A', running: true }), a1)
-    h.controller.observe(facts({ sessionId: 'A', running: false }), a1)
-    h.controller.observe(facts({ sessionId: 'B', running: true }), a2)
-    h.controller.observe(facts({ sessionId: 'B', running: false }), a2)
-    h.controller.observe(facts({ sessionId: 'C', running: true }), a3)
-    h.controller.observe(facts({ sessionId: 'C', running: false }), a3)
-    expect(h.fetchCalls).toHaveLength(3)
-    // When: A starts running again, B draft becomes non-empty, C detaches; then all three resolve late
-    h.controller.observe(facts({ sessionId: 'A', running: true }), a1)
-    h.controller.observe(facts({ sessionId: 'B', draft: '用户输入了', draftRev: 6 }), a2)
-    h.controller.detach('C')
-    pending[0]!.resolve(okResponse(['A 的旧响应']))
-    pending[1]!.resolve(okResponse(['B 的旧响应']))
-    pending[2]!.resolve(okResponse(['C 的旧响应']))
+    const a4 = makeFakeActions().actions
+    h.controller.observe(facts({ sessionId: 'A' }), a1, 'A1')
+    h.controller.observe(facts({ sessionId: 'B' }), a2, 'B1')
+    h.controller.observe(facts({ sessionId: 'C' }), a3, 'C1')
+    h.controller.observe(facts({ sessionId: 'D' }), a4, 'D-old')
+    h.controller.observe(facts({ sessionId: 'D' }), a4, 'D-latest')
+    // When: A starts running, B draft grows, C detaches, D loses one of two observers and then the last one
+    h.controller.observe(facts({ sessionId: 'A', running: true }), a1, 'A1')
+    h.controller.observe(facts({ sessionId: 'B', draft: '用户输入了', draftRev: 6 }), a2, 'B1')
+    h.controller.detach('C', 'C1')
+    h.controller.detach('D', 'D-old')
+    const dSignalAfterPartialDetach = h.fetchCalls[3]?.signal?.aborted
+    h.controller.detach('D', 'D-latest')
+    for (const item of pending) item.resolve(okResponse(['迟到响应内容']))
     await flushMicrotasks()
-    // Then: all three fetch signals aborted and nothing is displayed
+    // Then: partial D detach kept D alive while full invalidations aborted A, B, C, D and nothing displays
+    expect(h.fetchCalls).toHaveLength(4)
+    expect(dSignalAfterPartialDetach).toBe(false)
     expect(h.fetchCalls.every(call => call.signal?.aborted === true)).toBe(true)
     expect(h.controller.getSnapshot().visible).toBe(false)
     expect(h.controller.getSnapshot().candidates).toEqual([])
   })
 
-  it('user suppresses superseded responses so an older slow request cannot overwrite a newer turn', async () => {
-    // Given: turn 1 request hangs while a second turn completes and resolves first
+  it('user suppresses superseded turn responses so an older slow turn cannot overwrite the newer latest turn', async () => {
+    // Given: turn 1 request hangs while turn 2 completes and resolves first
     const h = makeHarness()
     const slow = Promise.withResolvers<Response>()
     const fast = Promise.withResolvers<Response>()
     let calls = 0
     h.respond(() => (calls++ === 0 ? slow.promise : fast.promise))
     const fake = makeFakeActions()
-    h.controller.observe(facts({ running: true }), fake.actions)
-    h.controller.observe(facts({ running: false }), fake.actions)
-    h.controller.observe(facts({ running: true }), fake.actions)
-    h.controller.observe(facts({ running: false }), fake.actions)
+    h.controller.observe(facts({ turn: 1, seq: 10 }), fake.actions, 'turn-1')
+    h.controller.observe(facts({ turn: 2, seq: 20 }), fake.actions, 'turn-2')
     fast.resolve(okResponse(['新一轮的建议']))
     await flushMicrotasks()
-    expect(h.controller.getSnapshot().candidates).toEqual(['新一轮的建议'])
     // When: the stale turn-1 response finally resolves
     slow.resolve(okResponse(['上一轮的迟到建议']))
     await flushMicrotasks()
-    // Then: the newer candidates remain untouched
+    // Then: the turn-1 signal aborted and turn-2 candidates remain visible
     expect(h.fetchCalls[0]?.signal?.aborted).toBe(true)
+    expect(h.controller.getSnapshot().turn).toBe(2)
     expect(h.controller.getSnapshot().candidates).toEqual(['新一轮的建议'])
   })
 
-  it('user collapses on Escape and switches with Alt+Arrow keys without swallowing plain Enter', async () => {
+  it('user Alt+Enter sends highlighted candidate once while plain Enter and repeat Alt+Enter never double-send', async () => {
+    // Given: three visible candidates and active index switched to 1 via Alt+ArrowDown
+    const h = makeHarness()
+    const fake = makeFakeActions()
+    await showLatest(h, fake, 1, 10)
+    const down = keyEvent('ArrowDown', { altKey: true })
+    h.controller.handleKey(down.event)
+    const plainEnter = keyEvent('Enter')
+    // When: user presses plain Enter first, then Alt+Enter twice
+    const plainHandled = h.controller.handleKey(plainEnter.event)
+    const altEnter = keyEvent('Enter', { altKey: true })
+    const secondAltEnter = keyEvent('Enter', { altKey: true })
+    const handled = h.controller.handleKey(altEnter.event)
+    const secondHandled = h.controller.handleKey(secondAltEnter.event)
+    // Then: plain Enter passed through; Alt+Enter sent candidate 1 once, consumed the event, collapsed, and ignored repeat
+    expect(plainHandled).toBe(false)
+    expect(plainEnter.record).toEqual({ prevented: 0, stopped: 0 })
+    expect(handled).toBe(true)
+    expect(altEnter.record).toEqual({ prevented: 1, stopped: 1 })
+    expect(secondHandled).toBe(false)
+    expect(secondAltEnter.record).toEqual({ prevented: 0, stopped: 0 })
+    expect(fake.insertCalls.map(call => call.text)).toEqual(['运行测试验证'])
+    expect(fake.submitCalls).toEqual(['运行测试验证'])
+    expect(fake.setDraftCalls).toEqual([])
+    expect(h.controller.getSnapshot().visible).toBe(false)
+  })
+
+  it('user collapses on Escape and switches with Alt+Up and Alt+Down without swallowing plain Enter', async () => {
     // Given: three visible candidates at index 0
     const h = makeHarness()
     const fake = makeFakeActions()
-    await showCandidates(h, fake)
+    await showLatest(h, fake, 1, 10)
     const down1 = keyEvent('ArrowDown', { altKey: true })
     const down2 = keyEvent('ArrowDown', { altKey: true })
     const down3 = keyEvent('ArrowDown', { altKey: true })
@@ -453,7 +528,7 @@ describe('liangshen client prediction controller', () => {
     const plainEnter = h.controller.handleKey(enter.event)
     const escHandled = h.controller.handleKey(esc.event)
     const secondEscHandled = h.controller.handleKey(secondEsc.event)
-    // Then: indices moved 0->1->2->0->2, plain Enter was not consumed, Esc consumed once and second Esc passes through
+    // Then: indices moved 0->1->2->0->2, plain Enter was not consumed, Esc consumed once and second Esc passes through without send
     expect([r1, r2, r3, indexAfterWrap, r4, indexAfterUp]).toEqual([true, true, true, 0, true, 2])
     expect(down1.record).toEqual({ prevented: 1, stopped: 1 })
     expect(plainEnter).toBe(false)
@@ -463,57 +538,42 @@ describe('liangshen client prediction controller', () => {
     expect(secondEscHandled).toBe(false)
     expect(secondEsc.record).toEqual({ prevented: 0, stopped: 0 })
     expect(h.controller.getSnapshot().visible).toBe(false)
-    expect(fake.setDraftCalls).toEqual([])
-  })
-
-  it('user fills highlighted candidate on Alt+Enter into draft without submitting or hijacking plain Enter', async () => {
-    // Given: three visible candidates and active index switched to 1
-    const h = makeHarness()
-    const fake = makeFakeActions()
-    await showCandidates(h, fake)
-    h.controller.handleKey(keyEvent('ArrowDown', { altKey: true }).event)
-    const altEnter = keyEvent('Enter', { altKey: true })
-    // When: user presses Alt+Enter
-    const handled = h.controller.handleKey(altEnter.event)
-    // Then: candidate 1 is inserted via CAS, Enter was consumed so composer never submits it, snapshot collapses
-    expect(handled).toBe(true)
-    expect(altEnter.record).toEqual({ prevented: 1, stopped: 1 })
-    expect(fake.state.draft).toBe('运行测试验证')
-    expect(fake.insertCalls).toHaveLength(1)
-    expect(fake.setDraftCalls).toEqual([])
     expect(fake.submitCalls).toEqual([])
-    expect(h.controller.getSnapshot().visible).toBe(false)
+    h.controller.observe(facts({ turn: 1, seq: 10 }), fake.actions, 'obs-s1-1')
+    await flushMicrotasks()
+    expect(h.fetchCalls).toHaveLength(1)
   })
 
   it('user yields keyboard priority to IME composition, open slash or mention menus and modals', async () => {
     // Given: visible predictions
     const h = makeHarness()
     const fake = makeFakeActions()
-    await showCandidates(h, fake)
+    await showLatest(h, fake, 1, 10)
     const imeEsc = keyEvent('Escape', { isComposing: true })
     const ime229 = keyEvent('Escape', { keyCode: 229 })
     const menuEsc = keyEvent('Escape')
-    const menuAlt = keyEvent('ArrowDown', { altKey: true })
+    const menuAltEnter = keyEvent('Enter', { altKey: true })
     const modalEsc = keyEvent('Escape')
     // When: IME composition or open menu/modal guards are active
     const results = [
       h.controller.handleKey(imeEsc.event, {}),
       h.controller.handleKey(ime229.event, {}),
       h.controller.handleKey(menuEsc.event, { menuOpen: true }),
-      h.controller.handleKey(menuAlt.event, { menuOpen: true }),
+      h.controller.handleKey(menuAltEnter.event, { menuOpen: true }),
       h.controller.handleKey(modalEsc.event, { modalOpen: true }),
     ]
-    // Then: every key passes through untouched and predictions stay open
+    // Then: every key passes through untouched, predictions stay open, and nothing was sent
     expect(results).toEqual([false, false, false, false, false])
-    for (const rec of [imeEsc, ime229, menuEsc, menuAlt, modalEsc]) {
+    for (const rec of [imeEsc, ime229, menuEsc, menuAltEnter, modalEsc]) {
       expect(rec.record).toEqual({ prevented: 0, stopped: 0 })
     }
     expect(h.controller.getSnapshot().visible).toBe(true)
     expect(h.controller.getSnapshot().activeIndex).toBe(0)
+    expect(fake.submitCalls).toEqual([])
   })
 
   it('user silently degrades HTTP errors, non-ok payloads and network failures and recovers on a later turn', async () => {
-    // Given: three failing responses followed by a normal response
+    // Given: three failing responses followed by a normal response across four distinct completed turns
     const h = makeHarness()
     const modes: ('http500' | 'badOk' | 'throw')[] = ['http500', 'badOk', 'throw']
     h.respond(() => {
@@ -524,21 +584,18 @@ describe('liangshen client prediction controller', () => {
     })
     const fake = makeFakeActions()
     // When: three turns fail and a fourth turn succeeds
-    for (let turn = 0; turn < 3; turn += 1) {
-      h.controller.observe(facts({ running: true }), fake.actions)
-      h.controller.observe(facts({ running: false }), fake.actions)
-      await flushMicrotasks()
+    for (let turn = 1; turn <= 3; turn += 1) {
+      await showLatest(h, fake, turn, turn * 10)
     }
     const afterFailuresVisible = h.controller.getSnapshot().visible
     h.respond(() => Promise.resolve(okResponse(['恢复后的下一步指令'])))
-    h.controller.observe(facts({ running: true }), fake.actions)
-    h.controller.observe(facts({ running: false }), fake.actions)
-    await flushMicrotasks()
+    await showLatest(h, fake, 4, 40)
     // Then: failures never throw or show UI and a later turn recovers cleanly
     expect(afterFailuresVisible).toBe(false)
     expect(h.fetchCalls).toHaveLength(4)
     expect(h.controller.getSnapshot().candidates).toEqual(['恢复后的下一步指令'])
     expect(h.controller.getSnapshot().visible).toBe(true)
+    expect(h.controller.getSnapshot().turn).toBe(4)
   })
 
   it('user times out a hung client fetch and aborts its signal deterministically', async () => {
@@ -550,20 +607,20 @@ describe('liangshen client prediction controller', () => {
         record.signal?.addEventListener('abort', () => { reject(new Error('aborted')) }, { once: true })
       }))
       const fake = makeFakeActions()
-      h.controller.observe(facts({ running: true }), fake.actions)
-      h.controller.observe(facts({ running: false }), fake.actions)
+      h.controller.observe(facts({ turn: 1, seq: 10 }), fake.actions, 'obs-timeout')
       // When: the timeout deadline elapses without a response
       await vi.advanceTimersByTimeAsync(1_000)
       await flushMicrotasks()
-      // Then: the request signal aborted and no candidates became visible
+      // Then: the request signal aborted and no candidates became visible or sent
       expect(h.fetchCalls[0]?.signal?.aborted).toBe(true)
       expect(h.controller.getSnapshot().visible).toBe(false)
+      expect(fake.submitCalls).toEqual([])
     } finally {
       vi.useRealTimers()
     }
   })
 
-  it('operator installs client slots on conversation.input.dock and cleans up listeners and inflight work on dispose', async () => {
+  it('operator installs prediction on conversation.chat.turnTail only and cleans up listeners and inflight work on dispose', async () => {
     // Given: a minimal client context with fake slots and key listener registration
     const registered: { options: Record<string, unknown>; component: unknown }[] = []
     const injectKeys: string[] = []
@@ -596,17 +653,16 @@ describe('liangshen client prediction controller', () => {
       isLiangShenSession: () => true,
     })
     const fake = makeFakeActions()
-    controller.observe(facts({ running: true }), fake.actions)
-    controller.observe(facts({ running: false }), fake.actions)
+    controller.observe(facts({ turn: 1, seq: 10 }), fake.actions, 'obs-install')
     await flushMicrotasks()
     // When: the component registration face is inspected and plugin teardown runs
     const injectFn = registered[0]?.options.inject as (() => { prediction: { getSnapshot(): { visible: boolean } } }) | undefined
     const faceSnapshot = injectFn?.().prediction.getSnapshot()
     for (const teardown of teardowns) teardown()
-    // Then: slot id and scope key match the official dock and teardown removes every resource
-    expect(injectKeys).toEqual(['conversation.input.dock'])
+    // Then: slot id and scope key match official turnTail (never composer input dock) and teardown removes every resource
+    expect(injectKeys).toEqual(['conversation.chat.turnTail'])
     expect(registered).toHaveLength(1)
-    expect(registered[0]?.options.name).toBe('conversation.input.dock')
+    expect(registered[0]?.options.name).toBe('conversation.chat.turnTail')
     expect(registered[0]?.options.id).toBe(PREDICTION_SLOT_ID)
     expect(faceSnapshot?.visible).toBe(true)
     expect(capturedKeyListener).toBeInstanceOf(Function)
@@ -617,18 +673,23 @@ describe('liangshen client prediction controller', () => {
     expect(controller.getSnapshot().candidates).toEqual([])
   })
 
-  it('user refreshes live candidates and cancels work immediately when config subscription fires', async () => {
-    // Given: installed client with two visible candidates and a subscribeConfig hook
+  it('user refreshes live candidates on signature change and cancels work immediately when config subscription fires', async () => {
+    // Given: installed client with three visible candidates and a subscribeConfig hook
     let config = { promptPrediction: true, predictionCandidates: 3 }
     let configListener: (() => void) | undefined
     let unsubscribed = 0
+    const limits: number[] = []
     const teardowns: (() => void)[] = []
     const ctx = {
       get() { return undefined },
       effect(fn: () => () => void) { teardowns.push(fn()); return () => {} },
     } as unknown as Context
     const controller = installPredictionClient(ctx, () => config, {
-      fetchImpl: (() => Promise.resolve(okResponse(['候选一指令', '候选二指令', '候选三指令']))) as unknown as typeof fetch,
+      fetchImpl: ((_url: string, init?: RequestInit) => {
+        const parsed = JSON.parse(String(init?.body ?? '{}')) as { limit?: number }
+        limits.push(parsed.limit ?? -1)
+        return Promise.resolve(okResponse(['候选一指令', '候选二指令', '候选三指令']))
+      }) as unknown as typeof fetch,
       addKeyListener: () => () => {},
       isLiangShenSession: () => true,
       subscribeConfig(listener: () => void) {
@@ -637,20 +698,385 @@ describe('liangshen client prediction controller', () => {
       },
     })
     const fake = makeFakeActions()
-    controller.observe(facts({ running: true }), fake.actions)
-    controller.observe(facts({ running: false }), fake.actions)
+    controller.observe(facts({ turn: 1, seq: 10 }), fake.actions, 'obs-cfg')
     await flushMicrotasks()
-    expect(controller.getSnapshot().candidates).toHaveLength(3)
     // When: user lowers predictionCandidates to 1 and then disables promptPrediction
     config = { promptPrediction: true, predictionCandidates: 1 }
     configListener?.()
+    const hiddenDuringRefetch = controller.getSnapshot().visible
+    await flushMicrotasks()
     const afterShrink = controller.getSnapshot().candidates
     config = { promptPrediction: false, predictionCandidates: 1 }
     configListener?.()
     for (const teardown of teardowns) teardown()
-    // Then: visible candidates shrink live, disable hides them and teardown releases subscription
+    // Then: candidate count change hid old list and refetched once with limit 1; disable hid and teardown released subscription
+    expect(limits).toEqual([3, 1])
+    expect(hiddenDuringRefetch).toBe(false)
     expect(afterShrink).toEqual(['候选一指令'])
     expect(unsubscribed).toBe(1)
     expect(controller.getSnapshot().visible).toBe(false)
+  })
+  it('user model catalog store loads safe deduplicated options and coalesces concurrent loads', async () => {
+    // Given: a deferred fetch response carrying duplicate models and credential-like extra fields
+    const deferred = Promise.withResolvers<Response>()
+    const calls: Array<{ url: string; init: RequestInit }> = []
+    const fetchImpl = ((url: string, init: RequestInit = {}) => {
+      calls.push({ url, init })
+      return deferred.promise
+    }) as unknown as typeof fetch
+    const store = new PredictionModelCatalogStore({ fetchImpl })
+    try {
+      // When: two loads start while the first request is still in flight and then resolve
+      const first = store.load()
+      const second = store.load()
+      const loadingSnapshot = store.getSnapshot()
+      deferred.resolve({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({
+          ok: true,
+          models: [
+            { provider: 'deepseek', model: 'deepseek-chat', label: 'DeepSeek Chat', apiKey: 'sk-browser-secret' },
+            { provider: 'deepseek', model: 'deepseek-chat', label: 'Duplicate' },
+            { provider: 'openrouter', model: 'anthropic/claude-3.5', label: '' },
+          ],
+        }),
+      } as unknown as Response)
+      await Promise.all([first, second])
+      // Then: one GET request ran with same-origin credentials, state is ready, and only safe unique triples remain
+      expect(first === second).toBe(true)
+      expect(calls).toHaveLength(1)
+      expect(calls[0]?.url).toBe(PREDICTION_MODEL_CLIENT_ROUTE)
+      expect(calls[0]?.init.method).toBe('GET')
+      expect(calls[0]?.init.credentials).toBe('same-origin')
+      expect(loadingSnapshot.status).toBe('loading')
+      expect(store.getSnapshot()).toEqual({
+        status: 'ready',
+        partial: false,
+        models: [
+          { provider: 'deepseek', model: 'deepseek-chat', label: 'DeepSeek Chat' },
+          { provider: 'openrouter', model: 'anthropic/claude-3.5', label: 'anthropic/claude-3.5' },
+        ],
+      })
+      expect(JSON.stringify(store.getSnapshot()).includes('sk-browser-secret')).toBe(false)
+    } finally {
+      store.dispose()
+    }
+  })
+
+  it('user model catalog store distinguishes empty and partial catalogs from failures and recovers on retry', async () => {
+    // Given: scripted fetch outcomes covering empty, partial, HTTP failure, invalid payload, network throw, and recovery
+    const steps: Array<() => Promise<Response>> = [
+      () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, models: [] }) } as unknown as Response),
+      () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, partial: true, models: [{ provider: 'p', model: 'm', label: 'M' }] }) } as unknown as Response),
+      () => Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({ ok: false, error: 'internal_error' }) } as unknown as Response),
+      () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: false, error: 'internal_error' }) } as unknown as Response),
+      () => Promise.reject(new Error('network offline')),
+      () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, models: [{ provider: 'p', model: 'm2', label: 'M2' }] }) } as unknown as Response),
+    ]
+    let index = 0
+    const fetchImpl = (() => {
+      const step = steps[index]
+      index += 1
+      return step ? step() : Promise.reject(new Error('unexpected fetch'))
+    }) as unknown as typeof fetch
+    const store = new PredictionModelCatalogStore({ fetchImpl })
+    try {
+      // When: load runs once per scripted step
+      await store.load()
+      const emptySnap = store.getSnapshot()
+      await store.load()
+      const partialSnap = store.getSnapshot()
+      await store.load()
+      const httpErrorSnap = store.getSnapshot()
+      await store.load()
+      const payloadErrorSnap = store.getSnapshot()
+      await store.load()
+      const networkErrorSnap = store.getSnapshot()
+      await store.load()
+      const recoveredSnap = store.getSnapshot()
+      // Then: empty and partial are ready states, failures retain last ready models without marking them invalid, and retry recovers
+      expect(emptySnap).toEqual({ status: 'ready', models: [], partial: false })
+      expect(partialSnap.status).toBe('ready')
+      expect(partialSnap.partial).toBe(true)
+      expect(partialSnap.models).toEqual([{ provider: 'p', model: 'm', label: 'M' }])
+      for (const failed of [httpErrorSnap, payloadErrorSnap, networkErrorSnap]) {
+        expect(failed.status).toBe('error')
+        expect(failed.models).toEqual([{ provider: 'p', model: 'm', label: 'M' }])
+        expect(failed.partial).toBe(true)
+      }
+      expect(recoveredSnap).toEqual({ status: 'ready', partial: false, models: [{ provider: 'p', model: 'm2', label: 'M2' }] })
+    } finally {
+      store.dispose()
+    }
+  })
+
+  it('user model catalog store aborts in-flight work on dispose and ignores late results', async () => {
+    // Given: an unresolved fetch and a store that is disposed mid-load
+    const deferred = Promise.withResolvers<Response>()
+    let requestSignal: AbortSignal | null | undefined
+    let callCount = 0
+    const fetchImpl = ((_url: string, init: RequestInit = {}) => {
+      callCount += 1
+      requestSignal = init.signal
+      return deferred.promise
+    }) as unknown as typeof fetch
+    const store = new PredictionModelCatalogStore({ fetchImpl })
+    const pending = store.load()
+    // When: dispose aborts the request and the network later answers successfully
+    store.dispose()
+    deferred.resolve({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({ ok: true, models: [{ provider: 'p', model: 'late', label: 'Late' }] }),
+    } as unknown as Response)
+    await pending
+    await store.load()
+    // Then: abort reached fetch, no late catalog is published, and disposed store issues no further requests
+    expect(requestSignal?.aborted).toBe(true)
+    expect(store.getSnapshot().status).toBe('loading')
+    expect(store.getSnapshot().models).toEqual([])
+    expect(callCount).toBe(1)
+  })
+
+  it('user non-completed end reasons and closing-less turns neither request nor displace previous real reply candidates', async () => {
+    // Given: valid candidates already visible on latest completed turn 1
+    const h = makeHarness()
+    const fake = makeFakeActions()
+    await showLatest(h, fake, 1, 10)
+    const initialVisible = h.controller.getSnapshot().visible
+    const badVariants: Partial<PredictionInputFacts>[] = [
+      { turnEndReason: 'aborted' },
+      { turnEndReason: 'error' },
+      { turnEndReason: 'blocked' },
+      { turnEndReason: 'interrupted' },
+      { turnEndReason: 'max-tokens' },
+      { turnEndReason: undefined },
+      { closingTextPresent: false },
+      { turnClosed: false },
+    ]
+    const displacementFlags: boolean[] = []
+    const freshCounts: number[] = []
+    // When: turn 2 tails with each non-qualifying shape observe after turn 1, then each is tested on a fresh controller alone
+    for (const variant of badVariants) {
+      h.controller.observe(facts({ turn: 2, seq: 20, ...variant }), fake.actions, 'bad-turn-2')
+      displacementFlags.push(h.controller.getSnapshot().visible && h.controller.getSnapshot().turn === 1)
+      const fresh = makeHarness()
+      fresh.controller.observe(facts({ turn: 2, seq: 20, ...variant }), fake.actions, 'fresh-bad')
+      await flushMicrotasks()
+      freshCounts.push(fresh.fetchCalls.length)
+      fresh.controller.dispose()
+    }
+    await flushMicrotasks()
+    // Then: turn 1 candidates stay untouched and no bad variant triggers any request on its own or alongside turn 1
+    expect(initialVisible).toBe(true)
+    expect(displacementFlags).toEqual(badVariants.map(() => true))
+    expect(freshCounts).toEqual(badVariants.map(() => 0))
+    expect(h.fetchCalls).toHaveLength(1)
+    expect(h.controller.getSnapshot().turn).toBe(1)
+  })
+
+  it('user follow-mode session model switch cancels in-flight and collapses visible candidates then regenerates on current turn', async () => {
+    // Given: follow-mode controller with session model A whose first request hangs
+    const h = makeHarness()
+    const slow = Promise.withResolvers<Response>()
+    const responses = [
+      slow.promise,
+      Promise.resolve(okResponse(['模型 B 的建议'])),
+      Promise.resolve(okResponse(['模型 C 的建议'])),
+    ]
+    let callIndex = 0
+    h.respond(() => responses[callIndex++] ?? Promise.resolve(okResponse([])))
+    const fake = makeFakeActions()
+    h.controller.observe(facts({ turn: 1, seq: 10, sessionModel: 'p/model-a' }), fake.actions, 'obs-1')
+    // When: model/selection switches session model to B while A request is in flight
+    h.controller.observe(facts({ turn: 1, seq: 10, sessionModel: 'p/model-b' }), fake.actions, 'obs-1')
+    const oldAbortedOnSwitch = h.fetchCalls[0]?.signal?.aborted
+    await flushMicrotasks()
+    const visibleAfterB = h.controller.getSnapshot()
+    // And: once B suggestions are visible another switch to C hides them synchronously and refetches)
+    h.controller.observe(facts({ turn: 1, seq: 10, sessionModel: 'p/model-c' }), fake.actions, 'obs-1')
+    const visibleImmediatelyAfterC = h.controller.getSnapshot().visible
+    await flushMicrotasks()
+    // Then: switch A->B aborted A, B rendered; switch B->C collapsed B immediately and rendered C for same turn
+    expect(oldAbortedOnSwitch).toBe(true)
+    expect(visibleAfterB.visible).toBe(true)
+    expect(visibleAfterB.candidates).toEqual(['模型 B 的建议'])
+    expect(visibleAfterB.signature).toContain('p/model-b')
+    expect(visibleImmediatelyAfterC).toBe(false)
+    expect(h.fetchCalls).toHaveLength(3)
+    expect(h.controller.getSnapshot().candidates).toEqual(['模型 C 的建议'])
+    expect(h.controller.getSnapshot().signature).toContain('p/model-c')
+    expect(h.controller.getSnapshot().turn).toBe(1)
+  })
+
+  it('user request signature matrix refetches on model candidate and toggle changes but never loops on failure or empty', async () => {
+    // Given: mutable config and programmable response payloads
+    let cfg: HarnessConfig = { promptPrediction: true, predictionCandidates: 3, predictionModel: '' }
+    const requests: Array<{ limit?: number }> = []
+    let replyMode: 'ok' | 'empty' | 'http500' = 'ok'
+    const fetchImpl = ((_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { limit?: number }
+      requests.push(body)
+      if (replyMode === 'http500') return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) } as unknown as Response)
+      if (replyMode === 'empty') return Promise.resolve(okResponse([]))
+      return Promise.resolve(okResponse(['甲指令', '乙指令', '丙指令']))
+    }) as unknown as typeof fetch
+    const live = new PredictionClientController(
+      { locale: { getLocale: () => ({ active: 'zh' }) } } as unknown as Context,
+      () => cfg,
+      { fetchImpl, isLiangShenSession: () => true, addKeyListener: () => () => {} },
+    )
+    const fake = makeFakeActions()
+    const step = async (next: HarnessConfig, sessionModel = 'sess/m1'): Promise<void> => {
+      cfg = next
+      live.observe(facts({ turn: 1, seq: 10, sessionModel }), fake.actions, 'matrix')
+      live.refreshConfig()
+      await flushMicrotasks()
+    }
+    try {
+      // When: positive changes and negative same-signature repeats run in sequence
+      await step({ promptPrediction: true, predictionCandidates: 3, predictionModel: '' }, 'sess/m1')
+      const afterBase = { calls: requests.length, visible: live.getSnapshot().visible }
+      await step({ promptPrediction: true, predictionCandidates: 3, predictionModel: '' }, 'sess/m1')
+      const afterSameRepeat = requests.length
+
+      await step({ promptPrediction: true, predictionCandidates: 1, predictionModel: '' }, 'sess/m1')
+      const afterCandidates1 = { calls: requests.length, limit: requests.at(-1)?.limit, count: live.getSnapshot().candidates.length }
+      await step({ promptPrediction: true, predictionCandidates: 3, predictionModel: '' }, 'sess/m1')
+      const afterCandidates3 = { calls: requests.length, limit: requests.at(-1)?.limit, count: live.getSnapshot().candidates.length }
+
+      await step({ promptPrediction: true, predictionCandidates: 3, predictionModel: 'ov/model-a' }, 'sess/m1')
+      const afterOverrideA = requests.length
+      await step({ promptPrediction: true, predictionCandidates: 3, predictionModel: 'ov/model-a' }, 'sess/other-ignored')
+      const afterSessionSwitchUnderOverride = requests.length
+      await step({ promptPrediction: true, predictionCandidates: 3, predictionModel: 'ov/model-b' }, 'sess/other-ignored')
+      const afterOverrideB = requests.length
+
+      await step({ promptPrediction: false, predictionCandidates: 3, predictionModel: 'ov/model-b' }, 'sess/m1')
+      const visibleWhenOff = live.getSnapshot().visible
+      await step({ promptPrediction: true, predictionCandidates: 3, predictionModel: 'ov/model-b' }, 'sess/m1')
+      const afterToggleBackOn = { calls: requests.length, visible: live.getSnapshot().visible }
+
+      await step({ promptPrediction: true, predictionCandidates: 3, predictionModel: '' }, 'sess/m2')
+      const afterFollowSessionModelChange = { calls: requests.length, visible: live.getSnapshot().visible }
+
+      replyMode = 'empty'
+      await step({ promptPrediction: true, predictionCandidates: 2, predictionModel: '' }, 'sess/m2')
+      const afterEmpty = requests.length
+      await step({ promptPrediction: true, predictionCandidates: 2, predictionModel: '' }, 'sess/m2')
+      await step({ promptPrediction: true, predictionCandidates: 2, predictionModel: '' }, 'sess/m2')
+      const afterEmptyRepeats = requests.length
+      replyMode = 'ok'
+      await step({ promptPrediction: true, predictionCandidates: 2, predictionModel: 'ov/retry' }, 'sess/m2')
+      const afterRetryAfterEmpty = { calls: requests.length, visible: live.getSnapshot().visible }
+
+      replyMode = 'http500'
+      await step({ promptPrediction: true, predictionCandidates: 2, predictionModel: 'ov/http-fail' }, 'sess/m2')
+      const afterHttpFail = requests.length
+      await step({ promptPrediction: true, predictionCandidates: 2, predictionModel: 'ov/http-fail' }, 'sess/m2')
+      const afterHttpFailRepeat = requests.length
+      replyMode = 'ok'
+      await step({ promptPrediction: true, predictionCandidates: 1, predictionModel: 'ov/http-fail' }, 'sess/m2')
+      const afterRetryAfterHttpFail = { calls: requests.length, visible: live.getSnapshot().visible, count: live.getSnapshot().candidates.length }
+
+      // Then: every positive signature change fetched exactly once; same-signature repeats and failures never looped; retries succeeded
+      expect(afterBase).toEqual({ calls: 1, visible: true })
+      expect(afterSameRepeat).toBe(1)
+      expect(afterCandidates1).toEqual({ calls: 2, limit: 1, count: 1 })
+      expect(afterCandidates3).toEqual({ calls: 3, limit: 3, count: 3 })
+      expect(afterOverrideA).toBe(4)
+      expect(afterSessionSwitchUnderOverride).toBe(4)
+      expect(afterOverrideB).toBe(5)
+      expect(visibleWhenOff).toBe(false)
+      expect(afterToggleBackOn).toEqual({ calls: 6, visible: true })
+      expect(afterFollowSessionModelChange).toEqual({ calls: 7, visible: true })
+      expect(afterEmpty).toBe(8)
+      expect(afterEmptyRepeats).toBe(8)
+      expect(afterRetryAfterEmpty).toEqual({ calls: 9, visible: true })
+      expect(afterHttpFail).toBe(10)
+      expect(afterHttpFailRepeat).toBe(10)
+      expect(afterRetryAfterHttpFail).toEqual({ calls: 11, visible: true, count: 1 })
+    } finally {
+      live.dispose()
+    }
+  })
+
+  it('user model catalog GET timeout bounds a fetch that ignores abort, keeps prior options and clears timers on retry and dispose', async () => {
+    // Given: fake timers, first load ready with model A, second load a hanging promise that never rejects on abort
+    vi.useFakeTimers()
+    try {
+      let call = 0
+      let hungSignal: AbortSignal | undefined
+      const fetchImpl = ((_url: string, init: RequestInit = {}) => {
+        call += 1
+        if (call === 1) return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, models: [{ provider: 'p', model: 'm1', label: 'M1' }] }) } as unknown as Response)
+        if (call === 2 || call === 4) {
+          if (call === 2) hungSignal = init.signal ?? undefined
+          return new Promise<Response>(() => {})
+        }
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, models: [{ provider: 'p', model: 'm2', label: 'M2' }] }) } as unknown as Response)
+      }) as unknown as typeof fetch
+      const store = new PredictionModelCatalogStore({ fetchImpl, timeoutMs: 1_000 })
+      await store.load()
+      // When: second GET hangs past its timeout, third retry succeeds, fourth hanging GET is disposed
+      const hangingLoad = store.load()
+      const loadingSnap = store.getSnapshot()
+      await vi.advanceTimersByTimeAsync(1_000)
+      await hangingLoad
+      const errorSnap = store.getSnapshot()
+      const timersAfterTimeout = vi.getTimerCount()
+      await store.load()
+      const recoveredSnap = store.getSnapshot()
+      const pendingBeforeDispose = store.load()
+      const timersBeforeDispose = vi.getTimerCount()
+      store.dispose()
+      await pendingBeforeDispose
+      // Then: loading retained prior options, timeout aborted and set error while keeping prior options, retry recovered, dispose cleared timer immediately
+      expect(loadingSnap.status).toBe('loading')
+      expect(loadingSnap.models).toHaveLength(1)
+      expect(hungSignal?.aborted).toBe(true)
+      expect(errorSnap.status).toBe('error')
+      expect(errorSnap.models).toEqual([{ provider: 'p', model: 'm1', label: 'M1' }])
+      expect(timersAfterTimeout).toBe(0)
+      expect(recoveredSnap).toEqual({ status: 'ready', partial: false, models: [{ provider: 'p', model: 'm2', label: 'M2' }] })
+      expect(timersBeforeDispose).toBe(1)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('user default client timeout is pinned at 66s above host 60s and aborts once without auto-retry', async () => {
+    // Given: fake timers and controller with no custom timeoutMs so PREDICTION_CLIENT_TIMEOUT_MS applies
+    vi.useFakeTimers()
+    try {
+      const h = makeHarness()
+      h.respond(record => new Promise<Response>((_resolve, reject) => {
+        record.signal?.addEventListener('abort', () => { reject(new Error('aborted')) }, { once: true })
+      }))
+      const fake = makeFakeActions()
+      // When: request stays pending past 65s and then reaches 66s, followed by same-signature refresh
+      h.controller.observe(facts({ turn: 1, seq: 10 }), fake.actions, 'obs-66s')
+      await vi.advanceTimersByTimeAsync(65_000)
+      const aliveAt65s = h.fetchCalls[0]?.signal?.aborted === false
+      await vi.advanceTimersByTimeAsync(1_000)
+      await flushMicrotasks()
+      const abortedAt66s = h.fetchCalls[0]?.signal?.aborted === true
+      h.controller.refreshConfig()
+      h.controller.observe(facts({ turn: 1, seq: 10 }), fake.actions, 'obs-66s')
+      // Then: 66s client budget sits above 60s host budget, aborts exactly once, and never auto-retries same signature
+      expect(PREDICTION_CLIENT_TIMEOUT_MS).toBe(66_000)
+      expect(PREDICTION_TIMEOUT_MS).toBe(60_000)
+      expect(PREDICTION_CLIENT_TIMEOUT_MS).toBeGreaterThan(PREDICTION_TIMEOUT_MS)
+      expect(aliveAt65s).toBe(true)
+      expect(abortedAt66s).toBe(true)
+      expect(h.fetchCalls).toHaveLength(1)
+      expect(h.controller.getSnapshot().visible).toBe(false)
+      expect(fake.submitCalls).toEqual([])
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

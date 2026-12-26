@@ -15,6 +15,7 @@
 }
 
 .bar {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -49,16 +50,24 @@
 }
 
 .compare {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+}
+
+@media (min-width: 640px) {
+  .compare {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .column {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
+  min-height: 0;
 }
 
 .label {
@@ -70,7 +79,8 @@
 .text {
   box-sizing: border-box;
   margin: 0;
-  max-height: 180px;
+  max-height: 200px;
+  min-height: 44px;
   overflow: auto;
   padding: 6px 8px;
   border-radius: var(--dsw-radius-sm);
@@ -83,7 +93,22 @@
   overflow-wrap: anywhere;
 }
 
+.loadingBox {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 6px 8px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-specific-menu));
+  color: var(--dsw-alias-label-caption);
+  font-size: 12px;
+  line-height: 20px;
+}
+
 .actions {
+  flex: none;
   display: flex;
   justify-content: flex-end;
   gap: 8px;
@@ -112,13 +137,17 @@
 }
 
 .trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-sm);
   background: transparent;
   color: var(--dsw-alias-label-secondary);
   font: inherit;
   font-size: 12px;
-  line-height: 20px;
+  line-height: 18px;
   padding: 2px 8px;
   cursor: pointer;
   white-space: nowrap;
@@ -134,4 +163,35 @@
 .trigger:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+.trigger[aria-busy='true']:disabled {
+  opacity: 0.9;
+  color: var(--dsw-alias-label-primary);
+}
+
+.triggerIcon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.spinner {
+  animation: liangshen-enhance-spin 1s linear infinite;
+  transform-origin: center;
+}
+
+@keyframes liangshen-enhance-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
 }

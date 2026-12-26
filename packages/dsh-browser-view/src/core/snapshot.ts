@@ -260,6 +260,35 @@ export function buildSnapshotExpression(limit: number = SNAPSHOT_NODE_LIMIT): st
 })()`
 }
 
+export const SNAPSHOT_OUTPUT_CHAR_BUDGET = 120_000
+
+export function fitSnapshotToBudget(
+  snapshot: BrowserSnapshot,
+  maxChars: number = SNAPSHOT_OUTPUT_CHAR_BUDGET,
+): { snapshot: BrowserSnapshot; omittedNodes: number; droppedDelta: boolean } {
+  const budget = Math.max(0, Math.floor(maxChars))
+  const nodes: BrowserSnapshotNode[] = []
+  let used = 0
+  for (const node of snapshot.nodes) {
+    const cost = JSON.stringify(node).length + 2
+    if (used + cost > budget) break
+    nodes.push(node)
+    used += cost
+  }
+  const omittedNodes = snapshot.nodes.length - nodes.length
+  const keepDelta = snapshot.delta !== undefined
+    && omittedNodes === 0
+    && JSON.stringify(snapshot.delta).length + used <= budget
+  const fitted: BrowserSnapshot = { ...snapshot, nodes, truncated: omittedNodes > 0 || snapshot.truncated }
+  if (keepDelta && snapshot.delta !== undefined) fitted.delta = snapshot.delta
+  else delete fitted.delta
+  return {
+    snapshot: fitted,
+    omittedNodes,
+    droppedDelta: snapshot.delta !== undefined && !keepDelta,
+  }
+}
+
 export async function buildSnapshot(
   transport: CdpTransport,
   tabId: string,

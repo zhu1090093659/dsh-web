@@ -7,8 +7,10 @@ import { CdpClient } from '../core/cdp.ts'
 import type { CdpConnectOptions, CdpTransport } from '../core/cdp.ts'
 import { ChromeProcess } from '../core/chrome.ts'
 import { TabManager, type ScreencastFrame } from '../core/tabs.ts'
-import { buildSnapshot, diffSnapshots, type SnapshotResult } from '../core/snapshot.ts'
-import { evaluatePage } from '../core/evaluate.ts'
+import { buildSnapshot, diffSnapshots, fitSnapshotToBudget, SNAPSHOT_OUTPUT_CHAR_BUDGET, type SnapshotResult } from '../core/snapshot.ts'
+import { evaluatePage, type EvaluateResult } from '../core/evaluate.ts'
+import { coalesceLatest, type LatestCoalescer } from '../core/coalesce.ts'
+import { OverflowStore } from './overflow-store.ts'
 import { waitForCondition, type WaitCondition, type WaitResult } from '../core/waits.ts'
 import { planScreenshot, type ScreenshotPlan, type ScreenshotRequest } from '../core/screenshot.ts'
 import {
@@ -51,6 +53,7 @@ import {
 export interface BrowserViewSink {
   send(event: BrowserViewEvent): void
   close(): void
+  readonly bufferedAmount?: number
 }
 
 export interface BrowserViewBackend {
@@ -92,7 +95,13 @@ export interface BrowserViewServiceOptions {
   idleCloseDays?: () => number
   sweepIntervalMs?: number
   openSession?: (options: OpenSessionOptions) => Promise<BrowserSession>
+  overflowStore?: OverflowStore
+  snapshotCharBudget?: number
+  frameBackpressureBytes?: number
+  waitForFrameCapacity?: (sink: BrowserViewSink) => Promise<void>
 }
+
+export const FRAME_BACKPRESSURE_HIGH_WATER = 512 * 1024
 
 async function openIsolatedSession(options: OpenSessionOptions): Promise<BrowserSession> {
   const chrome = await ChromeProcess.launch({ viewport: options.viewport })
@@ -196,6 +205,12 @@ export class BrowserViewService implements BrowserViewBackend {
   private readonly hostOrigin: BrowserViewServiceOptions['hostOrigin']
   private readonly idleCloseDays: () => number
   private readonly sweepIntervalMs: number
+  private readonly frameBackpressureBytes: number
+  private readonly snapshotCharBudget: number
+  private readonly waitFrameCapacity: (sink: BrowserViewSink) => Promise<void>
+  private readonly externalOverflowStore: OverflowStore | undefined
+  private ownedOverflowStore: OverflowStore | undefined
+  private readonly frameCoalescers = new Map<BrowserViewSink, LatestCoalescer<BrowserViewEvent>>()
   private idleTimer: ReturnType<typeof setInterval> | undefined
   private readonly sinks = new Set<BrowserViewSink>()
   private readonly sinkSessions = new WeakMap<BrowserViewSink, string | undefined>()
@@ -225,6 +240,10 @@ export class BrowserViewService implements BrowserViewBackend {
     this.hostOrigin = options.hostOrigin
     this.idleCloseDays = options.idleCloseDays ?? (() => 0)
     this.sweepIntervalMs = options.sweepIntervalMs ?? IDLE_SWEEP_INTERVAL_MS
+    this.frameBackpressureBytes = options.frameBackpressureBytes ?? FRAME_BACKPRESSURE_HIGH_WATER
+    this.snapshotCharBudget = options.snapshotCharBudget ?? SNAPSHOT_OUTPUT_CHAR_BUDGET
+    this.externalOverflowStore = options.overflowStore
+    this.waitFrameCapacity = options.waitForFrameCapacity ?? (sink => this.defaultWaitForFrameCapacity(sink))
     if (this.sweepIntervalMs > 0) {
       const timer: ReturnType<typeof setInterval> = setInterval(() => {
         void this.sweepIdle().catch(() => undefined)
@@ -271,7 +290,7 @@ export class BrowserViewService implements BrowserViewBackend {
     sink.send({ v: 1, kind: 'hello', state: this.state() })
     void this.startStreaming().catch(() => undefined)
     return () => {
-      this.sinks.delete(sink)
+      this.removeSink(sink)
       if (this.sinks.size === 0) void this.stopStreaming()
     }
   }
@@ -610,8 +629,8 @@ export class BrowserViewService implements BrowserViewBackend {
   async snapshot(
     sessionId: string | undefined,
     tabId?: string,
-    options: { maxNodes?: number; query?: string; sinceRevision?: number } = {},
-  ): Promise<BrowserSnapshot> {
+    options: { maxNodes?: number; query?: string; sinceRevision?: number; maxOutputChars?: number; toolCallId?: string } = {},
+  ): Promise<BrowserSnapshot & { overflowPath?: string }> {
     return await this.runWithSession(async () => {
       const tab = await this.doTabFor(sessionId, tabId)
       const tabs = this.scope().tabs
@@ -633,7 +652,10 @@ export class BrowserViewService implements BrowserViewBackend {
         snapshot.nodes = result.snapshot.nodes.filter(node =>
           [node.role, node.name, node.text, node.value, node.description].some(value => value?.toLowerCase().includes(query)))
       }
-      return snapshot
+      const fitted = fitSnapshotToBudget(snapshot, options.maxOutputChars ?? this.snapshotCharBudget)
+      if (fitted.omittedNodes === 0 && !fitted.droppedDelta) return fitted.snapshot
+      const overflowPath = this.overflowStore().save(options.toolCallId, 'browser-snapshot', JSON.stringify(snapshot, null, 2))
+      return { ...fitted.snapshot, ...(overflowPath !== undefined ? { overflowPath } : {}) }
     })
   }
 
@@ -657,10 +679,12 @@ export class BrowserViewService implements BrowserViewBackend {
     return await waitForCondition(this.scope(), tab.id, condition, options)
   }
 
-  async evaluate(sessionId: string | undefined, expression: string, tabId?: string, maxChars?: number): Promise<{ tabId: string; valueText: string; valueType: string; truncated: boolean }> {
+  async evaluate(sessionId: string | undefined, expression: string, tabId?: string, maxChars?: number, toolCallId?: string): Promise<EvaluateResult> {
     return await this.runWithSession(async () => {
       const tab = await this.doTabFor(sessionId, tabId)
-      return await evaluatePage(this.scope(), tab.id, expression, maxChars)
+      return await evaluatePage(this.scope(), tab.id, expression, maxChars, {
+        onOverflow: fullText => this.overflowStore().save(toolCallId, 'browser-evaluate', fullText),
+      })
     })
   }
 
@@ -759,6 +783,10 @@ export class BrowserViewService implements BrowserViewBackend {
   }
 
   broadcast(event: BrowserViewEvent): void {
+    if (event.kind === 'frame') {
+      for (const sink of [...this.sinks]) this.frameCoalescerFor(sink).push(event)
+      return
+    }
     for (const sink of [...this.sinks]) {
       try {
         const payload = event.kind === 'state' && this.session?.tabs.isolatesSessions === true
@@ -766,7 +794,7 @@ export class BrowserViewService implements BrowserViewBackend {
           : event
         sink.send(payload)
       } catch {
-        this.sinks.delete(sink)
+        this.removeSink(sink)
       }
     }
   }
@@ -795,6 +823,10 @@ export class BrowserViewService implements BrowserViewBackend {
     // Stop broadcasting before teardown so no panel receives a frame from a dying browser.
     const sinks = [...this.sinks]
     this.sinks.clear()
+    for (const coalescer of this.frameCoalescers.values()) coalescer.dispose()
+    this.frameCoalescers.clear()
+    this.ownedOverflowStore?.dispose()
+    this.ownedOverflowStore = undefined
     for (const sink of sinks) {
       try {
         sink.close()
@@ -804,6 +836,65 @@ export class BrowserViewService implements BrowserViewBackend {
     }
     const session = this.forgetSession()
     if (session !== undefined) await session.dispose()
+  }
+
+  private overflowStore(): OverflowStore {
+    return this.externalOverflowStore ?? (this.ownedOverflowStore ??= new OverflowStore({ labelPrefix: 'dsh-browser-view' }))
+  }
+
+  private removeSink(sink: BrowserViewSink): void {
+    this.sinks.delete(sink)
+    const coalescer = this.frameCoalescers.get(sink)
+    if (coalescer !== undefined) {
+      coalescer.dispose()
+      this.frameCoalescers.delete(sink)
+    }
+  }
+
+  private frameCoalescerFor(sink: BrowserViewSink): LatestCoalescer<BrowserViewEvent> {
+    let coalescer = this.frameCoalescers.get(sink)
+    if (coalescer === undefined) {
+      coalescer = coalesceLatest<BrowserViewEvent>(event => this.deliverFrame(sink, event))
+      this.frameCoalescers.set(sink, coalescer)
+    }
+    return coalescer
+  }
+
+  private deliverFrame(sink: BrowserViewSink, event: BrowserViewEvent): void | Promise<void> {
+    if (!this.sinks.has(sink) || this.disposed) return
+    const buffered = sink.bufferedAmount
+    if (buffered === undefined || buffered <= this.frameBackpressureBytes) {
+      try {
+        sink.send(event)
+      } catch {
+        this.removeSink(sink)
+      }
+      return
+    }
+    return this.deliverAfterDrain(sink, event)
+  }
+
+  private async deliverAfterDrain(sink: BrowserViewSink, event: BrowserViewEvent): Promise<void> {
+    await this.waitFrameCapacity(sink)
+    if (!this.sinks.has(sink) || this.disposed) return
+    const after = sink.bufferedAmount
+    if (after !== undefined && after > this.frameBackpressureBytes) return
+    if (this.frameCoalescers.get(sink)?.hasQueued === true) return
+    try {
+      sink.send(event)
+    } catch {
+      this.removeSink(sink)
+    }
+  }
+
+  private async defaultWaitForFrameCapacity(sink: BrowserViewSink): Promise<void> {
+    const lowWater = Math.max(0, Math.floor(this.frameBackpressureBytes / 2))
+    for (let i = 0; i < 200; i += 1) {
+      if (!this.sinks.has(sink) || this.disposed) return
+      const buffered = sink.bufferedAmount
+      if (buffered === undefined || buffered <= lowWater) return
+      await new Promise<void>((resolve) => { setImmediate(resolve) })
+    }
   }
 
   private scope(): { transport: CdpTransport; tabs: TabManager } {

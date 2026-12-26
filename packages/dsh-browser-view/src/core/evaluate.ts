@@ -9,6 +9,7 @@ export interface EvaluateResult {
   valueText: string
   valueType: string
   truncated: boolean
+  overflowPath?: string
 }
 
 export async function evaluatePage(
@@ -16,6 +17,7 @@ export async function evaluatePage(
   tabId: string,
   expression: string,
   maxChars: number = EVALUATE_MAX_CHARS,
+  options: { onOverflow?: (fullText: string) => string | undefined } = {},
 ): Promise<EvaluateResult> {
   if (expression.trim() === '') throw new Error('browser_evaluate needs a JavaScript expression')
   const response = await scope.transport.send<{ result?: { value?: unknown; type?: unknown; description?: unknown }; exceptionDetails?: { text?: string; exception?: { description?: string } } }>('Runtime.evaluate', {
@@ -33,5 +35,12 @@ export async function evaluatePage(
   else { try { valueText = JSON.stringify(value) ?? String(value) } catch { valueText = String(value) } }
   const limit = Math.max(100, Math.floor(maxChars))
   const truncated = valueText.length > limit
-  return { tabId, valueText: truncated ? valueText.slice(0, limit) : valueText, valueType: typeof remote?.type === 'string' ? remote.type : typeof value, truncated }
+  const overflowPath = truncated ? options.onOverflow?.(valueText) : undefined
+  return {
+    tabId,
+    valueText: truncated ? valueText.slice(0, limit) : valueText,
+    valueType: typeof remote?.type === 'string' ? remote.type : typeof value,
+    truncated,
+    ...(overflowPath !== undefined ? { overflowPath } : {}),
+  }
 }

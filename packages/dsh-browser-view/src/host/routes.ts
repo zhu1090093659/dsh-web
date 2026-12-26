@@ -81,6 +81,9 @@ export async function handleClientFrame(
 
 export function socketSink(socket: WebSocket): BrowserViewSink {
   return {
+    get bufferedAmount(): number {
+      return socket.bufferedAmount
+    },
     send(event: BrowserViewEvent): void {
       // A closed socket is not an error: the panel simply navigated away.
       if (socket.readyState !== WebSocket.OPEN) return

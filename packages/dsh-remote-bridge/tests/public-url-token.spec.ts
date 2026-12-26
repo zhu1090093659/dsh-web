@@ -69,6 +69,10 @@ function trackSocket<T extends Duplex>(socket: T): T {
 }
 
 afterEach(async () => {
+  if (savedDshHome === undefined) delete process.env.DSH_HOME
+  else process.env.DSH_HOME = savedDshHome
+  if (savedPublicBase === undefined) delete process.env.DSH_REMOTE_PUBLIC_BASE_URL
+  else process.env.DSH_REMOTE_PUBLIC_BASE_URL = savedPublicBase
   for (const socket of liveSockets.splice(0).reverse()) socket.destroy()
   for (const dispose of liveDisposers.splice(0).reverse()) {
     try { dispose() } catch { /* continue tearing down */ }
@@ -77,11 +81,7 @@ afterEach(async () => {
   for (const server of liveServers.splice(0).reverse()) {
     if (server.listening) await new Promise<void>(resolve => { server.close(() => resolve()) })
   }
-  for (const home of liveHomes.splice(0).reverse()) await rm(home, { recursive: true, force: true })
-  if (savedDshHome === undefined) delete process.env.DSH_HOME
-  else process.env.DSH_HOME = savedDshHome
-  if (savedPublicBase === undefined) delete process.env.DSH_REMOTE_PUBLIC_BASE_URL
-  else process.env.DSH_REMOTE_PUBLIC_BASE_URL = savedPublicBase
+  for (const home of liveHomes.splice(0).reverse()) await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
 })
 
 function listen(server: http.Server): Promise<number> {
@@ -186,6 +186,7 @@ function dialUpgrade(
       host: '127.0.0.1',
       port,
       path,
+      agent: false,
       headers: {
         host: '127.0.0.1:' + String(port),
         connection: 'Upgrade',

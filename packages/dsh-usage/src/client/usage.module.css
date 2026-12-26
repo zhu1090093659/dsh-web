@@ -640,17 +640,18 @@
   background: transparent;
   color: inherit;
   cursor: pointer;
-  opacity: 0.55;
+  opacity: 0.7;
+  background: color-mix(in srgb, currentColor 5%, transparent);
   transition: opacity 120ms ease, background-color 120ms ease;
 }
 
 .footCard:hover .footToggle {
-  opacity: 0.8;
+  opacity: 0.9;
 }
 
 .footToggle:hover {
   opacity: 1;
-  background: color-mix(in srgb, currentColor 10%, transparent);
+  background: color-mix(in srgb, currentColor 14%, transparent);
 }
 
 .footToggle:focus-visible {
@@ -675,7 +676,7 @@
   gap: 6px;
   min-width: 0;
   font-size: 12px;
-  opacity: 0.65;
+  opacity: 0.75;
   white-space: nowrap;
 }
 
@@ -686,7 +687,7 @@
 
 
 .footValue {
-  margin-right: 18px;
+  margin-right: 26px;
   font-size: 15px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -694,8 +695,8 @@
 }
 
 .footLine {
-  font-size: 11px;
-  opacity: 0.7;
+  font-size: 12px;
+  opacity: 0.78;
   font-variant-numeric: tabular-nums;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -704,8 +705,9 @@
 
 .footMeta {
   flex: none;
-  font-size: 10px;
-  opacity: 0.5;
+  margin-left: auto;
+  font-size: 11px;
+  opacity: 0.65;
   font-variant-numeric: tabular-nums;
 }
 
@@ -747,7 +749,7 @@
 }
 
 .footStripLabel {
-  opacity: 0.65;
+  opacity: 0.75;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -807,11 +809,11 @@
   align-items: center;
   gap: 5px;
   overflow: hidden;
-  font-size: 10px;
+  font-size: 11px;
   white-space: nowrap;
 }
 
 .footPeakClock {
-  opacity: 0.7;
+  opacity: 0.8;
   font-variant-numeric: tabular-nums;
 }

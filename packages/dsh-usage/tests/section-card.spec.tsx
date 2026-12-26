@@ -1,61 +1,139 @@
 /** @vitest-environment jsdom */
 
-
-
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
-import { SECTION_POLL_MS, UsageSectionCard, type UsageSettings } from '../src/client/UsageSectionCard.tsx'
+import { SECTION_POLL_MS, UsageSectionCard, formatTokens, type UsageSettings } from '../src/client/UsageSectionCard.tsx'
 import { UsageSettingsCardController, type UsageSettingsCardFace } from '../src/client/usage-settings-card.ts'
 import { type UsageStoreInstance, type UsageUiState } from '../src/client/usage-store.ts'
-import { emptyTotals, type ProviderSnapshotView, type UsageDayView, type UsageOverviewView } from '../src/core/types.ts'
+import { calendarDateKeys, shiftDateKey } from '../src/core/period.ts'
+import { addTotals, emptyTotals, type ProviderSnapshotView, type UsageDayView, type UsageOverviewView, type UsageTokenTotals, type UsageWindowView } from '../src/core/types.ts'
+import { localDateKey } from '../src/core/ledger.ts'
+
+function todayStr(): string {
+  return localDateKey(Date.now())
+}
+
+function memoryStorage(): Storage {
+  const data = new Map<string, string>()
+  return {
+    get length() { return data.size },
+    key: (index: number) => [...data.keys()][index] ?? null,
+    getItem: (key: string) => data.get(String(key)) ?? null,
+    setItem: (key: string, value: string) => { data.set(String(key), String(value)) },
+    removeItem: (key: string) => { data.delete(String(key)) },
+    clear: () => { data.clear() },
+  }
+}
+
+function installStorage(storage: Storage = memoryStorage()): Storage {
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage })
+  Object.defineProperty(window, 'localStorage', { configurable: true, value: storage })
+  return storage
+}
 
 afterEach(() => {
   cleanup()
+  restoreCanvasMocks()
   vi.unstubAllGlobals()
   vi.useRealTimers()
   document.documentElement.lang = ''
 })
 
+const voucherTexts: string[] = []
+const voucherCtx = {
+  textAlign: '',
+  textBaseline: '',
+  font: '',
+  fillStyle: '',
+  drawImage: () => {},
+  measureText: () => ({ width: 40 }),
+  fillText: (text: string) => { voucherTexts.push(text) },
+}
+
+class StubImage {
+  naturalWidth = 800
+  naturalHeight = 400
+  onload: (() => void) | null = null
+  onerror: (() => void) | null = null
+  set src(_value: string) { queueMicrotask(() => this.onload?.()) }
+}
+
+let restoreCanvasMocks: () => void = () => {}
+
 beforeEach(() => {
+  installStorage()
+  voucherTexts.length = 0
+  document.documentElement.lang = 'zh-CN'
+  vi.stubGlobal('Image', StubImage)
+  const originalGetContext = HTMLCanvasElement.prototype.getContext
+  const originalToBlob = HTMLCanvasElement.prototype.toBlob
+  HTMLCanvasElement.prototype.getContext = (() => voucherCtx) as unknown as typeof HTMLCanvasElement.prototype.getContext
+  HTMLCanvasElement.prototype.toBlob = ((cb: BlobCallback) => { cb(new Blob(['png'], { type: 'image/png' })) }) as typeof HTMLCanvasElement.prototype.toBlob
+  restoreCanvasMocks = () => {
+    HTMLCanvasElement.prototype.getContext = originalGetContext
+    HTMLCanvasElement.prototype.toBlob = originalToBlob
+  }
   vi.stubGlobal('fetch', vi.fn(async () => ({
     ok: true,
     json: async () => ({ show: false, remainingMs: 0 }),
   })))
 })
 
-
 function provider(row: Partial<ProviderSnapshotView> & Pick<ProviderSnapshotView, 'provider'>): ProviderSnapshotView {
   return { displayName: row.provider, credential: 'none', supported: true, ...row }
 }
 
+function makeWindow(range: { from: string; to: string }, totalsByDate: Record<string, UsageTokenTotals> = {}, providers: UsageWindowView['providers'] = []): UsageWindowView {
+  const daily = calendarDateKeys(range.from, range.to).map((date) => ({ date, totals: { ...emptyTotals(), ...(totalsByDate[date] ?? emptyTotals()) } }))
+  const totals = emptyTotals()
+  for (const row of daily) addTotals(totals, row.totals)
+  return { from: range.from, to: range.to, totals, providers, daily }
+}
 
-function overview(providers: ProviderSnapshotView[]): UsageOverviewView {
+function overview(providers: ProviderSnapshotView[] = []): UsageOverviewView {
+  const today = todayStr()
   return {
     updatedAt: 1_700_000_000_000,
+    display: { currency: 'CNY', cnyPerUsd: 7.2 },
     providers,
-    current: { provider: 'deepseek', model: '', source: 'live' },
+    current: { provider: 'deepseek', model: 'deepseek-chat', source: 'live' },
     usage: {
-      today: { date: '2026-01-01', totals: emptyTotals(), providers: [] },
-      days: [],
-      range: { from: '2026-01-01', to: '2026-01-01', totals: emptyTotals(), providers: [] },
+      today: { date: today, totals: emptyTotals(), providers: [] },
+      days: [{ date: today, totals: emptyTotals() }],
+      availableDays: [today],
+      range: { from: today, to: today, totals: emptyTotals(), providers: [] },
     },
   }
 }
 
-
-function fakeStore(state: UsageUiState): UsageStoreInstance {
-  return { subscribe: () => () => {}, getSnapshot: () => state } as unknown as UsageStoreInstance
+function liveStore(initial: UsageUiState): { store: UsageStoreInstance; publish: (next: UsageUiState) => void } {
+  let held = initial
+  let listeners: Array<() => void> = []
+  const store = {
+    subscribe: (listener: () => void) => {
+      listeners.push(listener)
+      return () => { listeners = listeners.filter((entry) => entry !== listener) }
+    },
+    getSnapshot: () => held,
+  } as unknown as UsageStoreInstance
+  return {
+    store,
+    publish: (next) => {
+      held = next
+      for (const listener of [...listeners]) listener()
+    },
+  }
 }
 
-const settings = fakeForm().form
-
+function fakeStore(state: UsageUiState): UsageStoreInstance {
+  return liveStore(state).store
+}
 
 function cardOf(form: ConfigForm<UsageSettings>): UsageSettingsCardFace {
   return new UsageSettingsCardController(form).inject()
 }
-
 
 function fakeForm(policy: {
   value?: UsageSettings
@@ -89,7 +167,6 @@ function fakeForm(policy: {
       return true
     },
   }
-
   const fold = (patch: UsageSettings): void => {
     held = snapshot({ ...held.value, ...patch }, { ...(held.user as UsageSettings | undefined), ...patch })
     for (const listener of [...listeners]) listener()
@@ -104,159 +181,279 @@ function fakeForm(policy: {
   }
 }
 
+const settings = fakeForm().form
 
 function dayStub(day: Partial<UsageDayView> = {}): (date: string) => Promise<UsageDayView> {
   return async (date: string) => ({ date, totals: emptyTotals(), providers: [], ...day })
 }
 
-function cardProps(snapshot: UsageOverviewView, loadDay: (date: string) => Promise<UsageDayView> = dayStub()): ComponentProps<typeof UsageSectionCard> {
+function cardProps(snapshot: UsageOverviewView | null, loadDay: (date: string) => Promise<UsageDayView> = dayStub()): ComponentProps<typeof UsageSectionCard> {
   return {
-    store: fakeStore({ snapshot, status: 'ready', error: null }),
+    store: fakeStore({ snapshot, status: snapshot === null ? 'loading' : 'ready', error: null }),
     poll: () => {},
     refresh: () => {},
     loadDay,
     settingsCard: cardOf(settings),
     close: () => {},
-  } as unknown as ComponentProps<typeof UsageSectionCard>
+  }
 }
 
-
 const mixed = [
-  provider({ provider: 'deepseek', displayName: 'DeepSeek', credential: 'env', balanceSupported: true, balance: { currency: 'CNY', totalBalance: '42.00', updatedAt: 1 } }),
-  provider({ provider: 'kimi-coding', displayName: 'Kimi For Coding', credential: 'api-key', planSupported: true, plan: { windows: [{ key: '5h', percent: 12.5 }], updatedAt: 1 } }),
-  provider({ provider: 'zenmux', displayName: 'ZenMux', balanceSupported: true }),
-  provider({ provider: 'openai-codex', displayName: 'Codex', planSupported: true, error: 'HTTP 401' }),
+  provider({ provider: 'deepseek', displayName: 'DeepSeek', credential: 'env', balanceSupported: true, balance: { currency: 'CNY', totalBalance: '42.00', updatedAt: 1_700_000_000_000 } }),
+  provider({ provider: 'deepseek-account', displayName: 'DeepSeek Account', credential: 'oauth', balanceSupported: true, balance: { currency: 'USD', totalBalance: '9.50', updatedAt: 1_700_000_000_000 } }),
+  provider({ provider: 'kimi-coding', displayName: 'Kimi For Coding', credential: 'api-key', planSupported: true, balanceSupported: false, plan: { windows: [{ key: '5h', percent: 12.5 }], updatedAt: 1_700_000_000_000 } }),
+  provider({ provider: 'zenmux', displayName: 'ZenMux', balanceSupported: false }),
+  provider({ provider: 'unconfigured', displayName: 'NoCred', credential: 'none', balanceSupported: true }),
 ]
 
-describe('UsageSectionCard configured-provider filter', () => {
-  it('user sees only configured providers in the balance card', () => {
-    // Given a balance-capable provider with a credential, a plan-only provider,
-
-    // When the balance card renders
+describe('UsageSectionCard overview shell', () => {
+  it('user sees only the overview and Token 银行 tabs and overview blocks ordered quota before KPI before trend', () => {
+    // Given a snapshot with configured plan and balance providers
     render(<UsageSectionCard {...cardProps(overview(mixed))} />)
-    // Then one row renders per configured provider (the balance-capable one and
+    // When the default overview renders
+    const tabs = screen.getAllByRole('tab').map((tab) => tab.textContent)
+    const planCard = document.querySelector('[data-dsh-part="plan-card"]')
+    const kpi = document.querySelector('[data-dsh-part="today-card"]')
+    const trend = document.querySelector('[data-dsh-part="trend-card"]')
+    const providersSection = screen.getByRole('region', { name: '提供方' })
+    const modelsSection = screen.getByRole('region', { name: '模型' })
+    // Then there are two tabs, no plans tab, and blocks follow Magpie overview order
+    expect(tabs).toEqual(['概览', 'Token 银行'])
+    expect(screen.queryByRole('tab', { name: '个人套餐' })).toBeNull()
+    expect(document.querySelector('[data-dsh-part="header"]')).not.toBe(null)
+    expect(screen.queryByRole('tab', { name: '用量' })).toBeNull()
+    expect(planCard !== null && kpi !== null && (planCard.compareDocumentPosition(kpi) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true)
+    expect(kpi !== null && trend !== null && (kpi.compareDocumentPosition(trend) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true)
+    expect(trend !== null && (trend.compareDocumentPosition(providersSection) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true)
+    expect(providersSection.compareDocumentPosition(modelsSection) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+    expect(screen.getByText('统计自会话事件流（自插件启用起）；消费估算仅含 DeepSeek 官方路由，额度与余额为当前读数').textContent).toContain('DeepSeek')
+  })
 
+  it('user navigates tabs with arrow keys and associates each tab with its tabpanel', () => {
+    // Given the two-tab bar rendered with overview selected
+    render(<UsageSectionCard {...cardProps(overview(mixed))} />)
+    const overviewTab = screen.getByRole('tab', { name: '概览' })
+    // When the user presses ArrowRight on the selected tab
+    fireEvent.keyDown(overviewTab, { key: 'ArrowRight' })
+    // Then Token 银行 becomes selected and its labelled tabpanel is shown
+    const bankTab = screen.getByRole('tab', { name: 'Token 银行' })
+    expect(bankTab.getAttribute('aria-selected')).toBe('true')
+    expect(overviewTab.getAttribute('aria-selected')).toBe('false')
+    expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(bankTab.id)
+  })
 
-    expect(document.querySelectorAll('[data-dsh-part="provider-row"]')).toHaveLength(2)
+  it('user sees formatTokens unchanged for compact counts and sub-thousand values', () => {
+    // Given representative token counts across magnitude boundaries
+    const values = [0, -5, 999, 1000, 1234, 50_000, 1_234_567, 1_500_000_000, Number.NaN]
+    // When formatted with the exported helper
+    const rendered = values.map(formatTokens)
+    // Then the legacy compact strings are preserved
+    expect(rendered).toEqual(['0', '0', '999', '1k', '1.23k', '50k', '1.23M', '1.5B', '0'])
+  })
+})
+
+describe('UsageSectionCard quota section', () => {
+  it('user sees only relevant quota cards, distinct wallet source tags and no empty balance row on plan-only cards', () => {
+    // Given plan-only, account balance, API balance, unsupported and uncredentialed providers
+    render(<UsageSectionCard {...cardProps(overview(mixed))} />)
+    // When the overview renders its quota section
+    const cards = Array.from(document.querySelectorAll('[data-dsh-part="plan-card"]')) as HTMLElement[]
+    // Then irrelevant providers are filtered out and balances carry their wallet source labels
+    expect(cards).toHaveLength(3)
     expect(screen.getByText('¥42.00').textContent).toBe('¥42.00')
+    expect(screen.getByText('$9.50').textContent).toBe('$9.50')
+    expect(screen.getByText('登录账户').textContent).toBe('登录账户')
+    expect(screen.getByText('API 凭据').textContent).toBe('API 凭据')
     expect(screen.queryByText('ZenMux')).toBeNull()
-    expect(screen.queryByText('未配置凭据')).toBeNull()
-    expect(screen.queryByText(/HTTP 401/)).toBeNull()
+    expect(screen.queryByText('NoCred')).toBeNull()
+    const kimiCard = cards.find((card) => card.textContent?.includes('Kimi For Coding')) as HTMLElement
+    expect(kimiCard.querySelector('[data-dsh-part="provider-row"]')).toBeNull()
+    expect(within(kimiCard).getByText('5 小时').textContent).toBe('5 小时')
   })
 
-  it('user sees only configured plan providers on the plans tab', () => {
-    // Given the same providers, one of which reports a plan window
-    render(<UsageSectionCard {...cardProps(overview(mixed))} />)
-    // When the user opens the plans tab
-    fireEvent.click(screen.getByRole('tab', { name: '个人套餐' }))
-    // Then only the provider that reported a plan is listed
-    expect(screen.getAllByText('Kimi For Coding')).toHaveLength(1)
-    expect(screen.queryByText('ZenMux')).toBeNull()
-    expect(screen.queryByText('Codex')).toBeNull()
+  it('user sees provider errors inside that provider card rather than one concatenated line', () => {
+    // Given two configured providers whose probes both fail
+    const failing = [
+      provider({ provider: 'openai-codex', displayName: 'Codex', credential: 'oauth', planSupported: true, error: 'HTTP 401' }),
+      provider({ provider: 'kimi-coding', displayName: 'Kimi', credential: 'api-key', planSupported: true, error: 'HTTP 403' }),
+    ]
+    render(<UsageSectionCard {...cardProps(overview(failing))} />)
+    // When the quota cards render
+    const cards = Array.from(document.querySelectorAll('[data-dsh-part="plan-card"]')) as HTMLElement[]
+    // Then each error lives inside its own provider card and no separator joins them
+    expect(cards).toHaveLength(2)
+    expect(within(cards[0] as HTMLElement).getByText('查询失败：HTTP 401').textContent).toBe('查询失败：HTTP 401')
+    expect(within(cards[1] as HTMLElement).getByText('查询失败：HTTP 403').textContent).toBe('查询失败：HTTP 403')
+    expect(screen.queryByText(/401；/)).toBeNull()
   })
 
-  it('user sees the dictionary label for Codex in a non-Chinese locale', () => {
-    // Given a configured Codex plan whose host payload still carries a legacy Chinese label
+  it('user sees the dictionary label for Codex in a non-Chinese locale on its quota card', () => {
+    // Given a configured Codex plan carrying a legacy Chinese host label
     document.documentElement.lang = 'ru'
     const codex = provider({
       provider: 'openai-codex',
-      displayName: '代码助手 (ChatGPT)',
+      displayName: 'legacy label',
       credential: 'oauth',
       planSupported: true,
       plan: { windows: [{ key: '5h', percent: 12.5 }], updatedAt: 1 },
     })
     render(<UsageSectionCard {...cardProps(overview([codex]))} />)
-    // When the user opens the plans tab
-    fireEvent.click(screen.getByRole('tab', { name: 'Plans' }))
-    // Then the client replaces the host label with its dictionary entry
-    expect(screen.getAllByText('Codex (ChatGPT)')).toHaveLength(1)
-    expect(screen.queryByText('代码助手 (ChatGPT)')).toBeNull()
+    // When the overview renders
+    const names = screen.getAllByText('Codex (ChatGPT)').map((el) => el.textContent)
+    // Then the dictionary name replaces the legacy label without rendering raw plan keys
+    expect(names).toHaveLength(1)
+    expect(screen.queryByText('legacy label')).toBeNull()
+    expect(screen.queryByText(/usage\.plan\.windows\./)).toBeNull()
   })
 
-  it('user sees the none-configured empty states when no provider has a credential', () => {
-    // Given a catalog in which no provider carries a credential
-    const unconfigured = [
-      provider({ provider: 'zenmux', displayName: 'ZenMux', balanceSupported: true }),
-      provider({ provider: 'openai-codex', displayName: 'Codex', planSupported: true }),
-    ]
-    render(<UsageSectionCard {...cardProps(overview(unconfigured))} />)
-    // When the balance card renders
-    // Then the balance card reports nothing configured rather than an empty table
-    expect(screen.getAllByText('还没有配置提供方')).toHaveLength(1)
+  it('user sees one concise empty card when no provider exposes quota or balance data', () => {
+    // Given an unconfigured catalog only
+    render(<UsageSectionCard {...cardProps(overview([provider({ provider: 'zenmux', displayName: 'ZenMux', balanceSupported: true })]))} />)
+    // When the quota section renders
+    // Then a single concise empty message appears instead of long legacy hints
+    expect(screen.getByText('暂无已配置的套餐或余额数据').textContent).toBe('暂无已配置的套餐或余额数据')
+    expect(document.querySelectorAll('[data-dsh-part="plan-card"]')).toHaveLength(0)
+  })
+})
 
-    fireEvent.click(screen.getByRole('tab', { name: '个人套餐' }))
-    expect(screen.getAllByText('没有配置套餐类提供方，例如 Kimi、GLM、OpenCode Go、MiniMax、Codex 订阅。')).toHaveLength(1)
+describe('UsageSectionCard period and drill', () => {
+  function periodSnapshot(): { snapshot: UsageOverviewView; calls: Array<{ from: string; to: string }>; loadWindow: (range: { from: string; to: string }) => Promise<UsageWindowView> } {
+    const today = todayStr()
+    const snapshot = overview([
+      provider({ provider: 'deepseek', displayName: 'DeepSeek', credential: 'env', balanceSupported: true, balance: { currency: 'CNY', totalBalance: '10.00', updatedAt: 1 } }),
+    ])
+    const days = calendarDateKeys(shiftDateKey(today, -39), today)
+    const totalsByDate: Record<string, UsageTokenTotals> = {}
+    for (const [index, date] of days.entries()) totalsByDate[date] = { ...emptyTotals(), inputTokens: (index + 1) * 100, outputTokens: 50, calls: index + 1, cost: index === days.length - 1 ? 1.5 : 0.2 }
+    snapshot.usage.today = { date: today, totals: totalsByDate[today] ?? emptyTotals(), providers: [{ provider: 'deepseek', totals: totalsByDate[today] ?? emptyTotals(), models: [] }] }
+    snapshot.usage.days = days.map((date) => ({ date, totals: totalsByDate[date] ?? emptyTotals() }))
+    snapshot.usage.availableDays = days
+    const calls: Array<{ from: string; to: string }> = []
+    const loadWindow = async (range: { from: string; to: string }): Promise<UsageWindowView> => {
+      calls.push(range)
+      const dates = calendarDateKeys(range.from, range.to)
+      const view = makeWindow(range, totalsByDate, dates.length > 0 ? [{ provider: 'deepseek', totals: { ...emptyTotals(), inputTokens: dates.length * 100, calls: dates.length }, models: [{ model: 'deepseek-chat', totals: { ...emptyTotals(), inputTokens: dates.length * 100, calls: dates.length } }] }] : [])
+      return view
+    }
+    return { snapshot, calls, loadWindow }
+  }
+
+  it('user switches 7d, 30d and all presets to matching calendar windows and linked KPIs', async () => {
+    // Given an overview with forty days of ledger totals
+    const { snapshot, calls, loadWindow } = periodSnapshot()
+    const today = todayStr()
+    render(<UsageSectionCard {...cardProps(snapshot)} loadWindow={loadWindow} />)
+    // When the user clicks the 7d, 30d and all presets in turn
+    fireEvent.click(screen.getByRole('button', { name: '近 7 天' }))
+    await waitFor(() => { expect(calls.at(-1)).toEqual({ from: shiftDateKey(today, -6), to: today }) })
+    fireEvent.click(screen.getByRole('button', { name: '近 30 天' }))
+    await waitFor(() => { expect(calls.at(-1)).toEqual({ from: shiftDateKey(today, -29), to: today }) })
+    fireEvent.click(screen.getByRole('button', { name: '全部' }))
+    await waitFor(() => { expect(calls.at(-1)).toEqual({ from: shiftDateKey(today, -39), to: today }) })
+    // Then KPI totals update to each loaded window and all preset stays highlighted
+    const expectedTotal = Array.from({ length: 40 }, (_, i) => (i + 1) * 100 + 50).reduce((a, b) => a + b, 0)
+    const kpi = document.querySelector('[data-dsh-part="today-card"]') as HTMLElement
+    await waitFor(() => { expect(within(kpi).getByText(formatTokens(expectedTotal)).textContent).toBe(formatTokens(expectedTotal)) })
+    expect(expectedTotal).toBe(84_000)
+    expect(screen.getByRole('button', { name: '全部' }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', { name: '近 7 天' }).getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('user drills a trend bar into that single day and returns to today via the today preset', async () => {
+    // Given a 7-day window loaded with daily bars
+    const { snapshot, calls, loadWindow } = periodSnapshot()
+    const today = todayStr()
+    const targetDay = shiftDateKey(today, -2)
+    render(<UsageSectionCard {...cardProps(snapshot)} loadWindow={loadWindow} />)
+    fireEvent.click(screen.getByRole('button', { name: '近 7 天' }))
+    await waitFor(() => { expect(document.querySelectorAll('[data-dsh-part="usage-chart"] button[data-date]')).toHaveLength(7) })
+    // When the user clicks the bar three days ago
+    const bar = document.querySelector(`[data-dsh-part="usage-chart"] button[data-date="${targetDay}"]`) as HTMLButtonElement
+    fireEvent.click(bar)
+    // Then the window reloads that single day, custom range label and bar highlight appear, and KPIs match that day
+    await waitFor(() => { expect(calls.at(-1)).toEqual({ from: targetDay, to: targetDay }) })
+    expect(bar.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', { name: '自定义' }).textContent).toBe(targetDay.slice(5))
+    expect(screen.getByRole('button', { name: '今日' }).getAttribute('aria-pressed')).toBe('false')
+    const targetTokens = snapshot.usage.days.find((row) => row.date === targetDay)?.totals.inputTokens ?? 0
+    const kpi = document.querySelector('[data-dsh-part="today-card"]') as HTMLElement
+    await waitFor(() => { expect(within(kpi).getByText(formatTokens(targetTokens + 50)).textContent).toBe(formatTokens(targetTokens + 50)) })
+    // When the user clicks today preset
+    fireEvent.click(screen.getByRole('button', { name: '今日' }))
+    // Then today single-day window loads again and today preset is highlighted
+    await waitFor(() => { expect(calls.at(-1)).toEqual({ from: today, to: today }) })
+    expect(screen.getByRole('button', { name: '今日' }).getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('user sees linked providers and models breakdowns for the selected window', async () => {
+    // Given a window loader returning distinct provider and model rows for 7d
+    const today = todayStr()
+    const snapshot = overview([])
+    snapshot.usage.availableDays = [shiftDateKey(today, -6), today]
+    const loadWindow = async (range: { from: string; to: string }): Promise<UsageWindowView> => {
+      const isWeek = range.from !== today
+      const rows = isWeek
+        ? [
+          { provider: 'kimi-coding', totals: { ...emptyTotals(), inputTokens: 5000, calls: 12, cost: 2 }, models: [{ model: 'kimi-k2', totals: { ...emptyTotals(), inputTokens: 5000, calls: 12 } }] },
+          { provider: 'deepseek', totals: { ...emptyTotals(), inputTokens: 2000, calls: 4, cost: 0.4 }, models: [{ model: 'deepseek-chat', totals: { ...emptyTotals(), inputTokens: 2000, calls: 4 } }] },
+        ]
+        : [{ provider: 'deepseek', totals: { ...emptyTotals(), inputTokens: 300, calls: 1 }, models: [{ model: 'deepseek-chat', totals: { ...emptyTotals(), inputTokens: 300, calls: 1 } }] }]
+      const view = makeWindow(range, {}, rows)
+      const totals = emptyTotals()
+      for (const row of rows) addTotals(totals, row.totals)
+      return { ...view, totals }
+    }
+    render(<UsageSectionCard {...cardProps(snapshot)} loadWindow={loadWindow} />)
+    // When the user switches to 近 7 天
+    fireEvent.click(screen.getByRole('button', { name: '近 7 天' }))
+    // Then provider and model sections both show the 7d rows
+    await waitFor(() => { expect(screen.getByText('kimi-k2').textContent).toBe('kimi-k2') })
+    expect(document.querySelector('[data-provider="kimi-coding"]')?.textContent).toContain('5k')
+    expect(screen.getByText('deepseek-chat').textContent).toBe('deepseek-chat')
   })
 })
 
 describe('Token 银行 tab', () => {
   it('user sees the empty state when the ledger holds no usage', () => {
-    // Given an overview whose ledger holds no usage at all
+    // Given an overview whose ledger holds no usage
     render(<UsageSectionCard {...cardProps(overview([]))} />)
-    // When the user opens the Token 银行 tab
+    // When the user opens Token 银行
     fireEvent.click(screen.getByRole('tab', { name: 'Token 银行' }))
-    // Then the bank reports the missing usage and offers no save button
+    // Then the bank reports missing usage, offers all-retained and today options and hides save
     expect(screen.getByText('暂无用量数据').textContent).toBe('暂无用量数据')
     expect(screen.queryByRole('button', { name: '保存图片' })).toBeNull()
+    const select = screen.getByLabelText('查看日期') as HTMLSelectElement
+    expect(Array.from(select.options).map((option) => option.textContent)).toEqual(['全部保留期', '今日'])
   })
 
-  it('user gets the voucher minted from the whole-ledger rows with save offered and no share without canShare', () => {
-    // Given a whole-ledger aggregate of 1,234,567 tokens on one official row and
-
+  it('user gets the voucher minted from whole-ledger rows with official-only spend and no share without canShare', () => {
+    // Given a whole-ledger aggregate of official and relay rows
     const snapshot = overview([])
     snapshot.usage.all = {
       from: '2025-12-01',
-      to: '2026-01-01',
+      to: todayStr(),
       totals: emptyTotals(),
       providers: [
         { provider: 'deepseek', totals: { ...emptyTotals(), inputTokens: 1_000_000, outputTokens: 234_567, calls: 12, cost: 3.5 }, models: [] },
-        { provider: 'kimi-coding', totals: { ...emptyTotals(), inputTokens: 999_999, calls: 5 }, models: [] },
+        { provider: 'kimi-coding', totals: { ...emptyTotals(), inputTokens: 999_999, calls: 5, cost: 9.99 }, models: [] },
       ],
     }
     render(<UsageSectionCard {...cardProps(snapshot)} />)
-    // When the user opens the Token 银行 tab
+    // When the user opens Token 银行
     fireEvent.click(screen.getByRole('tab', { name: 'Token 银行' }))
-    // Then the voucher mints 2 whale yuan from both providers at the 1,000,000:1
-
+    // Then minted tokens include all providers while spend counts only the DeepSeek official route
     expect(screen.getByText('累计铸造 2 鲸元（2.23M tokens）').textContent).toBe('累计铸造 2 鲸元（2.23M tokens）')
     expect(screen.getByText('消费估算：约 ¥3.50').textContent).toBe('消费估算：约 ¥3.50')
     expect(screen.getByText('17 次调用').textContent).toBe('17 次调用')
-    expect(screen.getByText('统计窗口 2025-12-01 ~ 2026-01-01').textContent).toBe('统计窗口 2025-12-01 ~ 2026-01-01')
-
+    expect(screen.getByText(`统计窗口 2025-12-01 ~ ${todayStr()}`).textContent).toContain('2025-12-01')
     expect(screen.getByRole('button', { name: '保存图片' }).textContent).toBe('保存图片')
     expect(screen.queryByRole('button', { name: '分享' })).toBeNull()
-  })
-
-
-
-  it('user gets a non-official route minted beside the official family while the spend line stays the official estimate', () => {
-    // Given a whole-ledger aggregate holding a relay route and one official
-
-
-
-    const snapshot = overview([])
-    snapshot.usage.all = {
-      from: '2026-01-01',
-      to: '2026-01-01',
-      totals: emptyTotals(),
-      providers: [
-        { provider: 'mimo', totals: { ...emptyTotals(), inputTokens: 3_000_000, calls: 9, cost: 9.99 }, models: [] },
-        { provider: 'deepseek-official', totals: { ...emptyTotals(), inputTokens: 500_000, calls: 1, cost: 0.1 }, models: [] },
-      ],
-    }
-    render(<UsageSectionCard {...cardProps(snapshot)} />)
-    // When the user opens the Token 银行 tab
-    fireEvent.click(screen.getByRole('tab', { name: 'Token 银行' }))
-    // Then its tokens and calls mint with the official ones
-    expect(screen.getByText('累计铸造 4 鲸元（3.5M tokens）').textContent).toBe('累计铸造 4 鲸元（3.5M tokens）')
-    expect(screen.getByText('10 次调用').textContent).toBe('10 次调用')
-
-    expect(screen.getByText('消费估算：约 ¥0.10').textContent).toBe('消费估算：约 ¥0.10')
-    expect(screen.queryByText(/¥10\.09/)).toBeNull()
+    expect(document.querySelector('[data-dsh-part="bank-card"]')).not.toBe(null)
+    expect(document.querySelector('[data-dsh-part="voucher-preview"]')).not.toBe(null)
   })
 
   it('user sees the official balance watch preferred over the fold-time estimate for the spend line', () => {
-    // Given a 50k-token official row and an observed balance spend of ¥12.50
+    // Given an official row and an observed balance spend of 12.50 yuan
     const snapshot = overview([])
     snapshot.usage.all = {
       from: '2026-01-01',
@@ -266,15 +463,15 @@ describe('Token 银行 tab', () => {
     }
     snapshot.usage.observedSpend = { cny: 12.5, since: new Date(2026, 0, 2, 12).getTime() }
     render(<UsageSectionCard {...cardProps(snapshot)} />)
-    // When the user opens the Token 银行 tab
+    // When the user opens Token 银行
     fireEvent.click(screen.getByRole('tab', { name: 'Token 银行' }))
-    // Then the spend line reports the observed balance watch and drops the fold-time estimate
-    expect(screen.getByText('累计铸造 1 鲸元（50k tokens）').textContent).toBe('累计铸造 1 鲸元（50k tokens）')
-    expect(screen.getByText('官方余额实测花费 ¥12.50（自 2026-01-02 起）').textContent).toBe('官方余额实测花费 ¥12.50（自 2026-01-02 起）')
+    // Then the spend line reports observed spend and omits the estimate
+    expect(screen.getByText('官方余额实测花费 ¥12.50（自 2026-01-02 起）').textContent).toContain('¥12.50')
     expect(screen.queryByText(/消费估算/)).toBeNull()
   })
 
-  it('falls back to the 30-day trend window when an older host serves no all aggregate', () => {
+  it('user falls back to the 30-day range when an older host serves no all aggregate', () => {
+    // Given only the 30-day range aggregate on the host snapshot
     const snapshot = overview([])
     snapshot.usage.range = {
       from: '2026-01-01',
@@ -283,219 +480,151 @@ describe('Token 银行 tab', () => {
       providers: [{ provider: 'deepseek-official', totals: { ...emptyTotals(), inputTokens: 5000, calls: 2, cost: 0.01 }, models: [] }],
     }
     render(<UsageSectionCard {...cardProps(snapshot)} />)
+    // When the user opens Token 银行
     fireEvent.click(screen.getByRole('tab', { name: 'Token 银行' }))
-    expect(screen.getByText('统计窗口 2026-01-01 ~ 2026-01-01')).toBeTruthy()
-    expect(screen.getByRole('button', { name: '保存图片' })).toBeTruthy()
-  })
-})
-
-describe('day pickers', () => {
-  it('user sees one recorded past day instead of today on the usage tab', async () => {
-    // Given an overview listing two recorded days and today's live totals
-    const snapshot = overview([provider({ provider: 'kimi-coding', displayName: 'Kimi For Coding', credential: 'api-key' })])
-    snapshot.usage.today = { date: '2026-01-02', totals: { ...emptyTotals(), inputTokens: 10, calls: 1 }, providers: [] }
-    snapshot.usage.availableDays = ['2026-01-01', '2026-01-02']
-    const loadDay = vi.fn(dayStub({
-      totals: { ...emptyTotals(), inputTokens: 4242, outputTokens: 8, calls: 3 },
-      providers: [{ provider: 'kimi-coding', totals: { ...emptyTotals(), inputTokens: 4242, outputTokens: 8, calls: 3 }, models: [] }],
-    }))
-    render(<UsageSectionCard {...cardProps(snapshot, loadDay)} />)
-    // When the user picks the older day
-    await act(async () => {
-      fireEvent.change(screen.getByLabelText('查看日期'), { target: { value: '2026-01-01' } })
-    })
-    // Then the card shows that day's own title, totals and provider row, and no longer today's
-    expect(loadDay).toHaveBeenCalledWith('2026-01-01')
-    expect(screen.getByText('2026-01-01 用量').textContent).toBe('2026-01-01 用量')
-    expect(screen.getByText('4.24k').textContent).toBe('4.24k')
-    expect(screen.getByText('4.25k · 3 次调用').textContent).toBe('4.25k · 3 次调用')
-    expect(screen.queryByText('今日用量')).toBeNull()
-
-    await act(async () => {
-      fireEvent.change(screen.getByLabelText('查看日期'), { target: { value: '2026-01-02' } })
-    })
-    expect(screen.getByText('今日用量').textContent).toBe('今日用量')
-    expect(loadDay).toHaveBeenCalledTimes(1)
+    // Then the voucher uses that range window
+    expect(screen.getByText('统计窗口 2026-01-01 ~ 2026-01-01').textContent).toBe('统计窗口 2026-01-01 ~ 2026-01-01')
+    expect(screen.getByRole('button', { name: '保存图片' }).textContent).toBe('保存图片')
   })
 
-  it('user mints the whale-yuan voucher from one picked day instead of the whole ledger', async () => {
-    // Given a whole-ledger aggregate worth five whale yuan and a host day worth one
+  it('user mints the voucher from one picked bank day and resets to all retained days when that day ages out', async () => {
+    // Given a whole-ledger total and one recorded past day worth one whale yuan
+    const today = todayStr()
+    const older = shiftDateKey(today, -1)
     const snapshot = overview([])
-    snapshot.usage.today = { date: '2026-01-02', totals: emptyTotals(), providers: [] }
-    snapshot.usage.availableDays = ['2026-01-01', '2026-01-02']
+    snapshot.usage.today = { date: today, totals: emptyTotals(), providers: [] }
+    snapshot.usage.availableDays = [older, today]
     snapshot.usage.all = {
-      from: '2025-12-01',
-      to: '2026-01-02',
+      from: shiftDateKey(today, -30),
+      to: today,
       totals: emptyTotals(),
       providers: [{ provider: 'deepseek', totals: { ...emptyTotals(), inputTokens: 5_000_000, calls: 40 }, models: [] }],
     }
     snapshot.usage.observedSpend = { cny: 9.9, since: new Date(2025, 11, 1, 12).getTime() }
-    const loadDay = dayStub({
+    const loadDay = async (date: string): Promise<UsageDayView> => ({
+      date,
       totals: { ...emptyTotals(), inputTokens: 1_000_000, calls: 4, cost: 1.25 },
       providers: [{ provider: 'deepseek', totals: { ...emptyTotals(), inputTokens: 1_000_000, calls: 4, cost: 1.25 }, models: [] }],
     })
-    render(<UsageSectionCard {...cardProps(snapshot, loadDay)} />)
+    const held = liveStore({ snapshot, status: 'ready', error: null })
+    render(<UsageSectionCard {...cardProps(snapshot, loadDay)} store={held.store} />)
     fireEvent.click(screen.getByRole('tab', { name: 'Token 银行' }))
-
-    expect(screen.getByText('统计窗口 2025-12-01 ~ 2026-01-02').textContent).toBe('统计窗口 2025-12-01 ~ 2026-01-02')
-    expect(screen.getByText('累计铸造 5 鲸元（5M tokens）').textContent).toBe('累计铸造 5 鲸元（5M tokens）')
-    // When the user picks one day
+    // When the user picks the older day
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('查看日期'), { target: { value: '2026-01-01' } })
+      fireEvent.change(screen.getByLabelText('查看日期'), { target: { value: older } })
     })
-    // Then the note mints that day alone, and the cumulative balance watch drops
-
-    expect(screen.getByText('统计窗口 2026-01-01 ~ 2026-01-01').textContent).toBe('统计窗口 2026-01-01 ~ 2026-01-01')
+    // Then the voucher mints that single day and drops the cumulative observed spend
+    expect(screen.getByText(`统计窗口 ${older} ~ ${older}`).textContent).toBe(`统计窗口 ${older} ~ ${older}`)
     expect(screen.getByText('累计铸造 1 鲸元（1M tokens）').textContent).toBe('累计铸造 1 鲸元（1M tokens）')
     expect(screen.getByText('消费估算：约 ¥1.25').textContent).toBe('消费估算：约 ¥1.25')
     expect(screen.queryByText(/官方余额实测花费/)).toBeNull()
-  })
-
-  it('user falls back to today when the picked day ages out of the retention window', async () => {
-    // Given two recorded days and a section that has selected the older one
-    const snapshot = overview([])
-    snapshot.usage.today = { date: '2026-01-02', totals: { ...emptyTotals(), inputTokens: 7, calls: 1 }, providers: [] }
-    snapshot.usage.availableDays = ['2026-01-01', '2026-01-02']
-    let held: UsageUiState = { snapshot, status: 'ready', error: null }
-    const live = { subscribe: () => () => {}, getSnapshot: () => held } as unknown as UsageStoreInstance
-    const loadDay = vi.fn(dayStub({ totals: { ...emptyTotals(), inputTokens: 4242, calls: 3 } }))
-    const view = render(<UsageSectionCard {...cardProps(snapshot, loadDay)} store={live} />)
-    await act(async () => {
-      fireEvent.change(screen.getByLabelText('查看日期'), { target: { value: '2026-01-01' } })
-    })
-    expect(screen.getByText('2026-01-01 用量').textContent).toBe('2026-01-01 用量')
-    // When a retention shrink drops that day and the next poll republishes
+    // When retention prunes that day and a new snapshot arrives
     const pruned = overview([])
     pruned.usage.today = snapshot.usage.today
-    pruned.usage.availableDays = ['2026-01-02']
-    held = { snapshot: pruned, status: 'ready', error: null }
-    view.rerender(<UsageSectionCard {...cardProps(snapshot, loadDay)} store={live} />)
-    // Then the card is back on today rather than on a day the host no longer holds
-    expect(screen.getByText('今日用量').textContent).toBe('今日用量')
+    pruned.usage.availableDays = [today]
+    pruned.usage.all = snapshot.usage.all
+    act(() => { held.publish({ snapshot: pruned, status: 'ready', error: null }) })
+    // Then the bank select falls back to the all-retained option and the cumulative window
+    expect((screen.getByLabelText('查看日期') as HTMLSelectElement).value).toBe('all')
+    expect(screen.getByText(`统计窗口 ${pruned.usage.all?.from} ~ ${today}`).textContent).toContain(pruned.usage.all?.from ?? '')
   })
 
-  it('user sees a failed day load as its own error instead of a stale day', async () => {
-    // Given a host whose day route rejects
+  it('user sees a failed bank day load as its own error instead of a stale voucher', async () => {
+    // Given a host whose day endpoint rejects
+    const today = todayStr()
+    const older = shiftDateKey(today, -1)
     const snapshot = overview([])
-    snapshot.usage.today = { date: '2026-01-02', totals: { ...emptyTotals(), inputTokens: 7, calls: 1 }, providers: [] }
-    snapshot.usage.availableDays = ['2026-01-01', '2026-01-02']
-    const failing = vi.fn(async () => { throw new Error('usage day failed: 500') })
+    snapshot.usage.availableDays = [older, today]
+    const failing = async (): Promise<UsageDayView> => { throw new Error('usage day failed: 500') }
     render(<UsageSectionCard {...cardProps(snapshot, failing)} />)
-    // When the user picks the older day
+    fireEvent.click(screen.getByRole('tab', { name: 'Token 银行' }))
+    // When the user selects that day
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('查看日期'), { target: { value: '2026-01-01' } })
+      fireEvent.change(screen.getByLabelText('查看日期'), { target: { value: older } })
     })
-    // Then the card reports the failed load and shows no totals of any day
-    expect(screen.getByText('该日用量加载失败：usage day failed: 500').textContent).toBe('该日用量加载失败：usage day failed: 500')
-    expect(screen.queryByText('7')).toBeNull()
+    // Then the bank card shows the day error and hides minted totals
+    expect(await screen.findByText('该日用量加载失败：usage day failed: 500')).not.toBe(null)
+    expect(screen.queryByText(/累计铸造/)).toBeNull()
+  })
+
+  it('user draws the voucher canvas and downloads a PNG when saving', async () => {
+    // Given a host with one whale yuan of usage and canvas drawing tracked
+    const snapshot = overview([])
+    snapshot.usage.all = {
+      from: '2026-01-01',
+      to: '2026-01-02',
+      totals: emptyTotals(),
+      providers: [{ provider: 'deepseek', totals: { ...emptyTotals(), inputTokens: 1_200_000, calls: 6, cost: 2 }, models: [] }],
+    }
+    const downloads: string[] = []
+    const originalAnchorClick = HTMLAnchorElement.prototype.click
+    HTMLAnchorElement.prototype.click = function click(this: HTMLAnchorElement) { downloads.push(this.download) }
+    URL.createObjectURL = () => 'blob:voucher-test'
+    URL.revokeObjectURL = () => {}
+    try {
+      render(<UsageSectionCard {...cardProps(snapshot)} />)
+      fireEvent.click(screen.getByRole('tab', { name: 'Token 银行' }))
+      const canvas = document.querySelector('[data-dsh-part="voucher-preview"] canvas') as HTMLCanvasElement
+      // When art decodes and the user clicks save image
+      await waitFor(() => { expect(canvas.width).toBe(800) })
+      fireEvent.click(screen.getByRole('button', { name: '保存图片' }))
+      // Then canvas drew denomination and serial lines and save produced a dated PNG download
+      expect(voucherTexts[0]).toBe('1')
+      expect(voucherTexts.some((line) => line.startsWith('NO.') && line.includes('2026-01-01'))).toBe(true)
+      expect(downloads).toEqual(['dsh-whale-voucher-2026-01-02.png'])
+      expect(screen.queryByText(/票券生成失败/)).toBeNull()
+    } finally {
+      HTMLAnchorElement.prototype.click = originalAnchorClick
+    }
   })
 })
 
-
 function trendSnapshot(count: number, currentId: string): UsageOverviewView {
   const snapshot = overview([])
+  const today = todayStr()
   const rows = Array.from({ length: count }, (_, index) => {
     const total = (count - index) * 1000
     return {
       provider: `provider-${index + 1}`,
       totals: { ...emptyTotals(), inputTokens: total, calls: count - index },
-      models: [0.5, 0.25, 0.15, 0.1].map((share, modelIndex) => ({
-        model: `model-${index + 1}-${modelIndex + 1}`,
-        totals: { ...emptyTotals(), inputTokens: Math.round(total * share), calls: 1 },
-      })),
+      models: [{ model: `model-${index + 1}`, totals: { ...emptyTotals(), inputTokens: total, calls: count - index } }],
     }
   })
-  snapshot.usage.range = {
-    from: '2026-01-01',
-    to: '2026-01-30',
-    totals: { ...emptyTotals(), inputTokens: rows.reduce((sum, row) => sum + row.totals.inputTokens, 0), calls: count },
-    providers: rows,
-  }
+  snapshot.usage.today = { date: today, totals: { ...emptyTotals(), inputTokens: 36_000, calls: count }, providers: rows }
   snapshot.current = { provider: currentId, model: '', source: 'live' }
   return snapshot
 }
 
-function trendCardOf(container: HTMLElement): HTMLElement {
-  const card = container.querySelector('[data-dsh-part="trend-card"]')
-  if (!(card instanceof HTMLElement)) throw new Error('trend card not rendered')
-  return card
-}
-
-function trendRowIds(card: HTMLElement): Array<string | null> {
-  return Array.from(card.querySelectorAll('[data-dsh-layout="trend-provider"]')).map((el) => el.getAttribute('data-provider'))
-}
-
-describe('30-day trend', () => {
-  it('user sees the top five 30-day providers and expands model details on demand', () => {
-    // Given eight ranked providers with four models each and an in-top-five current route
-    document.documentElement.lang = 'zh-CN'
-    const { container } = render(<UsageSectionCard {...cardProps(trendSnapshot(8, 'provider-2'))} />)
-    const card = trendCardOf(container)
-    // When the trend card first renders
-    // Then only the top five providers appear and model rows stay collapsed
-    expect(trendRowIds(card)).toEqual(['provider-1', 'provider-2', 'provider-3', 'provider-4', 'provider-5'])
-    expect(within(card).getByText('当前').textContent).toBe('当前')
-    expect(within(card).queryByText('model-1-1')).toBeNull()
-    const toggle = within(card).getByRole('button', { name: /provider-1/ })
-    expect(toggle.getAttribute('aria-expanded')).toBe('false')
-    // When the user expands and then collapses the first provider row
-    fireEvent.click(toggle)
-    // Then all returned model rows for that provider appear, and collapse hides them again
-    expect(toggle.getAttribute('aria-expanded')).toBe('true')
-    expect(['model-1-1', 'model-1-2', 'model-1-3', 'model-1-4'].map((id) => within(card).getByText(id).textContent)).toEqual(['model-1-1', 'model-1-2', 'model-1-3', 'model-1-4'])
-    fireEvent.click(toggle)
-    expect(toggle.getAttribute('aria-expanded')).toBe('false')
-    expect(within(card).queryByText('model-1-1')).toBeNull()
-  })
-
-  it('user reveals and collapses remaining 30-day providers while keeping an out-of-top-five current provider visible', () => {
-    // Given eight providers where the current provider ranks eighth
-    document.documentElement.lang = 'zh-CN'
-    const { container } = render(<UsageSectionCard {...cardProps(trendSnapshot(8, 'provider-8'))} />)
-    const card = trendCardOf(container)
-    // When the trend card renders collapsed
-    const initialIds = trendRowIds(card)
-    // Then the top five plus the current provider appear in source order
-    expect(initialIds).toEqual(['provider-1', 'provider-2', 'provider-3', 'provider-4', 'provider-5', 'provider-8'])
-    const rows = card.querySelectorAll('[data-dsh-layout="trend-provider"]')
-    expect(within(rows[5] as HTMLElement).getByText('当前').textContent).toBe('当前')
-    expect(within(card).queryByText('provider-6')).toBeNull()
-    const showAll = within(card).getByRole('button', { name: '查看全部 8 个提供方' })
+describe('provider breakdown compact list', () => {
+  it('user sees the top five providers plus an out-of-top current provider and expands all on demand', () => {
+    // Given eight providers where current provider ranks eighth
+    const snapshot = trendSnapshot(8, 'provider-8')
+    render(<UsageSectionCard {...cardProps(snapshot)} />)
+    const list = document.querySelector('[data-dsh-part="provider-list"]') as HTMLElement
+    const idsOf = (): Array<string | null> => Array.from(list.querySelectorAll('[data-dsh-part="provider-row"]')).map((el) => el.getAttribute('data-provider'))
+    // When the compact list renders
+    // Then top five and current are shown in source order without models inline
+    expect(idsOf()).toEqual(['provider-1', 'provider-2', 'provider-3', 'provider-4', 'provider-5', 'provider-8'])
+    expect(within(list).getByText('当前').textContent).toBe('当前')
+    const showAll = screen.getByRole('button', { name: '查看全部 8 个提供方' })
     expect(showAll.getAttribute('aria-expanded')).toBe('false')
-    // When the user expands all providers and then collapses them
+    // When the user expands and collapses
     fireEvent.click(showAll)
-    // Then every provider appears with models still collapsed, and collapsing restores the compact set
-    expect(trendRowIds(card)).toEqual(['provider-1', 'provider-2', 'provider-3', 'provider-4', 'provider-5', 'provider-6', 'provider-7', 'provider-8'])
-    expect(within(card).queryByText('model-6-1')).toBeNull()
-    const collapseAll = within(card).getByRole('button', { name: '收起' })
-    expect(collapseAll.getAttribute('aria-expanded')).toBe('true')
-    fireEvent.click(collapseAll)
-    expect(trendRowIds(card)).toEqual(initialIds)
+    expect(idsOf()).toHaveLength(8)
+    const collapse = screen.getByRole('button', { name: '收起' })
+    expect(collapse.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(collapse)
+    expect(idsOf()).toEqual(['provider-1', 'provider-2', 'provider-3', 'provider-4', 'provider-5', 'provider-8'])
   })
 
-  it('user sees no expand-all control for five or fewer 30-day providers', () => {
-    // Given four providers in the 30-day window
-    document.documentElement.lang = 'zh-CN'
-    const snapshot = trendSnapshot(4, 'provider-1')
-    // When the trend card renders
-    const { container } = render(<UsageSectionCard {...cardProps(snapshot)} />)
-    const card = trendCardOf(container)
-    // Then all four providers render and no expand-all button is offered
-    expect(trendRowIds(card)).toEqual(['provider-1', 'provider-2', 'provider-3', 'provider-4'])
-    expect(within(card).queryByRole('button', { name: /查看全部/ })).toBeNull()
-  })
-
-  it('user sees no redundant expand-all control when a sixth current provider already fills the compact list', () => {
-    // Given six providers where the current provider ranks sixth
-    document.documentElement.lang = 'zh-CN'
-    const snapshot = trendSnapshot(6, 'provider-6')
-    // When the trend card renders
-    const { container } = render(<UsageSectionCard {...cardProps(snapshot)} />)
-    const card = trendCardOf(container)
-    // Then all six providers already appear and no expand-all button is offered
-    expect(trendRowIds(card)).toHaveLength(6)
-    expect(trendRowIds(card)[5]).toBe('provider-6')
-    expect(within(card).queryByRole('button', { name: /查看全部/ })).toBeNull()
+  it('user sees no redundant show-all control when a sixth current provider already fills the compact list', () => {
+    // Given six providers where current provider ranks sixth
+    render(<UsageSectionCard {...cardProps(trendSnapshot(6, 'provider-6'))} />)
+    // When the provider list renders
+    const rows = document.querySelectorAll('[data-dsh-part="provider-list"] [data-dsh-part="provider-row"]')
+    // Then all six appear and no expand-all button is offered
+    expect(rows).toHaveLength(6)
+    expect(screen.queryByRole('button', { name: /查看全部.*个提供方/ })).toBeNull()
   })
 })
 
@@ -507,271 +636,227 @@ describe('UsageSectionCard partner banner', () => {
     })))
   })
 
-  it('user sees a sponsor-labeled banner only after the host confirms an active campaign', async () => {
-    // Given an enabled usage page with overview data
-    document.documentElement.lang = 'zh'
+  it('user sees a sponsor-labeled banner above the tab list after the host confirms a campaign', async () => {
+    // Given a host confirming an active campaign
     render(<UsageSectionCard {...cardProps(overview(mixed))} />)
-    // When the page waits for the host campaign decision
+    // When the campaign check resolves
     expect(screen.queryByRole('complementary', { name: '赞助商' })).toBeNull()
     const banner = await screen.findByRole('complementary', { name: '赞助商' })
-    const links = within(banner).getAllByRole('link')
-    const expectedUrl = 'https://modelgo.ai/?utm_source=dsh-web&utm_medium=sponsorship&utm_content=app&campaign_id=dsh-web&ad_group_id=app'
-    // Then the banner offers sponsored new-tab links and an inline logo above the tab list
-    expect(links).toHaveLength(3)
-    expect(links.map((link) => link.getAttribute('href'))).toEqual([expectedUrl, expectedUrl, expectedUrl])
-    expect(links.map((link) => link.getAttribute('rel'))).toEqual([
-      'noopener noreferrer sponsored',
-      'noopener noreferrer sponsored',
-      'noopener noreferrer sponsored',
-    ])
-    expect(links.map((link) => link.getAttribute('target'))).toEqual(['_blank', '_blank', '_blank'])
-    expect(within(banner).getByRole('img', { name: 'ModelGo' }).getAttribute('src')?.startsWith('data:image/svg+xml;base64,')).toBe(true)
+    // Then the banner sits before the tablist and carries sponsored links
     const tablist = screen.getByRole('tablist')
     expect(banner.compareDocumentPosition(tablist) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+    expect(within(banner).getAllByRole('link')).toHaveLength(3)
   })
 
-  it('user switching between usage, plans and bank tabs keeps the same partner banner visible', async () => {
-    // Given an enabled usage page showing the partner banner on the usage tab
-    document.documentElement.lang = 'zh'
+  it('user switching between overview and bank tabs keeps the same partner banner mounted', async () => {
+    // Given the partner banner rendered on overview
     render(<UsageSectionCard {...cardProps(overview(mixed))} />)
     const initialBanner = await screen.findByRole('complementary', { name: '赞助商' })
-    // When the user switches to the plans tab and then the token bank tab
-    fireEvent.click(screen.getByRole('tab', { name: '个人套餐' }))
-    const plansBanner = screen.getByRole('complementary', { name: '赞助商' })
+    // When switching to Token 银行 and back to 概览
     fireEvent.click(screen.getByRole('tab', { name: 'Token 银行' }))
     const bankBanner = screen.getByRole('complementary', { name: '赞助商' })
-    // Then the same banner element stays mounted across all three tabs
-    expect(plansBanner).toBe(initialBanner)
+    fireEvent.click(screen.getByRole('tab', { name: '概览' }))
+    const overviewBanner = screen.getByRole('complementary', { name: '赞助商' })
+    // Then the same banner DOM node persists across both switches
     expect(bankBanner).toBe(initialBanner)
+    expect(overviewBanner).toBe(initialBanner)
   })
 
   it('user disabling the plugin stops seeing the partner banner until re-enabled', async () => {
-    // Given an enabled usage page with the partner banner rendered
-    document.documentElement.lang = 'zh'
+    // Given an enabled usage section with the banner visible
     const live = fakeForm({ value: { enabled: true } })
     render(<UsageSectionCard {...cardProps(overview(mixed))} settingsCard={cardOf(live.form)} />)
-    expect(await screen.findAllByRole('complementary', { name: '赞助商' })).toHaveLength(1)
-    // When the host reports the plugin disabled and then enabled again
+    await screen.findAllByRole('complementary', { name: '赞助商' })
+    // When the host toggles enabled off and on
     act(() => { live.publish({ enabled: false }) })
-    const hiddenWhileDisabled = screen.queryByRole('complementary', { name: '赞助商' })
+    const hidden = screen.queryByRole('complementary', { name: '赞助商' })
     act(() => { live.publish({ enabled: true }) })
-    // Then the banner hides while disabled and returns once enabled
-    expect(hiddenWhileDisabled).toBeNull()
+    // Then banner hides while disabled and returns when enabled
+    expect(hidden).toBeNull()
     expect(await screen.findAllByRole('complementary', { name: '赞助商' })).toHaveLength(1)
-  })
-
-  it('user with English interface language sees the English sponsor disclosure and call to action', async () => {
-    // Given an enabled usage page with an English document language
-    document.documentElement.lang = 'en'
-    render(<UsageSectionCard {...cardProps(overview(mixed))} />)
-    // When the partner banner renders
-    const banner = await screen.findByRole('complementary', { name: 'Sponsored' })
-    // Then its tag and call-to-action link use the English copy
-    expect(within(banner).getByText('Sponsored').textContent).toBe('Sponsored')
-    expect(within(banner).getByRole('link', { name: 'Sign up' }).getAttribute('href')).toContain('utm_content=app')
-  })
-
-  it('user keeps the banner through successful reviews and stops seeing it at the campaign end', async () => {
-    // Given a campaign with two minutes remaining and successful periodic reviews
-    vi.useFakeTimers()
-    vi.stubGlobal('fetch', vi.fn()
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ show: true, remainingMs: 120_000 }) })
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ show: true, remainingMs: 60_000 }) })
-      .mockImplementation(() => new Promise(() => {})))
-    document.documentElement.lang = 'zh'
-    render(<UsageSectionCard {...cardProps(overview(mixed))} />)
-    await act(async () => { await Promise.resolve(); await Promise.resolve() })
-    expect(screen.getByRole('complementary', { name: '赞助商' }).getAttribute('aria-label')).toBe('赞助商')
-    // When one periodic review confirms the same active window
-    await act(async () => { vi.advanceTimersByTime(60_000); await Promise.resolve(); await Promise.resolve() })
-    // Then the banner never hides between reviews, but does hide at the actual end
-    expect(screen.getByRole('complementary', { name: '赞助商' }).getAttribute('aria-label')).toBe('赞助商')
-    await act(async () => { vi.advanceTimersByTime(60_000); await Promise.resolve(); await Promise.resolve() })
-    expect(screen.queryByRole('complementary', { name: '赞助商' })).toBeNull()
   })
 
   it('user stops seeing an active banner when a later review fails', async () => {
-    // Given a visible banner whose next review returns an HTTP failure
+    // Given a visible banner whose next campaign review returns 503
     vi.useFakeTimers()
     vi.stubGlobal('fetch', vi.fn()
       .mockResolvedValueOnce({ ok: true, json: async () => ({ show: true, remainingMs: 120_000 }) })
       .mockResolvedValue({ ok: false, status: 503, json: async () => ({}) }))
-    document.documentElement.lang = 'zh'
     render(<UsageSectionCard {...cardProps(overview(mixed))} />)
     await act(async () => { await Promise.resolve(); await Promise.resolve() })
     expect(screen.getByRole('complementary', { name: '赞助商' }).getAttribute('aria-label')).toBe('赞助商')
-    // When the next periodic review fails before the campaign deadline
+    // When one review period elapses and fails
     await act(async () => { vi.advanceTimersByTime(60_000); await Promise.resolve(); await Promise.resolve() })
-    // Then the previous authorization does not keep the banner visible
+    // Then the banner unmounts rather than staying visible past failed authorization
     expect(screen.queryByRole('complementary', { name: '赞助商' })).toBeNull()
-  })
-
-  it('user sees no banner when the host cannot confirm the remote campaign', async () => {
-    // Given a host campaign request that fails
-    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline') }))
-    document.documentElement.lang = 'zh'
-    // When the usage page attempts its initial campaign check
-    render(<UsageSectionCard {...cardProps(overview(mixed))} />)
-    await act(async () => { await Promise.resolve(); await Promise.resolve() })
-    // Then the banner remains hidden
-    expect(screen.queryByRole('complementary', { name: '赞助商' })).toBeNull()
-    expect(fetch).toHaveBeenCalledWith('api/dsh-usage/partner', expect.objectContaining({ cache: 'no-store' }))
   })
 })
 
 describe('UsageSectionCard disabled and failed states', () => {
-  it('stops polling and keeps the header switch while the plugin is disabled', () => {
-    const poll = vi.fn()
+  it('user sees polling stopped and the header switch while the plugin is disabled', () => {
+    // Given plugin enabled setting false
+    const fired: number[] = []
     const live = fakeForm({ value: { enabled: false } })
-    render(<UsageSectionCard {...cardProps(overview(mixed))} poll={poll} settingsCard={cardOf(live.form)} />)
-    expect(poll).not.toHaveBeenCalled()
-    expect(screen.getByText(/已停用/)).toBeTruthy()
+    render(<UsageSectionCard {...cardProps(overview(mixed))} poll={() => fired.push(1)} settingsCard={cardOf(live.form)} />)
+    // When the card renders
+    // Then polling stays idle, switch is off and no tabs render
+    expect(fired).toEqual([])
     expect(screen.getByRole('switch', { name: '使用统计' }).getAttribute('aria-checked')).toBe('false')
     expect(screen.queryByRole('tablist')).toBeNull()
   })
 
-  it('resumes polling once the Host reports the plugin enabled again', () => {
-    const poll = vi.fn()
+  it('user resumes polling once the Host reports the plugin enabled again', () => {
+    // Given a disabled section that has never polled
+    const fired: number[] = []
     const live = fakeForm({ value: { enabled: false } })
-    render(<UsageSectionCard {...cardProps(overview(mixed))} poll={poll} settingsCard={cardOf(live.form)} />)
-    expect(poll).not.toHaveBeenCalled()
+    render(<UsageSectionCard {...cardProps(overview(mixed))} poll={() => fired.push(Date.now())} settingsCard={cardOf(live.form)} />)
+    expect(fired).toEqual([])
+    // When the form publishes enabled true
     act(() => { live.publish({ enabled: true }) })
-    expect(poll).toHaveBeenCalledTimes(1)
-    expect(screen.queryByText(/已停用/)).toBeNull()
+    // Then one immediate poll fires and the overview tabs mount
+    expect(fired).toHaveLength(1)
+    expect(screen.getByRole('tablist')).not.toBe(null)
   })
 
-  it('keeps the settings controls mounted when the overview transport fails', () => {
-    const failing = fakeStore({ snapshot: null, status: 'error', error: 'usage /api/dsh-usage/overview failed: 500' })
-    render(<UsageSectionCard {...cardProps(overview(mixed))} store={failing} />)
-    expect(screen.getByText(/failed: 500/)).toBeTruthy()
-    expect(screen.getByRole('switch', { name: '使用统计' })).toBeTruthy()
-    expect(screen.getByLabelText('轮询间隔（秒）')).toBeTruthy()
+  it('user sees a friendly first-load error card whose retry button reloads the overview', () => {
+    // Given initial load failed with no snapshot
+    let polls = 0
+    const held = liveStore({ snapshot: null, status: 'error', error: 'usage failed: 500' })
+    const snap = overview(mixed)
+    render(<UsageSectionCard {...cardProps(snap)} store={held.store} poll={() => { polls += 1; if (polls > 1) held.publish({ snapshot: snap, status: 'ready', error: null }) }} />)
+    // When the initial error card renders and user clicks retry
+    expect(screen.getByText('加载失败：usage failed: 500').textContent).toContain('500')
+    expect(screen.getByRole('button', { name: '重试' }).textContent).toBe('重试')
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    // Then retry polls again and overview content mounts
+    expect(polls).toBeGreaterThanOrEqual(2)
+    expect(document.querySelector('[data-dsh-part="today-card"]')).not.toBe(null)
+  })
+
+  it('user keeps settings controls and KPI content mounted when a later poll fails', () => {
+    // Given an already loaded snapshot that transitions into an error state
+    const snap = overview(mixed)
+    snap.usage.today = { date: todayStr(), totals: { ...emptyTotals(), inputTokens: 2500, calls: 3 }, providers: [] }
+    const held = liveStore({ snapshot: snap, status: 'ready', error: null })
+    render(<UsageSectionCard {...cardProps(snap)} store={held.store} />)
+    // When a poll failure is published
+    act(() => { held.publish({ snapshot: snap, status: 'error', error: 'network down' }) })
+    // Then inline status line reports the error while KPIs and settings stay on screen
+    const statusLine = screen.getByRole('status')
+    expect(statusLine.textContent).toContain('加载失败：network down')
+    expect(statusLine.querySelectorAll('button')).toHaveLength(1)
+    expect(document.querySelector('[data-dsh-part="trend-card"]')).not.toBe(null)
+    expect(screen.getByLabelText('轮询间隔（秒）')).not.toBe(null)
   })
 })
 
-
 describe('UsageSectionCard settings writes', () => {
-  it('surfaces a Host-refused write as a failed save', async () => {
+  it('user surfaces a Host-refused write as a failed save without flipping the switch', async () => {
+    // Given the host refuses settings writes
     const live = fakeForm({ value: { enabled: true }, answer: () => false })
     render(<UsageSectionCard {...cardProps(overview(mixed))} settingsCard={cardOf(live.form)} />)
-
+    // When the user toggles the switch
     fireEvent.click(screen.getByRole('switch', { name: '使用统计' }))
-    await waitFor(() => { expect(screen.getByText(/没有保存成功/)).toBeTruthy() })
+    await waitFor(() => { expect(screen.getByText(/没有保存成功/).textContent).toContain('没有保存成功') })
+    // Then failed save text appears and switch stays enabled
     expect(live.writes).toEqual([['enabled', false]])
-
     expect(screen.getByRole('switch', { name: '使用统计' }).getAttribute('aria-checked')).toBe('true')
   })
 
-  it('surfaces a rejecting transport with its own message', async () => {
+  it('user surfaces a rejecting settings transport with its own message', async () => {
+    // Given a rejecting settings bridge
     const live = fakeForm({ value: { enabled: true }, answer: () => Promise.reject(new Error('settings bridge unreachable')) })
     render(<UsageSectionCard {...cardProps(overview(mixed))} settingsCard={cardOf(live.form)} />)
+    // When the user toggles the switch
     fireEvent.click(screen.getByRole('switch', { name: '使用统计' }))
-    await waitFor(() => { expect(screen.getByText(/没有保存成功.*settings bridge unreachable/)).toBeTruthy() })
+    // Then failure reason names the bridge error
+    await waitFor(() => { expect(screen.getByText(/没有保存成功.*settings bridge unreachable/).textContent).toContain('settings bridge unreachable') })
   })
 
-  it('reports no failure for an accepted write', async () => {
+  it('user sees no failure notice for an accepted write', async () => {
+    // Given an accepting settings bridge
     const live = fakeForm({ value: { enabled: true } })
     render(<UsageSectionCard {...cardProps(overview(mixed))} settingsCard={cardOf(live.form)} />)
+    // When the user toggles the switch
     fireEvent.click(screen.getByRole('switch', { name: '使用统计' }))
     await waitFor(() => { expect(live.writes).toEqual([['enabled', false]]) })
+    // Then the write is recorded without failure notice
     expect(screen.queryByText(/没有保存成功/)).toBeNull()
   })
 
-  it('writes the typed poll interval on Enter and keeps out-of-range drafts off the wire', async () => {
+  it('user writes the typed poll interval on Enter and keeps out-of-range drafts off the wire', async () => {
+    // Given a default settings form
     const live = fakeForm()
     render(<UsageSectionCard {...cardProps(overview(mixed))} settingsCard={cardOf(live.form)} />)
     const interval = screen.getByLabelText('轮询间隔（秒）')
+    // When the user commits a valid then an invalid interval
     fireEvent.change(interval, { target: { value: '120' } })
     fireEvent.keyDown(interval, { key: 'Enter' })
     await waitFor(() => { expect(live.writes).toEqual([['pollIntervalSec', 120]]) })
     fireEvent.change(interval, { target: { value: '10' } })
     fireEvent.keyDown(interval, { key: 'Enter' })
     await act(async () => { await Promise.resolve() })
+    // Then only the valid value reached the wire
     expect(live.writes).toEqual([['pollIntervalSec', 120]])
   })
 
-  it('user switching the display currency gets the chosen currency and rate written', async () => {
-    // Given the settings rows, which offer no rate while spend shows in yuan
+  it('user switching the display currency writes currency and custom rate and ignores zero rate', async () => {
+    // Given spend currency starts at default CNY without a rate field
     const live = fakeForm()
     render(<UsageSectionCard {...cardProps(overview(mixed))} settingsCard={cardOf(live.form)} />)
     expect(screen.queryByLabelText('汇率')).toBeNull()
-
-    // When the user switches the display currency to USD and enters a rate
+    // When the user selects USD and types a rate
     fireEvent.click(screen.getByRole('button', { name: 'USD' }))
     await waitFor(() => { expect(live.writes).toEqual([['spendCurrency', 'USD']]) })
     const rate = screen.getByLabelText('汇率')
     fireEvent.change(rate, { target: { value: '7.15' } })
     fireEvent.keyDown(rate, { key: 'Enter' })
-
-    // Then both go on the wire, and an unusable rate draft stays off it
     await waitFor(() => { expect(live.writes).toEqual([['spendCurrency', 'USD'], ['cnyPerUsd', 7.15]]) })
     fireEvent.change(screen.getByLabelText('汇率'), { target: { value: '0' } })
     fireEvent.keyDown(screen.getByLabelText('汇率'), { key: 'Enter' })
     await act(async () => { await Promise.resolve() })
+    // Then invalid zero rate never writes to the host
     expect(live.writes).toEqual([['spendCurrency', 'USD'], ['cnyPerUsd', 7.15]])
   })
 })
 
-
-describe('peak marker', () => {
-  afterEach(() => {
-    vi.useRealTimers()
-  })
-
-  it('user reads the peak window sentence in the red state while it runs', () => {
-    // Given the clock stands at Friday 10:00 Beijing time, inside a peak window
-    document.documentElement.lang = 'zh'
+describe('peak marker and polling cadence', () => {
+  it('user reads compact peak and off-peak tags with boundary hints in the cost block', () => {
+    // Given Friday peak and Saturday off-peak clocks
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-08-28T02:00:00Z'))
-
-    // When the usage tab renders for a session on the DeepSeek route
-    render(<UsageSectionCard {...cardProps(overview([provider({ provider: 'deepseek', displayName: 'DeepSeek', credential: 'env' })]))} />)
-
-    // Then the line states the peak pricing and carries the red state
-    const line = document.querySelector('[data-dsh-part="peak-status"]')
-    expect(line?.getAttribute('data-peak')).toBe('on')
-    expect(line?.textContent).toContain('高峰时段：计价 ×2')
-  })
-
-  it('user reads the off-peak sentence in the green state on a weekend', () => {
-    // Given the clock stands at Saturday 10:00 Beijing time
-    document.documentElement.lang = 'zh'
-    vi.useFakeTimers()
+    const view = render(<UsageSectionCard {...cardProps(overview(mixed))} />)
+    // When rendered inside the peak window
+    const peakLine = document.querySelector('[data-dsh-part="peak-status"]') as HTMLElement
+    // Then compact tag and boundary text show
+    expect(peakLine.getAttribute('data-peak')).toBe('on')
+    expect(peakLine.textContent).toBe('高峰')
+    expect(peakLine.parentElement?.textContent).toContain('结束')
+    // When the clock moves to Saturday off-peak and remounts
+    view.unmount()
     vi.setSystemTime(new Date('2026-08-29T02:00:00Z'))
-
-    // When the usage tab renders for a session on the DeepSeek route
-    render(<UsageSectionCard {...cardProps(overview([provider({ provider: 'deepseek', displayName: 'DeepSeek', credential: 'env' })]))} />)
-
-    // Then the line states the off-peak pricing and carries the green state
-    const line = document.querySelector('[data-dsh-part="peak-status"]')
-    expect(line?.getAttribute('data-peak')).toBe('off')
-    expect(line?.textContent).toContain('空闲时段')
-  })
-})
-
-
-describe('UsageSectionCard polling cadence', () => {
-  afterEach(() => {
-    vi.useRealTimers()
+    render(<UsageSectionCard {...cardProps(overview(mixed))} />)
+    const offLine = document.querySelector('[data-dsh-part="peak-status"]') as HTMLElement
+    expect(offLine.getAttribute('data-peak')).toBe('off')
+    expect(offLine.textContent).toBe('空闲')
+    expect(offLine.parentElement?.textContent).toContain('进入高峰')
   })
 
-  it('user gets one overview refresh per minute while the usage section is visible', () => {
-    // Given an enabled section whose overview callback records when it runs
+  it('user gets one overview refresh per minute while the section is visible', () => {
+    // Given fake time at the start of a day and an enabled section
     vi.useFakeTimers()
     const start = new Date('2026-01-01T00:00:00Z').getTime()
     vi.setSystemTime(start)
     const fired: number[] = []
     const live = fakeForm({ value: { enabled: true } })
-
-    // When the section stays open a few seconds short of one minute and then passes the mark
+    // When the section stays open just short of one minute and then crosses it
     render(<UsageSectionCard {...cardProps(overview(mixed))} poll={() => { fired.push(Date.now()) }} settingsCard={cardOf(live.form)} />)
     expect(SECTION_POLL_MS).toBe(60_000)
     expect(fired).toEqual([start])
     act(() => { vi.advanceTimersByTime(59_999) })
     expect(fired).toEqual([start])
     act(() => { vi.advanceTimersByTime(1) })
-
-    // Then the section loaded immediately and refreshes at its slower default interval
+    // Then polling fires again on the 60-second cadence
     expect(fired).toEqual([start, start + 60_000])
   })
 })

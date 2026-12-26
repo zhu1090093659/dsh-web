@@ -390,4 +390,3 @@ describe('overview window query routing', () => {
     expect(calls).toEqual([])
   })
 })
-

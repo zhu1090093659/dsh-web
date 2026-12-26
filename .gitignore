@@ -108,6 +108,7 @@ packages/*/lib/
 /packages/dsh-plugin-manager/src/host/http.ts
 /packages/dsh-plugin-manager/src/host/loopback.ts
 /packages/dsh-plugin-manager/src/mount-once.ts
+/packages/dsh-remote-bridge/src/client/body-mutations.ts
 /packages/dsh-remote-bridge/src/host/dsh-home.ts
 /packages/dsh-remote-bridge/src/mount-once.ts
 /packages/dsh-session-archive/src/client/main-session.ts

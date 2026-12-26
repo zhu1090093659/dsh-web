@@ -81,6 +81,30 @@
   gap: var(--pair-space-1, 4px);
 }
 
+.seat {
+  display: flex;
+  flex: none;
+  align-items: center;
+  margin-inline-start: auto;
+}
+
+[class*='triggerRow']:has(> [data-dsh-remote-bridge-seat][data-wide='wide']) > [data-slot='settings.launcher'] > [class*='root'] {
+  flex: 0 1 auto;
+  width: fit-content;
+  min-width: 0;
+  max-width: calc(100% - 44px);
+}
+
+[class*='triggerRow']:has(> [data-dsh-remote-bridge-seat][data-wide='wide']) > [data-slot='settings.launcher'] > [class*='root'] > span {
+  width: fit-content;
+  max-width: 100%;
+}
+
+[class*='triggerRow']:has(> [data-dsh-remote-bridge-seat][data-wide='wide']) > [data-slot='settings.launcher'] button[data-collapsed='false'] {
+  width: auto;
+  max-width: 100%;
+}
+
 /* Repeat the class to win over the library dialog rule regardless of stylesheet order. */
 .dialog.dialog {
   width: min(var(--pair-width), 100%);

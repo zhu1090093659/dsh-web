@@ -233,6 +233,7 @@ const MANIFEST = [
     targets: [
       'packages/dsh-web-all/src/client/body-mutations.ts',
       'packages/dsh-usage/src/client/body-mutations.ts',
+      'packages/dsh-remote-bridge/src/client/body-mutations.ts',
       // re-seats itself with the same page-wide invalidation hub the sidebar
       // foot card uses instead of paying for a second body observer.
       'packages/dsh-plugin-manager/src/client/body-mutations.ts',

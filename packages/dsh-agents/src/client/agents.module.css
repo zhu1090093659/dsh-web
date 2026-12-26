@@ -1425,3 +1425,115 @@
     transition: none;
   }
 }
+.asks {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 var(--agents-inline-inset) 8px;
+  padding: 12px;
+  border: 1px solid var(--dsw-alias-state-business-primary, var(--dsw-alias-border-l2, #d0d7de));
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-2, transparent);
+}
+
+.asksTitle {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.askCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-inline-size: 0;
+  padding: 10px;
+  border: 1px solid var(--dsw-alias-border-l2, #d0d7de);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-base, transparent);
+}
+
+.askTitle {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.askDetail {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--dsw-alias-label-secondary, #4b5563);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.askQuestion {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.askHeader {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-secondary, #4b5563);
+}
+
+.askPrompt {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.askOptions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.askOptionRow {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.askOption {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--dsw-alias-border-l2, #d0d7de);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: start;
+  cursor: pointer;
+}
+
+.askOption:hover {
+  background: var(--dsw-alias-interactive-bg-hover, transparent);
+}
+
+.askOptionActive {
+  border-color: var(--dsw-alias-state-business-primary, currentColor);
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, currentColor) 12%, transparent);
+}
+
+.askOptionDesc {
+  max-inline-size: 280px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--dsw-alias-label-tertiary, #6b7280);
+  overflow-wrap: anywhere;
+}
+

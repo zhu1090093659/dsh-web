@@ -479,4 +479,9 @@ export const ru: Record<string, string> = {
   "harness.form.copySuffix": "копия",
   "modelMenu.runtimeTitle": "Текущая сессия Harness",
   "modelMenu.configuring": "Применяю настройки модели…",
+  "asks.title": "Ожидают подтверждения",
+  "asks.submit": "Отправить",
+  "asks.submitting": "Отправка…",
+  "asks.customPlaceholder": "Свой ответ (необязательно)",
+  "asks.rejected": "Подтверждение уже обработано или устарело; список обновлён.",
 }

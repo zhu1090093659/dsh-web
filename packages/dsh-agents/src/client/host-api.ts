@@ -1,6 +1,7 @@
 import { t } from './locales.ts'
 import type { AgentsKey } from './locales.ts'
 import { DSH_AGENTS_API_PREFIX } from '../protocol.ts'
+import type { UnifiedAsk } from '../core/ask.ts'
 import type {
   AgentsErrorCode,
   AgentsStateView,
@@ -181,8 +182,16 @@ async function sendWithTimeout(fetchImpl: typeof fetch, path: string, init: Requ
   }
 }
 
+export interface AgentsAskAnswerPayload {
+  readonly askId: string
+  readonly version: number
+  readonly answers: readonly { readonly id?: string; readonly selected?: readonly string[]; readonly custom?: string }[]
+}
+
 export interface AgentsTransport {
   state(signal?: AbortSignal): Promise<AgentsStateView>
+  listAsks(signal?: AbortSignal): Promise<readonly UnifiedAsk[]>
+  answerAsk(request: AgentsAskAnswerPayload): Promise<{ readonly askId: string; readonly version: number }>
   createTeam(team: TeamDraft): Promise<TeamDefinition>
   deleteTeam(teamId: string): Promise<void>
   saveMember(teamId: string, member: MemberDraft): Promise<TeamDefinition>
@@ -221,6 +230,8 @@ export function createAgentsTransport(fetchImpl: typeof fetch = fetch): AgentsTr
     readJson<T>(await send(path, postInit(body), signal, timeoutMs))
   return {
     state: (signal) => getJson('state', signal, STATE_TIMEOUT_MS),
+    listAsks: (signal) => getJson<{ ok: true; asks?: readonly UnifiedAsk[] }>('asks', signal).then(body => body.asks ?? []),
+    answerAsk: (request) => postJson<{ ok: true; askId: string; version: number }>('asks/answer', request).then(body => ({ askId: body.askId, version: body.version })),
     createTeam: (team) => postJson<{ team: TeamDefinition }>('team', { team }).then(body => body.team),
     deleteTeam: (teamId) => postJson('team/delete', { teamId }).then(() => undefined),
     saveMember: (teamId, member) => postJson<{ team: TeamDefinition }>('member', { teamId, member }).then(body => body.team),

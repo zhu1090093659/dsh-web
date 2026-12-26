@@ -10,12 +10,14 @@ import { SquadList } from './SquadList.tsx'
 import { squadDesignerRequest } from './squad-designer.ts'
 import { SquadDetail } from './SquadDetail.tsx'
 import { HarnessPanel } from './HarnessPanel.tsx'
+import { PendingAsks } from './PendingAsks.tsx'
 import type { HarnessRunLiveFeed } from './RunHistory.tsx'
 import { useHarnessLive } from './harness-live.ts'
 import type { MemberNotice } from './MemberCard.tsx'
 import type { SquadNotice, SquadRunRequest } from './SquadRunPanel.tsx'
 import type { SquadTeamSnapshot, SquadTeamSource } from './team-source.ts'
 import type { AgentsStateView, AgentsWorkspaceOption, HarnessLiveSessionView, MemberDefinition, MemberDraft, TeamDefinition, TeamDraft } from '../protocol.ts'
+import type { UnifiedAsk } from '../core/ask.ts'
 import css from './agents.module.css'
 
 export const AGENTS_POLL_INTERVAL_MS = 5000
@@ -58,6 +60,7 @@ export function AgentsPage({ transport, openSession, teamSource, openTeamLive }:
   const [pageError, setPageError] = useState<string | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const [openingDesigner, setOpeningDesigner] = useState(false)
+  const [asks, setAsks] = useState<readonly UnifiedAsk[]>([])
   const mounted = useRef(true)
   const harnessLive = useHarnessLive(transport, {})
   const harnessByRunId = new Map<string, HarnessLiveSessionView>()
@@ -88,17 +91,30 @@ export function AgentsPage({ transport, openSession, teamSource, openTeamLive }:
     }
   }, [transport])
 
+  const refreshAsks = useCallback(async (signal?: AbortSignal): Promise<void> => {
+    try {
+      const list = await transport.listAsks(signal)
+      if (mounted.current) setAsks(list)
+    } catch {
+      // Ask polling is best-effort: a missing or failing route leaves the last list intact.
+    }
+  }, [transport])
+
   useEffect(() => {
     mounted.current = true
     const controller = new AbortController()
     void refresh(controller.signal)
-    const timer = globalThis.setInterval(() => { void refresh(controller.signal) }, AGENTS_POLL_INTERVAL_MS)
+    void refreshAsks(controller.signal)
+    const timer = globalThis.setInterval(() => {
+      void refresh(controller.signal)
+      void refreshAsks(controller.signal)
+    }, AGENTS_POLL_INTERVAL_MS)
     return () => {
       mounted.current = false
       globalThis.clearInterval(timer)
       controller.abort()
     }
-  }, [refresh])
+  }, [refresh, refreshAsks])
 
   const selectedTeam = load.phase === 'ready' ? load.state.teams.find(team => team.id === selectedTeamId) : undefined
   const leadRun = selectedTeam === undefined || load.phase !== 'ready' ? undefined : newestSquadRun(load.state.runs, selectedTeam.id)
@@ -341,6 +357,7 @@ export function AgentsPage({ transport, openSession, teamSource, openTeamLive }:
           {t('agents.refresh')}
         </button>
       </header>
+      <PendingAsks transport={transport} asks={asks} onChanged={refreshAsks} />
       {load.phase === 'ready' && form === undefined ? (
         <div className={css.tabs} role="tablist" aria-label={t('agents.tabsLabel')} data-dsh-part="agents-tabs">
           <button

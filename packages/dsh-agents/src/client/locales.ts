@@ -479,6 +479,11 @@ export const zh = {
   "harness.form.copySuffix": "副本",
   "modelMenu.runtimeTitle": "当前 Harness 会话设置",
   "modelMenu.configuring": "正在应用模型设置…",
+  "asks.title": "待答确认",
+  "asks.submit": "提交",
+  "asks.submitting": "提交中…",
+  "asks.customPlaceholder": "自定义意见（可选）",
+  "asks.rejected": "该确认已在别处处理或已过期，列表已刷新。",
 }
 
 export type AgentsKey = keyof typeof zh
@@ -961,6 +966,11 @@ export const en: Record<AgentsKey, string> = {
   "harness.form.copySuffix": "Copy",
   "modelMenu.runtimeTitle": "Current Harness session",
   "modelMenu.configuring": "Applying model settings…",
+  "asks.title": "Pending confirmations",
+  "asks.submit": "Submit",
+  "asks.submitting": "Submitting…",
+  "asks.customPlaceholder": "Custom note (optional)",
+  "asks.rejected": "This confirmation was already handled or expired; the list has been refreshed.",
 }
 
 export function dictionary(): Record<AgentsKey, string> {

@@ -1,4 +1,5 @@
-import type { AgentsTransport } from '../src/client/host-api.ts'
+import type { AgentsAskAnswerPayload, AgentsTransport } from '../src/client/host-api.ts'
+import type { UnifiedAsk } from '../src/core/ask.ts'
 import type { SessionListFace, SessionSummaryFace, SquadTeamSnapshot, SquadTeamSource } from '../src/client/team-source.ts'
 import type {
   AgentsStateView,
@@ -157,6 +158,8 @@ export function stateOf(
 
 export interface FakeTransportConfig {
   state?: (read: number) => Promise<AgentsStateView>
+  listAsks?: (read: number) => Promise<readonly UnifiedAsk[]>
+  answerAsk?: (request: AgentsAskAnswerPayload) => Promise<{ readonly askId: string; readonly version: number }>
   run?: (teamId: string, memberId: string, firstMessage?: string, parentSessionId?: string) => Promise<RunRecord>
   runSquad?: (request: SquadRunRequestBody) => Promise<RunRecord>
   createTeam?: (draft: TeamDraft) => Promise<TeamDefinition>
@@ -189,6 +192,8 @@ export interface FakeTransportConfig {
 
 export interface FakeTransport extends AgentsTransport {
   readonly reads: number
+  readonly askReads: number
+  readonly askAnswers: readonly AgentsAskAnswerPayload[]
   readonly runs: number
   readonly squadRuns: number
   readonly squadRequests: readonly SquadRunRequestBody[]
@@ -214,6 +219,8 @@ export interface FakeTransport extends AgentsTransport {
 
 export function fakeTransport(config: FakeTransportConfig): FakeTransport {
   let reads = 0
+  let askReads = 0
+  const askAnswers: AgentsAskAnswerPayload[] = []
   let runs = 0
   let squadRuns = 0
   const squadRequests: SquadRunRequestBody[] = []
@@ -238,6 +245,8 @@ export function fakeTransport(config: FakeTransportConfig): FakeTransport {
   const missing = (route: string): never => { throw new Error(route + ' is not configured in this fake') }
   return {
     get reads(): number { return reads },
+    get askReads(): number { return askReads },
+    get askAnswers(): readonly AgentsAskAnswerPayload[] { return askAnswers },
     get runs(): number { return runs },
     get squadRuns(): number { return squadRuns },
     get squadRequests(): readonly SquadRunRequestBody[] { return squadRequests },
@@ -262,6 +271,14 @@ export function fakeTransport(config: FakeTransportConfig): FakeTransport {
     async state(_signal?: AbortSignal): Promise<AgentsStateView> {
       reads += 1
       return config.state === undefined ? stateOf([]) : config.state(reads)
+    },
+    async listAsks(_signal?: AbortSignal): Promise<readonly UnifiedAsk[]> {
+      askReads += 1
+      return config.listAsks === undefined ? [] : config.listAsks(askReads)
+    },
+    async answerAsk(request: AgentsAskAnswerPayload): Promise<{ readonly askId: string; readonly version: number }> {
+      askAnswers.push(request)
+      return config.answerAsk === undefined ? { askId: request.askId, version: request.version } : config.answerAsk(request)
     },
     async run(teamId: string, memberId: string, firstMessage?: string, parentSessionId?: string): Promise<RunRecord> {
       runs += 1

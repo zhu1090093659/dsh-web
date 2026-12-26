@@ -71,3 +71,9 @@ node scripts/verify-version.mjs 0.4.36
 ```
 
 CI 与发布挂载冒烟测试挂载目标为 `@deepseek-ai/dsh@0.3.0-rc.4`，与家族包通过 `dsh.engines.dsh >=0.3.0-rc.4` 声明的最低宿主版本一致。
+
+### Registry 发布后核对与挂载验证
+
+`scripts/verify-registry.mjs <version>` 在重试预算内对每个非 private 家族包同时校验四项：packument `dist-tags.latest` 是合法 semver 且不早于目标版本（并发更新的新版本允许存在，旧版本占据 feed 判为失败）；版本文档 `<registry>/<name>/<version>` 返回 200 且 `name`/`version` 匹配；带 `Cache-Control: no-cache` 下载的 `dist.tarball` 字节匹配 SRI `dist.integrity`（校验算法与摘要字节长度）及存在的 `dist.shasum`，响应体字节数匹配 `Content-Length`；tar 普通文件字节总和等于 `dist.unpackedSize`、条目数与 `dist.fileCount` 口径一致、内嵌 `package.json` 的 `name`/`version` 匹配且声明的 `dsh.bundle.patch` 文件在包内。冻结的 legacy 聚合包 `@linxin666/dsh-web-ui-all` 按其自身 `dist-tags.latest` 做同样的 tarball 与 manifest 校验，并断言 `dsh.migrate.to` 指向 `@linxin666/dsh-web-all`；完整决策与兼容边界见 [release-registry-integrity-and-legacy-verify](../.agents/notes/implemented/process/2026-12-26-release-registry-integrity-and-legacy-verify.md)。
+
+`scripts/e2e-mount.sh` 按 `FAMILY_TGZS_DIR` 区分两个明确意图。缺省（`FAMILY_TGZS_DIR` 为空）为 registry intent：`release.yml` 的 `verify-release` 传入 `RELEASE_VERSION`（tag 版本）并直接进入该 lane，本地脚本缺省取线上 `dist-tags.latest`；脚本在两个互相隔离的 scratch home 里从 registry 真装 `@linxin666/dsh-web-all@<version>` 验证全新安装，并处理线上 `@linxin666/dsh-web-ui-all` 与迁移到线上目标版本的路径，两个 profile 都跑 `--dump-config`、启动真实 `dsh web`、Playwright 无头渲染与宿主日志检查，期间不打包 checkout 聚合包也不改写依赖。legacy lane 先硬校验线上 legacy tarball 的 integrity/coverage/`dsh.migrate.to`，再尝试官方 CLI `dsh plugin add`：成功时按官方 remove/add 与 bundle 位置替换完成迁移；若旧原生传递依赖构建或运行时兼容门拒绝安装，脚本打印退出码与输出尾部、丢弃失败的一次性 scratch 子目录，在干净 scratch 子 profile 中安装线上目标版本完成迁移后验证，不使用 `--ignore-scripts` 或改版本绕过。传入非空 `FAMILY_TGZS_DIR` 时为 checkout intent（CI `plugin-mount` 使用），打包 checkout 家族 tarball 并经 `scripts/e2e-mount-rewrite --family-dir` 改写后挂载，缺本地 tarball 直接失败。

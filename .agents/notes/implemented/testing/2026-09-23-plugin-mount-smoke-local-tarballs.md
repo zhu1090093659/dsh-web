@@ -13,7 +13,7 @@ The 0.1.7-alpha.2 host upgrade turned the CI `plugin-mount` lane red for reasons
 
 ## Decision
 
-The CI `plugin-mount` job gains a "Pack family tarballs from this checkout" step after Build: every `packages/dsh-*` and `packages/skins/skin-center` is `pnpm pack`-ed into `$RUNNER_TEMP/family-tgzs`, and the smoke step runs with `FAMILY_TGZS_DIR` pointing there, so the lane exercises exactly the artifacts the branch ships against the real alpha.2 host. `release.yml` is untouched — release verification deliberately keeps registry semantics, because a release must prove the published tarballs mount. The e2e-mount array expansions use the bash-3.2-safe `${TAR_LOCAL[@]+"${TAR_LOCAL[@]}"}` form.
+The CI `plugin-mount` job gains a "Pack family tarballs from this checkout" step after Build: every `packages/dsh-*` and `packages/skins/skin-center` is `pnpm pack`-ed into `$RUNNER_TEMP/family-tgzs`, and the smoke step runs with `FAMILY_TGZS_DIR` pointing there, so the lane exercises exactly the artifacts the branch ships against the real alpha.2 host. `release.yml` keeps registry semantics for release verification through the registry intent of `scripts/e2e-mount.sh` (absence of `FAMILY_TGZS_DIR`), which installs `@linxin666/dsh-web-all` at the tag version from npm plus the legacy registry verification path without packing or rewriting checkout artifacts; details live in [release registry integrity and legacy verification](../process/2026-12-26-release-registry-integrity-and-legacy-verify.md). The e2e-mount array expansions use the bash-3.2-safe `${TAR_LOCAL[@]+"${TAR_LOCAL[@]}"}` form.
 
 In the benchmark, `officialMinimalPresetPatch()` resolves the shim through `realpathSync` before `createRequire`, and a new `harnessInstallAvailable()` export (true when `dshCommands()` is non-empty) gates the two real-host cases via `it.runIf(...)`. The shell-isolation control test is rewritten to pin the new semantics: `boot()` resolves, the failed direct entry reports state FAILED, and a healthy sibling service remains reachable — the comment header records that fault isolation is now native to the host, not a shell feature.
 
@@ -25,7 +25,7 @@ In the benchmark, `officialMinimalPresetPatch()` resolves the shim through `real
 
 ## Consequences
 
-The plugin-mount lane no longer depends on the publication state of the family — a branch that breaks mounting fails before release, not after. Local runs of `scripts/e2e-mount.sh` work on stock macOS bash again. The benchmark suite passes on machines without dsh installed (328/328 locally, and CI's Tests job skips only the two genuinely host-bound cases). The shell-isolation spec now documents and enforces that alpha.2 isolates plugin failure natively; if upstream ever reverts to fail-fast boot, this test goes red first.
+The plugin-mount lane no longer depends on the publication state of the family — a branch that breaks mounting fails before release, not after. `scripts/e2e-mount.sh` exposes exactly two intents: `FAMILY_TGZS_DIR` selects checkout tarballs and an empty `FAMILY_TGZS_DIR` selects strict registry installation with no dependency rewrite. Local runs of `scripts/e2e-mount.sh` work on stock macOS bash again. The benchmark suite passes on machines without dsh installed (328/328 locally, and CI's Tests job skips only the two genuinely host-bound cases). The shell-isolation spec now documents and enforces that alpha.2 isolates plugin failure natively; if upstream ever reverts to fail-fast boot, this test goes red first.
 
 ## Testing
 

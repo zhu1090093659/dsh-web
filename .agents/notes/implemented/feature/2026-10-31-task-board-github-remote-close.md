@@ -20,11 +20,11 @@ The provider owns one explicit close cycle per card through optional `integratio
 
 The marker is normalized inside the provider's opaque payload. It adds no ledger schema version, agent-tool field, Host wire field or GitHub-specific board logic.
 
-Review-column and LWW alignment (see [Board column rules and shared-file boundary](2026-12-26-task-board-column-rules-and-shared-boundary.md)): a succeeded execution still in the board 4-second pre-review hold captures `review` as its settled column and stays `deferred`/`settled` while still `running` rather than marking `overridden`, completing once it reaches `review`; and a local move with `movedAt` newer than the remote issue `updated_at` wins over an older remote close move.
+Done-column and LWW alignment (see [Board column rules and shared-file boundary](2026-12-26-task-board-column-rules-and-shared-boundary.md) and [Task board four-column convergence](../simplification/2026-12-26-task-board-four-columns.md)): a succeeded execution still in the board 4-second stability hold captures `done` as its settled column and stays `settled` while still `running` rather than marking `overridden`, completing to `auto-done` once the card reaches `done`; legacy `settledStatus` values `review` and `backlog` normalize to `done` and `todo`; and a local move with `movedAt` newer than the remote issue `updated_at` wins over an older remote close move.
 
 ## Alternatives considered
 
-**Mirror every remote state directly into all five columns.** Rejected: GitHub cannot represent local execution sessions or permission gates, and a remote edit must never interrupt a running card.
+**Mirror every remote state directly into all board columns.** Rejected: GitHub cannot represent local execution sessions or permission gates, and a remote edit must never interrupt a running card.
 
 **Always let the latest closed poll win over a local move.** Rejected: it makes an active column unusable for a deliberately reopened local workflow and gives the operator no way to override a stale remote close.
 

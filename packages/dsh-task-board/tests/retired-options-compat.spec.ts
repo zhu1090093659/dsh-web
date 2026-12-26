@@ -138,7 +138,7 @@ describe('a ledger carrying the retired execution options', () => {
     expect('skipVerification' in task).toBe(false)
     expect('verification' in execution).toBe(false)
 
-    ledger.applyRequest('move-legacy', { kind: 'move', taskId: 'legacy', status: 'backlog' })
+    ledger.applyRequest('move-legacy', { kind: 'move', taskId: 'legacy', status: 'done' })
 
     const onDisk = readDocument(dir)
     expect(onDisk.schemaVersion).toBe(TASK_BOARD_SCHEMA_VERSION)

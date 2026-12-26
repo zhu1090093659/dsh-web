@@ -23,18 +23,40 @@ function makeTask(id: string, overrides: Partial<TaskRecord> = {}): TaskRecord {
 }
 
 describe('board column rules and board context', () => {
-  it('operator holds a stopped chat in running before review and never derives done or todo from chat stops', () => {
+  it('operator holds a stopped chat in running before done and only failed lands in failed', () => {
     // Given outcomes reported by a session turn
     const outcomes = ['succeeded', 'failed', 'cancelled'] as const
-    // When chat stop columns are derived for the hold and the post-hold review
+    // When chat stop columns are derived for the hold and the post-hold landing
     const held = outcomes.map(chatStopHoldStatus)
-    const review = outcomes.map(chatStopReviewStatus)
-    // Then failed stays failed and neither column derivation ever produces done or todo
+    const afterHold = outcomes.map(chatStopReviewStatus)
+    // Then failed stays failed, non-failed lands in done after hold, and never in todo
     expect(held).toEqual(['running', 'failed', 'running'])
-    expect(review).toEqual(['review', 'failed', 'review'])
-    expect(review).not.toContain('done')
-    expect(review).not.toContain('todo')
+    expect(afterHold).toEqual(['done', 'failed', 'done'])
+    expect(afterHold).not.toContain('todo')
     expect(BOARD_REVIEW_HOLD_MS).toBe(4_000)
+  })
+
+  it('user sees board context describing done landing after the 4s hold and open-column sibling grouping', () => {
+    // Given a running card and siblings across open columns plus one done card
+    const task = makeTask('self', { status: 'running' })
+    const siblings = [
+      task,
+      makeTask('t', { title: 'Todo sibling', status: 'todo' }),
+      makeTask('r', { title: 'Running sibling', status: 'running' }),
+      makeTask('f', { title: 'Failed sibling', status: 'failed' }),
+      makeTask('d', { title: 'Done sibling', status: 'done' }),
+    ]
+    // When building the board context block
+    const block = buildBoardContextBlock(task, { siblings })
+    // Then it states the 4s hold moves to done, people may move back, agent must not self-mark done, and lists open columns only
+    expect(block).toContain('once a stop holds for 4 seconds the Host moves this card to done with your last reply')
+    expect(block).toContain('move this card back to todo or another column, but do not mark this card done yourself')
+    expect(block).toContain('- todo: t "Todo sibling"')
+    expect(block).toContain('- running: r "Running sibling"')
+    expect(block).toContain('- failed: f "Failed sibling"')
+    expect(block).not.toContain('Done sibling')
+    expect(block).not.toContain('review')
+    expect(block).not.toContain('backlog')
   })
 
   it('user sees needs you only when the session reports pending input', () => {
@@ -53,9 +75,9 @@ describe('board column rules and board context', () => {
       makeTask('c', { status: 'todo' }),
       makeTask('d', { status: 'running' }),
     ]
-    // When moving b to todo index 0 and a to review
+    // When moving b to todo index 0 and a to done
     tasks = placeTaskInColumn(tasks, 'b', 'todo', 2_000, 0)
-    tasks = placeTaskInColumn(tasks, 'a', 'review', 2_100)
+    tasks = placeTaskInColumn(tasks, 'a', 'done', 2_100)
     // Then orders are contiguous per column and moved flags clear
     const todos = tasks.filter(task => task.status === 'todo').sort((x, y) => (x.order ?? 0) - (y.order ?? 0))
     expect(todos.map(task => task.id)).toEqual(['b', 'c'])

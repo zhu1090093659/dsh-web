@@ -276,7 +276,7 @@ function liftHandle(handle: Record<string, unknown>): Record<string, unknown> {
 }
 
 function boardView(snapshot: TaskBoardSnapshot, maxSubtaskDepth: number): Record<string, unknown> {
-  const counts = { backlog: 0, todo: 0, running: 0, review: 0, done: 0, failed: 0, archived: 0 }
+  const counts = { todo: 0, running: 0, done: 0, failed: 0, archived: 0 }
   for (const task of snapshot.tasks) {
     if (task.archivedAt !== undefined) counts.archived += 1
     else counts[task.status] += 1
@@ -430,7 +430,7 @@ function buildManageTool(host: TaskBoardToolHost): ToolDefinition {
     host: 'independent',
     description: [
       'Move, archive, restore, delete, or settle one task board card.',
-      'move-backlog, move-todo, move-running, move-review, move-done and move-failed are the manual column moves and cover every column; automatic chat stops move cards to review after a 4s hold, never to done or todo; a card the runner is executing (one with an open execution) cannot be moved.',
+      'move-todo, move-running, move-done and move-failed are the manual column moves and cover every column; automatic chat stops move cards to done after a 4s stability hold (failed stops go to failed), never to todo; a manual settle returns a card to todo; a card the runner is executing (one with an open execution) cannot be moved.',
       'A manual move writes the card column only and never fabricates an execution record, so the card reports a declaration rather than evidence of a run: done/failed declare work finished (or failed) outside a Host-run execution — human work, an external system, a decision made elsewhere — and running says the work is under way without a tracked session. Use task_board_run when the work should actually run in a session here.',
       'record-external-outcome is the record-backed version of move-done and move-failed: use it when YOU, or another agent outside this Host, actually finished or failed the card with your own model, so the terminal column and the run history both derive from one execution record. It takes result (succeeded or failed) and initiatedBy (who completed it, for example your own agent name) plus an optional summary, and it is refused while the card still has an open execution: the Host stays the only authority over a run it is executing. It cannot record running or cancelled — those remain Host-only. A parent card that dispatched its subtasks uses it once, at the end, to backfill every subtask card with the conclusion it reached; the Host records an inherited verdict on a subtask the parent never wrote back, so the write-back is what keeps each subtask conclusion its own.',
       'settle force-closes the open execution of a card the board can no longer observe (a stuck running card) and records it cancelled with the caller as the reason, so the card returns to the todo column and can be run again.',
@@ -442,7 +442,7 @@ function buildManageTool(host: TaskBoardToolHost): ToolDefinition {
       action: {
         type: 'string',
         required: true,
-        enum: ['move-todo', 'move-backlog', 'move-running', 'move-review', 'move-done', 'move-failed', 'archive', 'restore', 'delete', 'settle', 'record-external-outcome'],
+        enum: ['move-todo', 'move-running', 'move-done', 'move-failed', 'archive', 'restore', 'delete', 'settle', 'record-external-outcome'],
         description: 'The lifecycle operation to perform.',
       },
       result: {
@@ -495,9 +495,7 @@ function buildManageTool(host: TaskBoardToolHost): ToolDefinition {
       }
       const actions: Record<string, TaskBoardAction> = {
         'move-todo': { kind: 'move', taskId: args.taskId, status: 'todo' },
-        'move-backlog': { kind: 'move', taskId: args.taskId, status: 'backlog' },
         'move-running': { kind: 'move', taskId: args.taskId, status: 'running' },
-        'move-review': { kind: 'move', taskId: args.taskId, status: 'review' },
         'move-done': { kind: 'move', taskId: args.taskId, status: 'done' },
         'move-failed': { kind: 'move', taskId: args.taskId, status: 'failed' },
         archive: { kind: 'archive', taskId: args.taskId },
@@ -593,7 +591,7 @@ function buildListTool(host: TaskBoardToolHost): ToolDefinition {
       'Use task_board_get for one task in full, task_board_create to add work, and task_board_run to execute it.',
     ].join(' '),
     parameters: {
-      status: { type: 'string', enum: ['backlog', 'todo', 'running', 'review', 'done', 'failed'], description: 'Only cards in this column.' },
+      status: { type: 'string', enum: ['todo', 'running', 'done', 'failed'], description: 'Only cards in this column (todo, running, done, or failed).' },
       parentId: { type: 'string', description: 'Only the direct subtasks of this task id.' },
       rootsOnly: { type: 'boolean', description: 'Only tasks that have no parent (default false).' },
       includeArchived: { type: 'boolean', description: 'Include archived tasks (default false).' },

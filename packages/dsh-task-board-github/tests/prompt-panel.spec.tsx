@@ -130,21 +130,24 @@ describe('GitHub execution prompt panel', () => {
     expect(channel.sent[0]?.payload).toEqual({ overwrite: true })
   })
 
-  it('operator sees a fresh analysis, and a no-change verdict offers the backlog move', async () => {
-    // Given a card carrying a fresh analysis that judged no code change is needed
+  it('operator sees a fresh analysis and a no-change verdict offering move to todo outside todo', async () => {
+    // Given cards in todo, failed and frozen done states carrying a fresh no-code-change analysis
     const channel = recordingDispatch()
-    const container = render(<GitHubDetailSection task={issueCard({ analysis: freshAnalysis(false) })} dispatch={channel.dispatch} />)
+    const todoContainer = render(<GitHubDetailSection task={issueCard({ analysis: freshAnalysis(false) })} dispatch={channel.dispatch} />)
+    const failedContainer = render(<GitHubDetailSection task={issueCard({ analysis: freshAnalysis(false) }, { status: 'failed' })} dispatch={channel.dispatch} />)
+    const frozenContainer = render(<GitHubDetailSection task={issueCard({ analysis: freshAnalysis(false) }, { status: 'done', executions: [{ id: 'exec-1', startedAt: 1 }] })} dispatch={channel.dispatch} />)
 
-    // When the panel renders
-    // Then the analysis is shown with its provenance
-    const analysis = container.querySelector('[data-dsh-part="github-analysis"]')
+    // When each panel renders its fresh analysis and the operator clicks move to todo where offered
+    const analysis = failedContainer.querySelector('[data-dsh-part="github-analysis"]')
     expect(analysis?.textContent).toContain('Follow the host capability.')
     expect(analysis?.textContent).toContain('pickDir returns unavailable')
-    expect(container.querySelector('[data-prompt-state="fresh"]')?.textContent).toContain('deepseek/chat')
-    expect(container.querySelector('[data-prompt-state="no-code-change"]')?.textContent).toContain(zh['prompt.noCodeChange'])
+    expect(failedContainer.querySelector('[data-prompt-state="fresh"]')?.textContent).toContain('deepseek/chat')
+    expect(failedContainer.querySelector('[data-prompt-state="no-code-change"]')?.textContent).toContain(zh['prompt.noCodeChange'])
+    expect(button(todoContainer, zh['prompt.moveTodo'])).toBeUndefined()
+    expect(button(frozenContainer, zh['prompt.moveTodo'])).toBeUndefined()
+    await act(async () => { button(failedContainer, zh['prompt.moveTodo'])?.click() })
 
-    await act(async () => { button(container, zh['prompt.moveBacklog'])?.click() })
-
+    // Then only the non-todo, unfrozen card offered the move and it dispatched the compatible action
     expect(channel.sent).toEqual([{ extensionId: 'github', action: 'move-backlog', taskId: 'task-15', payload: {} }])
   })
 

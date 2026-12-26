@@ -2,7 +2,7 @@
  * Structural restatement of the board record; the board extension contract remains authoritative.
  */
 
-export type TaskStatus = 'backlog' | 'todo' | 'running' | 'review' | 'done' | 'failed'
+export type TaskStatus = 'todo' | 'running' | 'done' | 'failed'
 
 export type ExecutionOutcome = 'succeeded' | 'failed' | 'cancelled'
 

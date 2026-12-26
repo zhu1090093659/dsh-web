@@ -624,18 +624,50 @@ describe('task_board_manage', () => {
     expect((await call(live, 'task_board_list')).total).toBe(2)
   })
 
-  it('user moving a card to the backlog column sees the new column', async () => {
+  it('user seeing tool schemas and board counts finds only the four canonical columns and no legacy move names', async () => {
+    // Given cards spread across todo, done, failed and archived
+    const live = harness()
+    await call(live, 'task_board_create', { title: 'keep-todo' })
+    await call(live, 'task_board_create', { title: 'to-done' })
+    await call(live, 'task_board_create', { title: 'to-failed' })
+    await call(live, 'task_board_create', { title: 'to-archive' })
+    const all = (await call(live, 'task_board_list')).tasks as Array<{ id: string; title: string }>
+    const byTitle = (title: string): string => all.find(task => task.title === title)?.id ?? ''
+    await call(live, 'task_board_manage', { taskId: byTitle('to-done'), action: 'move-done' })
+    await call(live, 'task_board_manage', { taskId: byTitle('to-failed'), action: 'move-failed' })
+    await call(live, 'task_board_manage', { taskId: byTitle('to-archive'), action: 'archive' })
+
+    // When reading list output, list/manage schemas and manage description
+    const listed = await call(live, 'task_board_list')
+    const listTool = live.tools.find(t => t.name === 'task_board_list')
+    const manageTool = live.tools.find(t => t.name === 'task_board_manage')
+    if (listTool === undefined || manageTool === undefined) throw new Error('missing board list or manage tool')
+    const counts = (listed.board as { counts: Record<string, number> }).counts
+    const listProps = (listTool.parameters as { properties?: Record<string, { enum?: string[] }> }).properties
+    const manageProps = (manageTool.parameters as { properties?: Record<string, { enum?: string[] }> }).properties
+
+    // Then counts and status enum have the four columns and archived only, and manage advertises only canonical actions
+    expect(counts).toEqual({ todo: 1, running: 0, done: 1, failed: 1, archived: 1 })
+    expect(listProps?.status?.enum).toEqual(['todo', 'running', 'done', 'failed'])
+    expect(manageProps?.action?.enum).toEqual(['move-todo', 'move-running', 'move-done', 'move-failed', 'archive', 'restore', 'delete', 'settle', 'record-external-outcome'])
+    expect(manageTool.description).not.toContain('move-backlog')
+    expect(manageTool.description).not.toContain('move-review')
+    expect(manageTool.description).toContain('after a 4s stability hold')
+    expect(manageTool.description).toContain('manual settle returns a card to todo')
+  })
+
+  it('user calling retired move-backlog, move-review or legacy list statuses hits the schema enum gate before the handler', async () => {
     // Given a card in the todo column
     const live = harness()
     await call(live, 'task_board_create', { title: 'root' })
     const taskId = await onlyTaskId(live)
 
-    // When the user moves it to the backlog
-    const moved = await call(live, 'task_board_manage', { taskId, action: 'move-backlog' })
-
-    // Then the card reports the backlog column
-    expect(moved.ok).toBe(true)
-    expect((moved.task as { status: string }).status).toBe('backlog')
+    // When calling legacy action strings or legacy status filter through the tool definition
+    // Then defineTool parameter validation throws before userExecute runs and the card stays in todo
+    await expect(call(live, 'task_board_manage', { taskId, action: 'move-backlog' })).rejects.toThrow(/invalid arguments/)
+    await expect(call(live, 'task_board_manage', { taskId, action: 'move-review' })).rejects.toThrow(/invalid arguments/)
+    await expect(call(live, 'task_board_list', { status: 'backlog' })).rejects.toThrow(/invalid arguments/)
+    expect((await call(live, 'task_board_get', { taskId })).task).toMatchObject({ status: 'todo' })
   })
 
   it('user marking a card done declares completion without a run', async () => {

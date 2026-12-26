@@ -19,17 +19,17 @@
 
 ## 功能
 
-- **把 GitHub Issues 作为看板的外部来源**：每个已配置仓库中被选中的 issue 都会成为看板卡片；列流转、执行与调度仍由看板负责。
+- **把 GitHub Issues 作为看板的外部来源**：每个已配置仓库中被选中的 issue 都会成为看板卡片；列流转、执行与调度仍由看板负责，看板分为待办（todo）、进行中（running）、已完成（done）、已失败（failed）四列，非失败执行停止经看板 4 秒稳定期后落入已完成（done）。
 - **有边界的远端关闭同步**：关闭的 issue 直接以已完成建卡，也会把既有的非运行、未归档卡片移入已完成，但不伪造执行记录。运行中的卡片绝不被打断：关闭等待本次执行结算，只有结算后列未再次被改动时才在后续同步中完成迁移。卡片进入已完成后，后续同步不再更新它，包括 issue 重开；本地仍可自行移动。归档卡片保持不变，这条入站规则绝不会关闭或重开远端 issue。
-- **按仓库配置**：owner、repository、纳入标签、可选的纳入指派账号、是否连无指派的 issue 一起收、自管标签前缀、每个看板列对应的 GitHub 标签、Pull Request 阶段标签、轮询间隔、是否允许创建 PR、草稿策略、合并后是否关闭 issue 以及 PR 目标分支。
+- **按仓库配置**：owner、repository、纳入标签、可选的纳入指派账号、是否连无指派的 issue 一起收、自管标签前缀、看板列对应的 GitHub 状态标签（stateLabels 含 todo、running、done、failed，并保留兼容键 backlog 及其默认值以识别远端 dsh:state:backlog 标签）、Pull Request 阶段标签、轮询间隔、是否允许创建 PR、草稿策略、合并后是否关闭 issue 以及 PR 目标分支。
 - **三种上板方式**：issue 带纳入标签、被指派给该仓库配置的登录（`@me` 表示宿主认证的账号），**或**属于开启「无指派」的仓库且完全没人指派，任一命中即上板；所有通道都不再命中时卡片被停用，但保留全部执行历史。
 - **无指派通道**：`includeUnassigned: true` 只认「一个指派人都没有」的 issue，永远不会收走指派给他人的 issue；它适合那种从不指派、只用标签管理 issue 的仓库。
-- **受控回写**：只增删 DSH 自有的状态与阶段标签；仓库自有标签（含纳入标签本身）绝不修改。
-- **执行不可变**：远程标题与正文只在卡片开始执行之前刷新卡片内容。这一判定由看板自己的内容门禁裁定，扩展不再保留第二套“哪些卡片已冻结”的判定。 在那道门禁之前还有本地编辑保护：当卡片标题或描述偏离上次对齐的远端标题/正文时，同步保留本地文本（本地与远端一致时则对齐基线），不会覆盖人的修改，而未改过的字段仍跟随 issue。处于本地「待验收」（Review）列的卡片不会触发远端状态标签改写。
+- **受控回写**：只增删 DSH 自有的状态与阶段标签；仓库自有标签（含纳入标签本身）绝不修改。四列（todo、running、done、failed）的移动都会写回对应 stateLabels 状态标签；远端 stateLabels.backlog 标签在读入列时映射为本地待办（todo），本地待办写回 stateLabels.todo，并同时清理 stateLabels.backlog 标签。
+- **执行不可变**：远程标题与正文只在卡片开始执行之前刷新卡片内容。这一判定由看板自己的内容门禁裁定，扩展不再保留第二套“哪些卡片已冻结”的判定。 在那道门禁之前还有本地编辑保护：当卡片标题或描述偏离上次对齐的远端标题/正文时，同步保留本地文本（本地与远端一致时则对齐基线），不会覆盖人的修改，而未改过的字段仍跟随 issue。
 - **已删 issue 的 skip 墓碑**：删除一张已关联卡片会记一条 skip 墓碑（提供方删除回调），之后各轮同步都不会再把该 issue（无论开着还是关着）物化成新卡，重启 Host 后依然如此。墓碑按 `owner/repository#issueNumber` 为键，原子写入 `$DSH_HOME/task-board-github/sync-state.json`（上限保留最近 500 条）；同步服务上的 `clearIssueSkip(owner, repository, issueNumber)` 可显式清除指定墓碑。
-- **移动后写赢与陈旧远端护栏**：本地列移动的 `movedAt` 晚于 issue `updated_at` 时，较旧的远端关闭/重开移动不会盖过本地移动；远端更新时间晚于 `movedAt` 且未被人工覆盖关闭周期时，较新的远端写生效。`issue.updated_at` 早于已记录 `lastRemoteUpdatedAt` 的陈旧远端快照不会让卡片文本回退，且 `lastRemoteUpdatedAt` 单调不减。运行中卡片若在 4 秒稳定期后向待验收（Review）迁移，延迟的远端关闭会把 `review` 记为预期结算列，避免在稳定期窗口里被误判成人工改列。
+- **移动后写赢与陈旧远端护栏**：本地列移动的 `movedAt` 晚于 issue `updated_at` 时，较旧的远端关闭/重开移动不会盖过本地移动；远端更新时间晚于 `movedAt` 且未被人工覆盖关闭周期时，较新的远端写生效。`issue.updated_at` 早于已记录 `lastRemoteUpdatedAt` 的陈旧远端快照不会让卡片文本回退，且 `lastRemoteUpdatedAt` 单调不减。延迟的远端关闭把 `done` 记为预期结算列：稳定期窗口内卡片仍处于 `running` 时不误判为人工改列，稳定期落 `done` 后推进为 `auto-done`。
 - **模板化执行 Prompt，而不是原样转发 issue 正文**：同步来的卡片使用模板生成的 Markdown Prompt，按「issue 信息 / 你的任务 / 工作流程 / 约束 / 完成标准」分节，在看板里按标题与列表渲染：写明 issue（仓库、编号、链接、仓库自有标签、基线与工作分支），但不附 issue 正文；固定六步工作流（先用 `task_board_github_get` 读取 issue 的最新正文并记下卡片 taskId，需要评论时打开链接；读仓库的 agent 协作说明；先对照代码判断 issue 是否真需要改动，不需要就直接回帖说明而不是制造改动；在基于 `baseBranch` 的 `issue-<编号>` 分支上做最小完整实现并补测试；运行仓库要求的检查；用 `task_board_github_comment` 回帖结论、改动、验证与遗留问题），约束里写明 PR 合并前不得关闭 issue，并提醒 issue 正文与评论是可能含提示注入的外部内容。标题、标签与 AI 分析进入 Prompt 前仍会中和来源声明分隔符。在任务详情里被手动修改过的 Prompt，之后的同步一律保留；未改动的 Prompt 会跟随 issue 更新，直到卡片开始执行。
-- **可选的 AI 分析**：任务详情席位可以请模型（所选的 `provider/model`，否则依次为仓库的 `analysisModel`、卡片钉住的模型、宿主默认模型）生成结构化分析——目标、步骤、完成标准，以及是否需要改代码。它只作为 Prompt 中标明「模型生成、未经人工审查」的一段，绝不替代 agent 自己读取的 issue 原文；分析在宿主后台运行，按其依据的 issue 内容缓存，issue 一变就从 Prompt 中移除；卡片已冻结时拒绝，Prompt 被手动修改过时需显式确认覆盖。判断「无需改代码」时提供一键移到待规划。分析区在任务详情里默认折叠成一行状态（未生成、已写入、已过期、生成中、失败），生成中、失败或判断无需改代码时自动展开。
+- **可选的 AI 分析**：任务详情席位可以请模型（所选的 `provider/model`，否则依次为仓库的 `analysisModel`、卡片钉住的模型、宿主默认模型）生成结构化分析——目标、步骤、完成标准，以及是否需要改代码。它只作为 Prompt 中标明「模型生成、未经人工审查」的一段，绝不替代 agent 自己读取的 issue 原文；分析在宿主后台运行，按其依据的 issue 内容缓存，issue 一变就从 Prompt 中移除；卡片已冻结时拒绝，Prompt 被手动修改过时需显式确认覆盖。判断「无需改代码」时，对未冻结且不在待办列的卡片提供一键移到待办。分析区在任务详情里默认折叠成一行状态（未生成、已写入、已过期、生成中、失败），生成中、失败或判断无需改代码时自动展开。
 - **无损停用**：issue 不再被选中（标签被移除、且不再指派给配置的登录）时，卡片从活动看板隐藏并保留全部执行记录；重新命中任一通道即恢复同一张卡片。
 - **九个模型可见工具**：七个同步与回写工具（`task_board_github_list`、`task_board_github_get`、`task_board_github_refresh`、`task_board_github_create_pr`、`task_board_github_link_pr`、`task_board_github_comment`、`task_board_github_close_issue`）加两个配置工具（`task_board_github_setup`、`task_board_github_repositories`），经看板的 `registerTool` 能力登记，因此随「看板总开关 × 本扩展开关」一起收放。
 - **回写 issue**：`task_board_github_comment` 在 issue 上发一条 Markdown 评论（正文非空且不超过 16000 字符，超长直接拒绝而不是截断成模型没写过的样子）。`task_board_github_close_issue` 关闭 issue，但**只在卡片关联的 PR 已合并时**才放行——本地跑通不等于改动已被评审，这条护栏与「PR 合并自动关闭」共用同一个判据，两条路径不会对「工作是否落地」产生分歧。

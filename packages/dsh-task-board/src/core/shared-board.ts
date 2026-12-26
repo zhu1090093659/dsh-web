@@ -1,4 +1,4 @@
-import { createTask, isTaskStatus, hasOpenExecution, type TaskRecord, type TaskStatus } from './tasks.ts'
+import { createTask, isTaskStatus, hasOpenExecution, normalizeTaskStatus, type TaskRecord, type TaskStatus } from './tasks.ts'
 
 export const SHARED_BOARD_FILE_VERSION = 1
 export const SHARED_BOARD_DIR_NAME = '.dsh'
@@ -116,10 +116,16 @@ export function parseSharedBoardFile(text: string): { ok: true; tasks: SharedTas
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { ok: false }
   const envelope = raw as { version?: unknown; tasks?: unknown }
   if (envelope.version !== SHARED_BOARD_FILE_VERSION || !Array.isArray(envelope.tasks)) return { ok: false }
-  if (!envelope.tasks.every(isSharedTaskEntry)) return { ok: false }
+  const normalized = envelope.tasks.map((value) => {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return value
+    const row = value as Record<string, unknown>
+    const status = normalizeTaskStatus(row.status)
+    return status === undefined ? value : { ...row, status }
+  })
+  if (!normalized.every(isSharedTaskEntry)) return { ok: false }
   const seen = new Set<string>()
   const tasks: SharedTaskEntry[] = []
-  for (const entry of envelope.tasks as SharedTaskEntry[]) {
+  for (const entry of normalized as SharedTaskEntry[]) {
     if (seen.has(entry.id)) continue
     seen.add(entry.id)
     tasks.push({ ...entry, tags: entry.tags === undefined ? undefined : [...new Set(entry.tags.map(tag => tag.trim()))] })

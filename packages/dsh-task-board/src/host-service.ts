@@ -1082,7 +1082,7 @@ export class TaskBoardHostService {
     const tracked = this.ledger.allTasks().filter(task => task.trackedSessionId !== undefined
       && task.archivedAt === undefined
       && !hasOpenExecution(task)
-      && (task.status === 'running' || task.status === 'review')
+      && (task.status === 'running' || task.status === 'done')
       && !this.reviewHolds.has(task.id))
     if (tracked.length === 0) return
     const statuses = this.statusMap()
@@ -1100,7 +1100,7 @@ export class TaskBoardHostService {
         this.ledger.moveTrackedToDoing(task.id, blocked)
       } else if (task.status === 'running' && task.needsYou !== true) {
         if (!this.reviewHolds.has(task.id)) this.armReviewHold(task.id, sessionId, undefined)
-      } else if (task.status === 'review' && task.needsYou === true) {
+      } else if (task.status === 'done' && task.needsYou === true) {
         this.ledger.setTaskNeedsYou(task.id, false)
       }
     }

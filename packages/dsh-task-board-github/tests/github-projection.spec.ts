@@ -160,7 +160,7 @@ describe('GitHub projection and label management', () => {
     // When each is projected into the local board
     // Then the remote closed state and the managed state labels decide the column
     expect(resolveStatusFromLabels(['bug', 'dsh'], 'open', sampleConfig)).toBe('todo')
-    expect(resolveStatusFromLabels(['bug', 'dsh:state:backlog'], 'open', sampleConfig)).toBe('backlog')
+    expect(resolveStatusFromLabels(['bug', 'dsh:state:backlog'], 'open', sampleConfig)).toBe('todo')
     expect(resolveStatusFromLabels(['dsh:state:failed'], 'open', sampleConfig)).toBe('failed')
     expect(resolveStatusFromLabels(['dsh:state:done'], 'open', sampleConfig)).toBe('done')
     expect(resolveStatusFromLabels(['bug'], 'closed', sampleConfig)).toBe('done')
@@ -205,6 +205,18 @@ describe('GitHub projection and label management', () => {
       lastRemoteUpdatedAt: Date.parse('2026-09-02T10:00:00Z'),
       promptHash: fingerprint(task.prompt),
     })
+  })
+
+  it('operator moving a card with the legacy backlog label to todo swaps only state labels', () => {
+    // Given an open issue carrying the configured legacy backlog state label
+    const current = ['bug', 'dsh:state:backlog']
+
+    // When labels are written back for the todo column it maps to
+    const { labelsToAdd, labelsToRemove } = computeLabelWriteBack(current, 'todo', false, sampleConfig)
+
+    // Then the todo state label replaces the backlog label and repository labels stay untouched
+    expect(labelsToAdd).toEqual(['dsh:state:todo'])
+    expect(labelsToRemove).toEqual(['dsh:state:backlog'])
   })
 
   it('operator importing an issue with many labels is not truncated by the native tag limit', () => {

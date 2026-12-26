@@ -5,12 +5,14 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { formatCardTime, TaskCard } from '../src/client/board/TaskCard.tsx'
 import type { ExecutionRecord, TaskRecord } from '../src/core/tasks.ts'
 import { t } from '../src/client/locales.ts'
+import { COMPACT_COLUMNS_KEY, readCompactColumns } from '../src/client/board/card-view.ts'
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let root: Root | undefined
 afterEach(() => {
   act(() => root?.unmount())
   document.body.replaceChildren()
+  globalThis.localStorage?.removeItem(COMPACT_COLUMNS_KEY)
 })
 
 function mount(element: Parameters<Root['render']>[0]): HTMLElement {
@@ -30,7 +32,7 @@ const titleOf = (card: Element) => card.querySelector('[data-dsh-part="card-titl
 const baseTask: TaskRecord = { id: 'card', title: 'Card', description: '', prompt: '', status: 'todo', createdAt: 0, updatedAt: 0, executions: [] }
 
 describe('Given readable task cards across board views', () => {
-  it.each(['backlog', 'todo', 'running', 'done', 'failed', 'archived'] as const)(
+  it.each(['todo', 'running', 'done', 'failed', 'archived'] as const)(
     'user sees a %s card contains Markdown, then it exposes a clean summary and opens details',
     (status) => {
       // Given a task with Markdown content in any board column.
@@ -58,6 +60,14 @@ describe('Given readable task cards across board views', () => {
       expect(task.description).toBe(source)
     },
   )
+  it('user with legacy compact preferences never sees backlog or review columns compacted', () => {
+    // Given localStorage holding compact choices from the retired six-column layout
+    globalThis.localStorage?.setItem(COMPACT_COLUMNS_KEY, JSON.stringify(['backlog', 'review', 'failed', 'done']))
+    // When the board reads the compact column list
+    const columns = readCompactColumns(globalThis.localStorage)
+    // Then backlog and review are filtered out while valid four-column choices remain in board order
+    expect(columns).toEqual(['done', 'failed'])
+  })
   it('user can identify a task whose title is only Markdown punctuation', () => {
     // Given a nonempty title that parses as a thematic break.
     const task: TaskRecord = { ...baseTask, id: 'rule', title: '---' }

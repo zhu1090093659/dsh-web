@@ -159,13 +159,13 @@ describe('label cleanup selection', () => {
   })
 
   it('operator with live work on a label keeps that label out of the cleanup', () => {
-    // Given three labels whose extra card sits in the todo, backlog and running columns
+    // Given labels whose extra card sits in the todo or running columns
     const tasks: TaskRecord[] = [
       finished('only-finished', 'done', [{ name: 'shipped' }]),
       finished('todo-done', 'done', [{ name: 'todo-label' }]),
       task('todo-live', [{ name: 'todo-label' }]),
-      finished('backlog-done', 'done', [{ name: 'backlog-label' }]),
-      { ...task('backlog-live', [{ name: 'backlog-label' }]), status: 'backlog' },
+      finished('extra-done', 'done', [{ name: 'extra-label' }]),
+      { ...task('extra-live', [{ name: 'extra-label' }]), status: 'todo' },
       finished('running-failed', 'failed', [{ name: 'running-label' }]),
       { ...task('running-live', [{ name: 'running-label' }]), status: 'running' },
     ]

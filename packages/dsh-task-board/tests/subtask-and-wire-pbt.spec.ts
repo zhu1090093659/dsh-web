@@ -13,7 +13,7 @@ function fakeTask(id: string, parentId?: string): TaskRecord {
     id,
     title: `Task ${id}`,
     description: '',
-    status: 'backlog',
+    status: 'todo',
     createdAt: 1,
     updatedAt: 1,
     ...(parentId === undefined ? {} : { parentId }),

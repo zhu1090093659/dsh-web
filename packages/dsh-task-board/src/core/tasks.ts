@@ -3,7 +3,7 @@ import type { TaskHandover, TaskHandoverInput } from './handover.ts'
 import { normalizeTaskIntegrations, type TaskBoardExtensionPayload } from './extension.ts'
 import { normalizeAttachments, type TaskAttachment } from './attachment.ts'
 
-export type TaskStatus = 'backlog' | 'todo' | 'running' | 'review' | 'done' | 'failed'
+export type TaskStatus = 'todo' | 'running' | 'done' | 'failed'
 
 export type ExecutionOutcome = 'succeeded' | 'failed' | 'cancelled'
 
@@ -214,7 +214,7 @@ export interface TaskRecord {
   tracked?: boolean
 }
 
-export const ARCHIVABLE_STATUSES: readonly TaskStatus[] = ['backlog', 'todo', 'review', 'done', 'failed']
+export const ARCHIVABLE_STATUSES: readonly TaskStatus[] = ['todo', 'done', 'failed']
 
 
 export const TASK_PERMISSIONS = ['read-only', 'workspace-write', 'danger-full-access'] as const
@@ -255,22 +255,26 @@ export interface NewTaskInput {
 }
 
 export const COLUMNS: readonly { status: TaskStatus; label: string }[] = [
-  { status: 'backlog', label: '待规划' },
   { status: 'todo', label: '待办' },
   { status: 'running', label: '进行中' },
-  { status: 'review', label: '待验收' },
   { status: 'done', label: '已完成' },
   { status: 'failed', label: '已失败' },
 ]
 
-export const MANUAL_STATUSES: readonly TaskStatus[] = ['backlog', 'todo', 'running', 'review', 'done', 'failed']
+export const MANUAL_STATUSES: readonly TaskStatus[] = ['todo', 'running', 'done', 'failed']
 
 export const ALL_STATUSES: readonly TaskStatus[] = [
-  'backlog', 'todo', 'running', 'review', 'done', 'failed',
+  'todo', 'running', 'done', 'failed',
 ]
 
 export function isTaskStatus(value: unknown): value is TaskStatus {
   return typeof value === 'string' && (ALL_STATUSES as readonly string[]).includes(value)
+}
+
+export function normalizeTaskStatus(value: unknown): TaskStatus | undefined {
+  if (value === 'backlog') return 'todo'
+  if (value === 'review') return 'done'
+  return isTaskStatus(value) ? value : undefined
 }
 
 export function canMoveManually(from: TaskStatus, to: TaskStatus): boolean {

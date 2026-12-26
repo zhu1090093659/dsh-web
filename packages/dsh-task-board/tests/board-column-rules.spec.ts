@@ -7,7 +7,7 @@ import { HostTaskLedger } from '../src/host-ledger.ts'
 import { TaskBoardHostService, type HostTimerFace } from '../src/host-service.ts'
 import { PowerInhibitor } from '../src/power-inhibitor.ts'
 import { hasOpenExecution, type TaskRecord } from '../src/core/tasks.ts'
-import { BOARD_REVIEW_HOLD_MS } from '../src/core/board-rules.ts'
+import { BOARD_REVIEW_HOLD_MS, planParallelTopUp } from '../src/core/board-rules.ts'
 import { sharedBoardFilePath } from '../src/host/shared-board-store.ts'
 import { fixtureWorkspaces } from './workspace-fixture.ts'
 
@@ -163,7 +163,7 @@ async function poll(service: TaskBoardHostService): Promise<void> {
 }
 
 describe('Host board column rules', () => {
-  it('operator holds a stopped chat for 4s before moving it to review with lastReply and never straight to done', async () => {
+  it('operator holds a stopped chat for 4s before moving it to done with lastReply', async () => {
     // Given a running card whose session ended its turn with assistant reply text
     const ctx = setup()
     seedRunningCard(ctx.ledger, ctx.sessions, 't1', 'session-1')
@@ -178,7 +178,7 @@ describe('Host board column rules', () => {
     await ctx.service.flushReviewHold('t1')
     const beforeFour = ctx.ledger.getTask('t1') as TaskRecord
 
-    // Then during the stability window it stays in running (doing), not review and not done
+    // Then during the stability window it stays in running (doing), not yet in done
     expect(during.executions.at(-1)?.result).toBe('succeeded')
     expect(typeof during.executions.at(-1)?.endedAt).toBe('number')
     expect(during.status).toBe('running')
@@ -190,15 +190,15 @@ describe('Host board column rules', () => {
     await ctx.service.flushReviewHold('t1')
     const after = ctx.ledger.getTask('t1') as TaskRecord
 
-    // Then the card enters review with the clipped lastReply and needsYou cleared
-    expect(after.status).toBe('review')
+    // Then the card enters done with the lastReply and needsYou cleared
+    expect(after.status).toBe('done')
     expect(after.lastReply).toBe('Final words from the agent')
     expect(after.needsYou).toBeUndefined()
     ctx.service.dispose()
   })
 
-  it('operator manual moves during the 4s window win and resumed sessions cancel the review hold', async () => {
-    // Given two stopped cards in their review stability window
+  it('operator manual moves during the 4s window win and resumed sessions cancel the hold', async () => {
+    // Given two stopped cards in their stability window
     const ctx = setup()
     seedRunningCard(ctx.ledger, ctx.sessions, 'a', 'sess-a')
     seedRunningCard(ctx.ledger, ctx.sessions, 'b', 'sess-b')
@@ -216,7 +216,7 @@ describe('Host board column rules', () => {
     await ctx.service.flushReviewHold('a')
     await ctx.service.flushReviewHold('b')
 
-    // Then card a stays done and card b stays running instead of jumping to review
+    // Then card a stays done and card b stays running instead of jumping to done
     expect(ctx.ledger.getTask('a')?.status).toBe('done')
     expect(ctx.ledger.getTask('b')?.status).toBe('running')
     ctx.service.dispose()
@@ -299,7 +299,7 @@ describe('Host board column rules', () => {
     ctx.service.dispose()
   })
 
-  it('operator parallel auto-runs a top-up when a doing card leaves for review after the 4s hold', async () => {
+  it('operator parallel auto-runs a top-up when a doing card leaves for done after the 4s hold', async () => {
     // Given parallel 2 with two running cards and one queued todo card
     const ctx = setup()
     ctx.ledger.applyRequest('sp', { kind: 'set-parallel', parallel: 2 })
@@ -320,9 +320,9 @@ describe('Host board column rules', () => {
     await poll(ctx.service)
     for (let turn = 0; turn < 50; turn += 1) await Promise.resolve()
 
-    // Then run1 moved to review with lastReply and the freed doing slot started queued
+    // Then run1 moved to done with lastReply and the freed doing slot started queued
     const r1 = ctx.ledger.getTask('run1') as TaskRecord
-    expect(r1.status).toBe('review')
+    expect(r1.status).toBe('done')
     expect(r1.lastReply).toBe('run1 done words')
     expect(ctx.ledger.getTask('queued')?.status).toBe('running')
     ctx.service.dispose()
@@ -355,7 +355,7 @@ describe('Host board column rules', () => {
     const work = gathered.find(task => task.trackedSessionId === 's-free-work') as TaskRecord
     expect(blocked.status).toBe('running')
     expect(blocked.needsYou).toBe(true)
-    expect(idle.status).toBe('review')
+    expect(idle.status).toBe('done')
     expect(idle.lastReply).toBe('idle reply')
     expect(work.status).toBe('running')
     expect(gathered.every(task => task.executions.length === 0)).toBe(true)
@@ -371,9 +371,11 @@ describe('Host board column rules', () => {
     ctx.advance(BOARD_REVIEW_HOLD_MS)
     await ctx.service.flushReviewHold(idle.id)
 
-    // Then Host followed it back to doing and then into review with its new reply
-    expect(ctx.ledger.getTask(idle.id)?.status).toBe('review')
+    // Then Host followed it back to doing and then into done with its new reply and kept tracking
+    expect(ctx.ledger.getTask(idle.id)?.status).toBe('done')
     expect(ctx.ledger.getTask(idle.id)?.lastReply).toBe('stopped again')
+    expect(ctx.ledger.getTask(idle.id)?.tracked).toBe(true)
+    expect(ctx.ledger.getTask(idle.id)?.trackedSessionId).toBe('s-free-idle')
     ctx.service.dispose()
   })
 
@@ -411,6 +413,104 @@ describe('Host board column rules', () => {
     expect(readFileSync(file, 'utf8')).toBe(conflictBytes)
     expect(ctx.ledger.getTask('c1')?.title).toBe('Local edit during conflict')
     expect(existsSync(file)).toBe(true)
+    ctx.service.dispose()
+  })
+
+  it('operator applying legacy move statuses through HostService maps aliases and replays aliases idempotently', () => {
+    // Given two cards on a live Host service, one in todo and one in done
+    const ctx = setup()
+    ctx.ledger.applyRequest('c-a', { kind: 'create', id: 'svc-a', input: { title: 'A', description: '', prompt: '' } })
+    ctx.ledger.applyRequest('c-b', { kind: 'create', id: 'svc-b', input: { title: 'B', description: '', prompt: '' } })
+    ctx.service.apply('mv-b-done', { kind: 'move', taskId: 'svc-b', status: 'done' })
+
+    // When raw move actions carrying backlog and review bypass protocol parsing
+    ctx.service.apply('s-r1', { kind: 'move', taskId: 'svc-a', status: 'review' as never })
+    ctx.service.apply('s-b1', { kind: 'move', taskId: 'svc-b', status: 'backlog' as never })
+
+    // Then cards land in done and todo
+    expect(ctx.ledger.getTask('svc-a')?.status).toBe('done')
+    expect(ctx.ledger.getTask('svc-b')?.status).toBe('todo')
+
+    // When a same-target legacy alias repeats and then a standard same-column move runs
+    const revBefore = ctx.ledger.state().revision
+    ctx.service.apply('s-b2', { kind: 'move', taskId: 'svc-b', status: 'backlog' as never })
+
+    // Then the legacy alias is idempotent without revision change and the standard same-column move refuses
+    expect(ctx.ledger.state().revision).toBe(revBefore)
+    expect(() => ctx.service.apply('s-same', { kind: 'move', taskId: 'svc-b', status: 'todo' })).toThrow(/invalid manual status/)
+    ctx.service.dispose()
+  })
+
+  it('operator gather with parallel auto-run lands idle sessions in done and never auto-starts them', async () => {
+    // Given parallel 2 enabled with free slots and two idle unclaimed sessions with last replies
+    const ctx = setup()
+    ctx.ledger.applyRequest('sp', { kind: 'set-parallel', parallel: 2 })
+    ctx.sessions.set('s-idle-a', makeSession('s-idle-a', { running: false, title: 'Idle A', history: turnEndHistory('idle reply a') }))
+    ctx.sessions.set('s-idle-b', makeSession('s-idle-b', { running: false, title: 'Idle B', history: turnEndHistory('idle reply b') }))
+
+    // When gathering sessions and letting autoFillParallel and session polling run repeatedly
+    const gathered = await ctx.service.gatherSessions()
+    ctx.service.autoFillParallel()
+    for (let turn = 0; turn < 50; turn += 1) await Promise.resolve()
+    await poll(ctx.service)
+
+    // Then idle sessions sit in done with lastReply and tracked ids, are not top-up candidates, and never started
+    expect(gathered.added).toBe(2)
+    const cards = ctx.ledger.allTasks()
+    expect(cards).toHaveLength(2)
+    expect(cards.map(task => task.status)).toEqual(['done', 'done'])
+    expect(cards.map(task => task.lastReply).sort()).toEqual(['idle reply a', 'idle reply b'])
+    expect(cards.every(task => task.executions.length === 0 && task.tracked === true && task.trackedSessionId !== undefined)).toBe(true)
+    expect(planParallelTopUp(cards, 2)).toEqual([])
+    expect(ctx.gw.prompts).toEqual([])
+    ctx.service.dispose()
+  })
+
+  it('operator flushing after 4s clips lastReply and clears needsYou while failed, manual settle and plain settle keep rules', async () => {
+    // Given three running cards whose sessions stop (long reply, failed turn, still running) plus a plain-settled one
+    const ctx = setup()
+    seedRunningCard(ctx.ledger, ctx.sessions, 'long', 'sess-long')
+    seedRunningCard(ctx.ledger, ctx.sessions, 'fail', 'sess-fail')
+    seedRunningCard(ctx.ledger, ctx.sessions, 'manual', 'sess-manual')
+    seedRunningCard(ctx.ledger, ctx.sessions, 'drain', 'sess-drain')
+    const sLong = ctx.sessions.get('sess-long') as FakeSession
+    sLong.running = false
+    sLong.history = turnEndHistory('x'.repeat(1600))
+    const sFail = ctx.sessions.get('sess-fail') as FakeSession
+    sFail.running = false
+    sFail.history = turnEndHistory('failed partial', 'error')
+
+    // When the board polls, arms the 4s hold on the non-failed stop and marks needsYou before flush
+    await poll(ctx.service)
+    ctx.ledger.setTaskNeedsYou('long', true)
+    const duringLong = ctx.ledger.getTask('long') as TaskRecord
+    const duringFail = ctx.ledger.getTask('fail') as TaskRecord
+
+    // Then non-failed stop closes its execution yet stays in running, while failed goes straight to failed
+    expect(duringLong.status).toBe('running')
+    expect(duringLong.executions.at(-1)?.result).toBe('succeeded')
+    expect(typeof duringLong.executions.at(-1)?.endedAt).toBe('number')
+    expect(duringLong.lastReply).toBeUndefined()
+    expect(duringFail.status).toBe('failed')
+    expect(ctx.timers.delays).toContain(BOARD_REVIEW_HOLD_MS)
+
+    // When 4s elapse and holds flush, then manual settle closes the stuck card and plain settle closes another
+    ctx.advance(BOARD_REVIEW_HOLD_MS)
+    await ctx.service.flushReviewHold('long')
+    ctx.service.apply('settle-m', { kind: 'settle', taskId: 'manual' })
+    const drainExec = ctx.ledger.getTask('drain')?.executions.at(-1)
+    if (drainExec === undefined) throw new Error('expected drain execution')
+    ctx.ledger.settle('drain', drainExec.id, 'succeeded')
+
+    // Then flush writes done with 1500-char clipped reply and cleared needsYou; manual settle goes to todo; plain settle goes to done
+    const afterLong = ctx.ledger.getTask('long') as TaskRecord
+    expect(afterLong.status).toBe('done')
+    expect(afterLong.lastReply).toBe('x'.repeat(1500))
+    expect(afterLong.lastReply?.length).toBe(1500)
+    expect(afterLong.needsYou).toBeUndefined()
+    expect(ctx.ledger.getTask('manual')?.status).toBe('todo')
+    expect(ctx.ledger.getTask('manual')?.executions.at(-1)?.result).toBe('cancelled')
+    expect(ctx.ledger.getTask('drain')?.status).toBe('done')
     ctx.service.dispose()
   })
 })

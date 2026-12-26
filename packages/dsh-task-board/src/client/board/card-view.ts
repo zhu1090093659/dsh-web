@@ -31,7 +31,7 @@ export function cardOutcome(task: TaskRecord, archived: boolean): CardOutcome {
   if (hasOpenExecution(task)) return archived ? { latest, declared: false } : { tone: 'running', latest, declared: false }
   const result = latest.result
   if (archived || result === undefined) return { latest, declared: false }
-  const declared = (task.status === 'done' && result !== 'succeeded') || (task.status === 'failed' && result === 'succeeded')
+  const declared = (task.status === 'done' && result === 'failed') || (task.status === 'failed' && result === 'succeeded')
   return { tone: result, latest, declared }
 }
 
@@ -55,7 +55,7 @@ export function cardTimeline(task: TaskRecord, archived: boolean): CardTimeline 
     if (latest?.endedAt !== undefined) return { key: 'card.time.settled', at: latest.endedAt }
     return { key: 'card.time.updated', at: task.updatedAt }
   }
-  if (task.status === 'backlog' || task.status === 'todo') return { key: 'card.time.created', at: task.createdAt }
+  if (task.status === 'todo') return { key: 'card.time.created', at: task.createdAt }
   return { key: 'card.time.updated', at: task.updatedAt }
 }
 
@@ -114,7 +114,7 @@ export const DEFAULT_COMPACT_COLUMNS: readonly TaskStatus[] = ['done']
 
 export const COMPACT_COLUMNS_KEY = 'dsh.taskBoard.compactColumns.v1'
 
-const STATUSES: readonly TaskStatus[] = ['backlog', 'todo', 'running', 'done', 'failed']
+const STATUSES: readonly TaskStatus[] = ['todo', 'running', 'done', 'failed']
 
 export function readCompactColumns(storage: Pick<Storage, 'getItem'> | undefined): TaskStatus[] {
   try {

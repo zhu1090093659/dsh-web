@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  canMoveManually, canMoveTask, createTask, EXECUTION_HISTORY_LIMIT, executionLabel, retainRecentExecutions,
+  ALL_STATUSES, ARCHIVABLE_STATUSES, COLUMNS, MANUAL_STATUSES,
+  canMoveManually, canMoveTask, createTask, EXECUTION_HISTORY_LIMIT, executionLabel, isTaskStatus, normalizeTaskStatus, retainRecentExecutions,
   settleExecution, startExecution, withSchedule, withStatus, type TaskRecord,
 } from '../src/core/tasks.ts'
 
@@ -72,10 +73,10 @@ describe('status transitions', () => {
     // Given a card in any status and a candidate target column
     // When the operator picks the target
     // Then every other column is a legal target, the running column included
-    expect(canMoveManually('todo', 'backlog')).toBe(true)
+    expect(canMoveManually('todo', 'done')).toBe(true)
     expect(canMoveManually('failed', 'todo')).toBe(true)
-    expect(canMoveManually('done', 'backlog')).toBe(true)
-    expect(canMoveManually('backlog', 'done')).toBe(true)
+    expect(canMoveManually('done', 'todo')).toBe(true)
+    expect(canMoveManually('failed', 'done')).toBe(true)
     expect(canMoveManually('todo', 'failed')).toBe(true)
     expect(canMoveManually('done', 'failed')).toBe(true)
     expect(canMoveManually('todo', 'running')).toBe(true)
@@ -105,8 +106,8 @@ describe('status transitions', () => {
   })
 
   it('withStatus bumps updatedAt and swaps the status', () => {
-    const moved = withStatus(sampleTask(), 'backlog', NOW + 1)
-    expect(moved.status).toBe('backlog')
+    const moved = withStatus(sampleTask(), 'done', NOW + 1)
+    expect(moved.status).toBe('done')
     expect(moved.updatedAt).toBe(NOW + 1)
   })
 
@@ -142,6 +143,26 @@ describe('status transitions', () => {
     expect(first.promptSnapshot).toBe(task.prompt)
     expect(second.execution.promptSnapshot).toBe('改后的提示词')
     expect(second.execution.titleSnapshot).toBe('改后的标题')
+  })
+})
+
+describe('status normalization', () => {
+  it('operator normalizes legacy aliases to four canonical columns and rejects unknown values', () => {
+    // Given legacy status strings, canonical statuses, and non-status values
+    const invalid: unknown[] = ['weird', '', 'TODO', undefined, null, 0, {}, []]
+    // When normalizing each input and checking canonical guards and column lists
+    const legacy = [normalizeTaskStatus('backlog'), normalizeTaskStatus('review')]
+    const canonical = ALL_STATUSES.map(value => normalizeTaskStatus(value))
+    const rejected = invalid.map(value => normalizeTaskStatus(value))
+    // Then legacy maps to todo/done, canonical stays intact, and invalid returns undefined
+    expect(legacy).toEqual(['todo', 'done'])
+    expect(canonical).toEqual(['todo', 'running', 'done', 'failed'])
+    expect(rejected).toEqual(invalid.map(() => undefined))
+    expect(isTaskStatus('backlog')).toBe(false)
+    expect(isTaskStatus('review')).toBe(false)
+    expect(MANUAL_STATUSES).toEqual(['todo', 'running', 'done', 'failed'])
+    expect(ARCHIVABLE_STATUSES).toEqual(['todo', 'done', 'failed'])
+    expect(COLUMNS.map(column => column.status)).toEqual(['todo', 'running', 'done', 'failed'])
   })
 })
 

@@ -269,15 +269,16 @@ describe('GitHub issue analysis', () => {
     expect(card().prompt).toContain('GitHub issue deepseek-ai/dsh#15')
   })
 
-  it('operator moving a no-change issue to the backlog sees the card move through the board gate', async () => {
-    // Given a synchronized card in the todo column
-    const { service, card } = await syncedCard(undefined)
-    expect(card().status).toBe('todo')
+  it('operator moving a no-change issue to todo sees the card move through the board gate', async () => {
+    // Given a synchronized card sitting outside the todo column
+    const { board, service, card } = await syncedCard(undefined)
+    board.seed({ ...card(), status: 'failed' })
+    expect(card().status).toBe('failed')
 
-    // When it is moved to the backlog from the analysis panel
+    // When it is moved from the analysis panel through the compatible action entry
     service.moveToBacklog(card().id)
 
-    // Then the board moved it
-    expect(card().status).toBe('backlog')
+    // Then the board moved it to todo
+    expect(card().status).toBe('todo')
   })
 })

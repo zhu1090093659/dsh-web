@@ -9,7 +9,7 @@ import { DEFAULT_SPEND_BUDGET_TOKENS, spendCapMessage, spendCapReached } from '.
 import { usedTokensToday } from './host-spend.ts'
 import { chatStopHoldStatus, chatStopReviewStatus, normalizeLastReply, normalizeParallel, placeTaskInColumn } from './core/board-rules.ts'
 import { type GatherPlanItem } from './core/gather.ts'
-import { canMoveManually, createTask, hasOpenExecution, retainRecentExecutions, scheduleExhausted, scheduleRunBudget, settleExecution, settledStatus, startExecution, withSchedule, withStatus, type ExecutionOutcome, type ExecutionRecord, type ExecutionRework, type ExecutionSummary, type ScheduleMode, type ScheduleStopReason, type TaskRecord } from './core/tasks.ts'
+import { canMoveManually, createTask, hasOpenExecution, normalizeTaskStatus, retainRecentExecutions, scheduleExhausted, scheduleRunBudget, settleExecution, settledStatus, startExecution, withSchedule, withStatus, type ExecutionOutcome, type ExecutionRecord, type ExecutionRework, type ExecutionSummary, type ScheduleMode, type ScheduleStopReason, type TaskRecord } from './core/tasks.ts'
 import {
   DEFAULT_SUBTASK_DEPTH,
   ancestorChain,
@@ -495,7 +495,7 @@ export class HostTaskLedger {
     for (const task of this.document.tasks) {
       if (task.archivedAt === undefined && task.schedule?.enabled === true) armedSchedules += 1
       if (task.status === 'running') runningCards += 1
-      if (task.trackedSessionId !== undefined && task.archivedAt === undefined && (task.status === 'running' || task.status === 'review')) trackedFollowing += 1
+      if (task.trackedSessionId !== undefined && task.archivedAt === undefined && (task.status === 'running' || task.status === 'done')) trackedFollowing += 1
       for (const execution of task.executions) {
         if (execution.endedAt !== undefined) continue
         if (execution.sessionId !== undefined) openSessionIds.push(execution.sessionId)
@@ -953,7 +953,7 @@ export class HostTaskLedger {
   applyReviewMove(taskId: string, lastReply: string | undefined): boolean {
     const task = this.document.tasks.find(item => item.id === taskId)
     if (task === undefined || task.archivedAt !== undefined || task.status !== 'running' || hasOpenExecution(task)) return false
-    const placed = placeTaskInColumn(this.document.tasks, taskId, 'review', this.now())
+    const placed = placeTaskInColumn(this.document.tasks, taskId, 'done', this.now())
     const normalizedReply = normalizeLastReply(lastReply)
     this.document.tasks = placed.map(item => item.id === taskId
       ? { ...item, ...(normalizedReply === undefined ? {} : { lastReply: normalizedReply }), needsYou: undefined }
@@ -1119,12 +1119,21 @@ export class HostTaskLedger {
         break
       }
       case 'move': {
+        const rawStatus: unknown = action.status
+        const target = normalizeTaskStatus(rawStatus)
+        if (target === undefined) throw new Error('invalid manual status')
         const task = this.document.tasks.find(item => item.id === action.taskId)
         if (task === undefined) throw new Error('task not found')
         if (task.archivedAt !== undefined) throw new Error('archived task is read-only')
         if (hasOpenExecution(task)) throw new Error('running task cannot be moved')
-        if (!canMoveManually(task.status, action.status)) throw new Error('invalid manual status')
-        this.document.tasks = placeTaskInColumn(this.document.tasks, action.taskId, action.status, now)
+        if ((rawStatus === 'backlog' || rawStatus === 'review') && task.status === target) {
+          return { state: this.state() }
+        }
+        if (!canMoveManually(task.status, target)) throw new Error('invalid manual status')
+        const placed = placeTaskInColumn(this.document.tasks, action.taskId, target, now)
+        this.document.tasks = placed.map(item => item.id === action.taskId
+          ? { ...item, tracked: undefined, trackedSessionId: undefined }
+          : item)
         break
       }
       case 'archive': {
@@ -1502,20 +1511,28 @@ export class HostTaskLedger {
 
   /** Validates every legacy row before normalization, stamps Host zones onto pre-v4 rules, and fails loudly instead of dropping rows. */
   private migrateLegacyDocument(parsed: ParsedLedgerDocument): LedgerDocument {
-    if (!Array.isArray(parsed.tasks) || !parsed.tasks.every(row => isTaskRecord(row))) {
+    const migratedTasks = Array.isArray(parsed.tasks)
+      ? parsed.tasks.map((value: unknown) => {
+          if (typeof value !== 'object' || value === null || Array.isArray(value)) return value
+          const row = value as Record<string, unknown>
+          const status = normalizeTaskStatus(row.status)
+          return status === undefined ? value : { ...row, status }
+        })
+      : parsed.tasks
+    if (!Array.isArray(migratedTasks) || !migratedTasks.every(row => isTaskRecord(row))) {
       throw new Error(`v${String(parsed.schemaVersion)} document contains structurally invalid task rows`)
     }
     const stampZone = typeof parsed.schemaVersion === 'number'
       && parsed.schemaVersion <= TASK_BOARD_ZONE_STAMP_SCHEMA_VERSION
     const rows = stampZone
-      ? (parsed.tasks as readonly unknown[]).map((value) => {
+      ? (migratedTasks as readonly unknown[]).map((value) => {
           const row = value as { schedule?: unknown }
           const schedule = row.schedule
           if (typeof schedule !== 'object' || schedule === null) return value
           if (typeof (schedule as { timeZone?: unknown }).timeZone === 'string') return value
           return { ...(value as object), schedule: { ...(schedule as object), timeZone: timeZone() } }
         })
-      : parsed.tasks
+      : migratedTasks
     return this.normalizeDocument({ ...parsed, tasks: rows as TaskRecord[] })
   }
 

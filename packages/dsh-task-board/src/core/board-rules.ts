@@ -32,7 +32,7 @@ export function chatStopHoldStatus(outcome: ExecutionOutcome): TaskStatus {
 }
 
 export function chatStopReviewStatus(outcome: ExecutionOutcome): TaskStatus {
-  return outcome === 'failed' ? 'failed' : 'review'
+  return outcome === 'failed' ? 'failed' : 'done'
 }
 
 export function splitBoardContext(text: string): { body: string; context?: string } {
@@ -60,7 +60,7 @@ function quoteTitle(title: string): string {
   return `"${clipped}"`
 }
 
-const CONTEXT_COLUMN_ORDER: readonly TaskStatus[] = ['todo', 'running', 'review', 'backlog', 'failed']
+const CONTEXT_COLUMN_ORDER: readonly TaskStatus[] = ['todo', 'running', 'failed']
 
 export function buildBoardContextBlock(
   task: TaskRecord,
@@ -69,8 +69,8 @@ export function buildBoardContextBlock(
   const lines = [
     'Added by the DSH task board; the task itself is everything above the [Board context] marker.',
     `This session belongs to card ${task.id} ${quoteTitle(task.title)} on the Host task board; at start its column is ${task.status}.`,
-    'The Host moves this card automatically: while this session works it stays in running, a pending user prompt marks needsYou, and a stop that holds for 4 seconds moves it to review with your last reply.',
-    'Only a person moves cards to done or todo; do not mark this card done yourself. Use task_board_get to read current card state.',
+    'The Host moves this card automatically: while this session works it stays in running, a pending user prompt marks needsYou, and once a stop holds for 4 seconds the Host moves this card to done with your last reply.',
+    'A person may still move this card back to todo or another column, but do not mark this card done yourself. Use task_board_get to read current card state.',
   ]
   if (task.workspaceId !== undefined && task.workspaceId !== '') {
     lines.push(`It runs in workspace ${task.workspaceId}.`)

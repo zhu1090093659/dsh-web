@@ -138,7 +138,8 @@ describe('TaskBoard card drag-and-drop status changes (#1195)', () => {
     expect(cardOf('Pending card')?.getAttribute('draggable')).toBe('false')
   })
 
-  it('drops a backlog card onto the todo column and triggers controller.moveTask', async () => {
+  it('user drags a failed card onto the todo column and triggers controller.moveTask', async () => {
+    // Given a board with one failed card
     const container = document.createElement('div')
     document.body.appendChild(container)
     const root = createRoot(container)
@@ -147,31 +148,74 @@ describe('TaskBoard card drag-and-drop status changes (#1195)', () => {
     const moveCalls: Array<{ id: string; status: string }> = []
     const controller = fakeController(
       {
-        tasks: [task({ id: 't-backlog', status: 'backlog', title: 'Task Backlog' })],
+        tasks: [task({ id: 't-failed', status: 'failed', title: 'Task Failed' })],
       },
       {
         moveTask: (id, status) => { moveCalls.push({ id, status }) },
       },
     )
     await act(async () => { root.render(<TaskBoard controller={controller} />) })
-
     const todoColumn = container.querySelector('section[data-status="todo"]')
-    expect(todoColumn).not.toBeNull()
+    expect(todoColumn === null).toBe(false)
 
+    // When the user drops that failed card onto the todo column
     const dataTransfer = {
-      data: { 'text/plain': 't-backlog' } as Record<string, string>,
+      data: { 'text/plain': 't-failed' } as Record<string, string>,
       setData(type: string, val: string) { this.data[type] = val },
       getData(type: string) { return this.data[type] ?? '' },
       dropEffect: 'none',
     }
-
     await act(async () => {
       todoColumn!.dispatchEvent(
         Object.assign(new Event('drop', { bubbles: true, cancelable: true }), { dataTransfer }),
       )
     })
 
-    expect(moveCalls).toEqual([{ id: 't-backlog', status: 'todo' }])
+    // Then the board dispatches the manual move to todo
+    expect(moveCalls).toEqual([{ id: 't-failed', status: 'todo' }])
+  })
+
+  it('user sees four board columns with legal cross-column drops and ignored same-column or executing drops', async () => {
+    // Given one idle card in each of the four columns
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    roots.push(root)
+    const moveCalls: Array<{ id: string; status: string }> = []
+    const controller = fakeController(
+      {
+        tasks: [
+          task({ id: 't-todo', status: 'todo' }),
+          task({ id: 't-done', status: 'done' }),
+          task({ id: 't-failed', status: 'failed' }),
+          task({ id: 't-running', status: 'running', executions: [openExecution()] }),
+        ],
+      },
+      { moveTask: (id, status) => { moveCalls.push({ id, status }) } },
+    )
+    await act(async () => { root.render(<TaskBoard controller={controller} />) })
+
+    // When cards drop onto legal and illegal targets across the four columns
+    const dropOn = async (status: string, id: string): Promise<void> => {
+      const column = container.querySelector('section[data-status="' + status + '"]')!
+      await act(async () => {
+        column.dispatchEvent(Object.assign(new Event('drop', { bubbles: true, cancelable: true }), {
+          dataTransfer: { getData: () => id },
+        }))
+      })
+    }
+    const statuses = [...container.querySelectorAll('section[data-status]')].map(el => el.getAttribute('data-status'))
+    await dropOn('todo', 't-done')
+    await dropOn('done', 't-failed')
+    await dropOn('todo', 't-todo')
+    await dropOn('done', 't-running')
+
+    // Then only the four columns render, legal idle moves dispatch, and same-column or executing drops are ignored
+    expect(statuses).toEqual(['todo', 'running', 'done', 'failed'])
+    expect(moveCalls).toEqual([
+      { id: 't-done', status: 'todo' },
+      { id: 't-failed', status: 'done' },
+    ])
   })
 
   it('operator cannot drop a card on its own column or drop an executing card', async () => {

@@ -104,7 +104,7 @@ dsh-web 将 DeepSeek Harness Web GUI 与官方桌面客户端扩展为一套模�
 
 任务看板（`dsh-task-board`）是运行在 DSH 宿主中的权威任务账本与长程调度引擎，入口位于侧边栏「任务看板」，详见 [任务看板文档](packages/dsh-task-board/README.zh.md)。
 
-- **宿主调度**：五列看板、归档视图与来源分组由 Host 进程驱动，浏览器只负责呈现。支持带 IANA 时区的 Cron 定时、单次计划、次数上限、跨平台防休眠电源保护与 Token 预算；关闭前端不影响执行，宿主离线期间错过的触发点按跳过处理。
+- **宿主调度**：四列看板、归档视图与来源分组由 Host 进程驱动，浏览器只负责呈现。支持带 IANA 时区的 Cron 定时、单次计划、次数上限、跨平台防休眠电源保护与 Token 预算；关闭前端不影响执行，宿主离线期间错过的触发点按跳过处理。
 - **自动化执行**：按卡片来源组织任务，支持标签执行提示、多模态附件、执行快照与冻结交接包。启用树状子任务后，父卡通过梁神模式与会话工具逐张读取并派发子任务，结束时回填或由宿主幂等兜底结算；权限与预算门控在人工确认前不会放行。
 - **扩展与工具**：GitHub、团队协作、手机远端与 SSH 远端执行作为独立提供方接入同一账本，另有 8 项 `task_board_*` 模型工具与字段投影控制，避免大卡片挤占上下文。
 
@@ -265,7 +265,7 @@ dsh web
 | npm 包名 | 文档入口 | 功能说明 |
 | --- | --- | --- |
 | [@linxin666/dsh-web-all](https://www.npmjs.com/package/@linxin666/dsh-web-all) | [README](packages/dsh-web-all/README.zh.md) | 全家桶聚合包：聚合 23 个仓内兄弟插件与 4 个卫星仓包（含皮肤、宠物、预设与社区索引），SSH 与技能中心按需按行开启，内置 compat 兼容层 |
-| [@linxin666/dsh-client-ui-task-board](https://www.npmjs.com/package/@linxin666/dsh-client-ui-task-board) | [README](packages/dsh-task-board/README.zh.md) | 任务看板：Host 权威 Schema v7 五列账本、1–3 层子任务父卡自治派发、标签执行提示、多模态附件与 Cron/单次定时及防休眠保护 |
+| [@linxin666/dsh-client-ui-task-board](https://www.npmjs.com/package/@linxin666/dsh-client-ui-task-board) | [README](packages/dsh-task-board/README.zh.md) | 任务看板：Host 权威 Schema v7 四列账本、1–3 层子任务父卡自治派发、标签执行提示、多模态附件与 Cron/单次定时及防休眠保护 |
 | [@linxin666/dsh-liangshen](https://www.npmjs.com/package/@linxin666/dsh-liangshen) | [README](packages/dsh-liangshen/README.zh.md) | 梁神模式：精简 Persona 与白名单提示过滤、可开关调度规则、PTC run_code 传输、按需工具分页、事实登记簿与自动开启官方 Agent Teams |
 | [@linxin666/dsh-agents](https://www.npmjs.com/package/@linxin666/dsh-agents) | [README](packages/dsh-agents/README.zh.md) | 智能体小队：可复用成员与 Lead（支持 DSH 预设或 Harness）、12 项小队/委派工具、@ 唤醒悬浮实时面板、对话生成配置与四大 CLI 持久流式委派 |
 | [@linxin666/dsh-agents-claude-code](https://www.npmjs.com/package/@linxin666/dsh-agents-claude-code) | [README](packages/dsh-agents-claude-code/README.zh.md) | CLI Harness 适配器：为 dsh-agents 注册 Claude Code（原生 stream-json）适配器 |

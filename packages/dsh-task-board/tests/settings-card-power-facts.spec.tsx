@@ -19,7 +19,7 @@ afterEach(teardownCardEnvironment)
 function powerRows(container: HTMLElement): Array<[string, string]> {
   const list = container.querySelector('dl')
   if (list === null) throw new Error('the power facts list did not render')
-  const terms = [...list.querySelectorAll('dt')].map(node => node.querySelector('span')?.textContent ?? node.textContent ?? '')
+  const terms = [...list.querySelectorAll('dt')].map(node => node.querySelector('span')?.childNodes[0]?.textContent ?? node.textContent ?? '')
   const values = [...list.querySelectorAll('dd')].map(node => node.textContent ?? '')
   return terms.map((term, index) => [term, values[index] ?? ''])
 }

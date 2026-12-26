@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-26-proposal-principles-reuse-never-do.md: 52e1a7897b0ab37ece28ccfe296c6299905ae78a
+2026-12-26-proposal-principles-reuse-never-do.zh.md: 4b665a288b357222eee83028bb23d45c02711a8c

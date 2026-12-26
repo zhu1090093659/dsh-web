@@ -833,8 +833,8 @@ Each team is backed by one Durable Object (`TeamChannelDO`). Clients connect to:
 | `ping` | Client -> DO | `{ "t": "ping", "ts": <number> }` | Connection keepalive probe. |
 | `pong` | DO -> Client | `{ "t": "pong", "ts": <number> }` | Response to ping probe. |
 | `resume` | Client -> DO | `{ "t": "resume", "since_seq": <number> }` | Requests replaying missed events from `since_seq`. |
-| `event` | DO -> Client | `{ "t": "event", "seq": <number>, "event": "<name>", "payload": {...}, "ts": <number> }` | Broadcasts real-time team mutations. |
-| `resync_required` | DO -> Client | `{ "t": "resync_required", "reason": "<reason>", "latest_seq": <number> }` | Sent when `since_seq` is too old; client must re-fetch full state via REST. |
+| `event` | DO -> Client | `{ "t": "event", "seq": <number>, "event": "<name>", "payload": {...}, "ts": <number>, "sync"?: true }` | Broadcasts real-time team mutations. Catch-up replays after `resume` carry `"sync": true`. |
+| `resync_required` | DO -> Client | `{ "t": "resync_required", "reason": "<reason>", "latest_seq": <number>, "sync": true }` | Sent when `since_seq` is too old; client must re-fetch full state via REST. |
 
 #### WebSocket Close Codes
 When a WebSocket connection violates transmission rate limits or payload constraints, the Durable Object terminates the connection immediately using standard WebSocket close codes:
@@ -864,6 +864,7 @@ When a WebSocket connection violates transmission rate limits or payload constra
 3. Upon reconnecting, client provides `since_seq` in query parameter or `resume` frame.
 4. If `since_seq` is within the buffer window, the Durable Object immediately streams all missed events in monotonic order before streaming live events.
 5. If `since_seq` is absent, 0, or older than the buffer boundary, the Durable Object emits `resync_required`. The client MUST clear its local delta cache and re-fetch the complete team snapshot via REST API.
+6. Frames carrying `"sync": true` (`resume` catch-up replays and `resync_required` directives) are synchronization frames, not live mutations: clients reconcile watermark and tombstones first and MUST NOT fire live-only side effects (such as waking a blocked turn or re-notifying a mention) from them.
 
 ### Unified Error Response Schema
 All error responses adhere to a single unified JSON schema:

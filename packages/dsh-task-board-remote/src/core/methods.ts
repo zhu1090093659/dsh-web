@@ -191,7 +191,13 @@ async function optionsAnswer(board: BoardFace | undefined): Promise<BoardMethodR
   return carried({ catalog: document.catalog, meta })
 }
 
-async function applyOnce(board: BoardFace, requestId: string, action: Readonly<Record<string, unknown>>): Promise<BoardMethodResult> {
+function actionRowIdOf(action: Readonly<Record<string, unknown>>): string | undefined {
+  if (typeof action.id === 'string' && action.id !== '') return action.id
+  if (typeof action.taskId === 'string' && action.taskId !== '') return action.taskId
+  return undefined
+}
+
+async function applyOnce(board: BoardFace, requestId: string, action: Readonly<Record<string, unknown>>, optimisticId: string | undefined): Promise<BoardMethodResult> {
   let snapshot: unknown
   try {
     // A phone is not a DSH session; a stand-in initiator would corrupt audit and workspace inheritance.
@@ -203,7 +209,14 @@ async function applyOnce(board: BoardFace, requestId: string, action: Readonly<R
     return unavailable('the task board answered no snapshot with a revision')
   }
   const projected = slimSnapshot(snapshot as BoardSnapshotFace)
-  return carried({ snapshot: projected, revision: projected.revision })
+  const rowId = actionRowIdOf(action)
+  return carried({
+    snapshot: projected,
+    revision: projected.revision,
+    requestId,
+    ...(optimisticId === undefined ? {} : { optimisticId }),
+    ...(rowId === undefined ? {} : { rowId }),
+  })
 }
 
 async function applyAnswer(
@@ -232,7 +245,8 @@ async function applyAnswer(
     }
     return await replayed.answer
   }
-  const attempt = applyOnce(board, requestId, action)
+  const optimisticId = textField(payload, 'optimisticId')
+  const attempt = applyOnce(board, requestId, action, optimisticId)
   replay.set(key, fingerprint, attempt)
   const answer = await attempt
   if (answer.ok !== true && answer.code === CODE_BOARD_UNAVAILABLE) {

@@ -36,6 +36,61 @@ type ChannelEvent struct {
 	TargetHostID *string
 }
 
+const (
+	ResumeModeReplay = "replay"
+	ResumeModeResync = "resync"
+)
+
+type ChannelResumePlan struct {
+	Mode      string
+	Reason    string
+	FromSeq   int64
+	Watermark int64
+}
+
+func PlanChannelResume(since *int64, latestSeq int64, oldestBuffered *int64) ChannelResumePlan {
+	if since == nil || *since == 0 {
+		return ChannelResumePlan{Mode: ResumeModeResync, Reason: "no_sequence", Watermark: latestSeq}
+	}
+	if *since > latestSeq {
+		return ChannelResumePlan{Mode: ResumeModeResync, Reason: "sequence_ahead", Watermark: latestSeq}
+	}
+	oldest := latestSeq + 1
+	if oldestBuffered != nil {
+		oldest = *oldestBuffered
+	}
+	if *since < oldest-1 {
+		return ChannelResumePlan{Mode: ResumeModeResync, Reason: "sequence_too_old", Watermark: latestSeq}
+	}
+	return ChannelResumePlan{Mode: ResumeModeReplay, FromSeq: *since, Watermark: latestSeq}
+}
+
+func encodeReplayFrame(frame *channelFrame) []byte {
+	fields := map[string]any{}
+	if err := json.Unmarshal(frame.wire, &fields); err != nil {
+		return frame.wire
+	}
+	fields["sync"] = true
+	encoded, err := json.Marshal(fields)
+	if err != nil {
+		return frame.wire
+	}
+	return encoded
+}
+
+// IsSyncChannelFrame is fail-closed: replay frames, resync directives and malformed bytes never fire live side effects.
+func IsSyncChannelFrame(data []byte) bool {
+	var frame map[string]any
+	if err := json.Unmarshal(data, &frame); err != nil {
+		return true
+	}
+	if frame["t"] != "event" {
+		return true
+	}
+	syncFlag, _ := frame["sync"].(bool)
+	return syncFlag
+}
+
 type channelFrame struct {
 	Seq          int64
 	Event        string
@@ -200,32 +255,26 @@ func (hub *ChannelHub) Detach(teamID string, connection *wsConnection) {
 }
 
 func (hub *ChannelHub) resume(state *teamChannelState, connection *wsConnection, since *int64) {
-	if since == nil || *since == 0 {
-		hub.sendResync(state, connection, "no_sequence")
-		return
-	}
-	if *since > state.seq {
-		hub.sendResync(state, connection, "sequence_ahead")
-		return
-	}
-	oldest := state.seq + 1
+	var oldest *int64
 	if len(state.buffer) > 0 {
-		oldest = state.buffer[0].Seq
+		value := state.buffer[0].Seq
+		oldest = &value
 	}
-	if *since < oldest-1 {
-		hub.sendResync(state, connection, "sequence_too_old")
+	plan := PlanChannelResume(since, state.seq, oldest)
+	if plan.Mode == ResumeModeResync {
+		hub.sendResync(state, connection, plan.Reason)
 		return
 	}
 	for _, frame := range state.buffer {
-		if frame.Seq > *since {
-			_ = connection.sendText(frame.wire)
+		if frame.Seq > plan.FromSeq && frame.Seq <= plan.Watermark {
+			_ = connection.sendText(encodeReplayFrame(frame))
 		}
 	}
 }
 
 func (hub *ChannelHub) sendResync(state *teamChannelState, connection *wsConnection, reason string) {
 	encoded, err := json.Marshal(map[string]any{
-		"t": "resync_required", "reason": reason, "latest_seq": state.seq,
+		"t": "resync_required", "reason": reason, "latest_seq": state.seq, "sync": true,
 	})
 	if err != nil {
 		return

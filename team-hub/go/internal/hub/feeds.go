@@ -2,6 +2,8 @@ package hub
 
 // The inbox (supplement A1.2) and the audit feed (supplement A1.4).
 
+import "sort"
+
 // ActivityActor is who caused one audit entry.
 type ActivityActor struct {
 	Kind     string
@@ -43,6 +45,66 @@ type inboxResponse struct {
 	Review    []IssueView    `json:"review"`
 	Questions []QuestionView `json:"questions"`
 	Mentions  []InboxMention `json:"mentions"`
+}
+
+func IssueRowTraits() RowTraits[IssueView] {
+	return RowTraits[IssueView]{ID: func(row IssueView) string { return row.ID }}
+}
+
+func QuestionRowTraits() RowTraits[QuestionView] {
+	return RowTraits[QuestionView]{ID: func(row QuestionView) string { return row.ID }}
+}
+
+func InboxMentionRowTraits() RowTraits[InboxMention] {
+	return RowTraits[InboxMention]{ID: func(row InboxMention) string { return row.Comment.ID }}
+}
+
+// ReconcileInboxSnapshot folds a fetched inbox snapshot into a client live inbox without
+// erasing live writes newer than requestedAt or resurrecting tombstoned rows.
+func ReconcileInboxSnapshot(prev, snapshot *inboxResponse, issues *ReconcileLedger[IssueView], questions *ReconcileLedger[QuestionView], mentions *ReconcileLedger[InboxMention], requestedAt int64) *inboxResponse {
+	if snapshot == nil {
+		if prev != nil {
+			return prev
+		}
+		return &inboxResponse{
+			Assigned: []IssueView{}, Review: []IssueView{},
+			Questions: []QuestionView{}, Mentions: []InboxMention{},
+		}
+	}
+	var prevAssigned, prevReview []IssueView
+	var prevQuestions []QuestionView
+	var prevMentions []InboxMention
+	if prev != nil {
+		prevAssigned, prevReview = prev.Assigned, prev.Review
+		prevQuestions, prevMentions = prev.Questions, prev.Mentions
+	}
+	return &inboxResponse{
+		Assigned:  issues.ReconcileSnapshot(prevAssigned, snapshot.Assigned, requestedAt).Rows,
+		Review:    issues.ReconcileSnapshot(prevReview, snapshot.Review, requestedAt).Rows,
+		Questions: questions.ReconcileSnapshot(prevQuestions, snapshot.Questions, requestedAt).Rows,
+		Mentions:  mentions.ReconcileSnapshot(prevMentions, snapshot.Mentions, requestedAt).Rows,
+	}
+}
+
+// MergeActivityRows merges append-only audit rows by id in the feed order (created_at DESC, id DESC).
+func MergeActivityRows(prev, page []ActivityView) []ActivityView {
+	seen := make(map[string]bool, len(prev)+len(page))
+	out := make([]ActivityView, 0, len(prev)+len(page))
+	for _, rows := range [][]ActivityView{prev, page} {
+		for _, row := range rows {
+			if !seen[row.ID] {
+				seen[row.ID] = true
+				out = append(out, row)
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].CreatedAt != out[j].CreatedAt {
+			return out[i].CreatedAt > out[j].CreatedAt
+		}
+		return out[i].ID > out[j].ID
+	})
+	return out
 }
 
 // GetInbox is everything a member has to act on, in one round trip.

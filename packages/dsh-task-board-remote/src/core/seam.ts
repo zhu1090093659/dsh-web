@@ -43,11 +43,53 @@ export interface DeltaSeatFace {
   drop?(key: string): void
 }
 
+export interface ReconcileRowFace {
+  readonly id: string
+  readonly optimisticId?: string
+  readonly slotId?: string
+  readonly depth?: number
+  readonly role?: string
+}
+
+export interface ReconcileOptionsFace {
+  readonly requestedAt: number
+  readonly liveWrites?: ReadonlyMap<string, number>
+  readonly tombstones?: ReadonlySet<string>
+}
+
+export interface ResetBaselineInputFace<T extends ReconcileRowFace> {
+  readonly baseline: readonly T[]
+  readonly baselineWatermark: number
+  readonly prevWatermark?: number
+  readonly tombstones?: ReadonlySet<string>
+  readonly buffered?: readonly { seq: number; row: T; tombstone?: boolean }[]
+}
+
+export interface VanishGuardOptionsFace {
+  readonly now: number
+  readonly liveWrites?: ReadonlyMap<string, number>
+  readonly tombstones?: ReadonlySet<string>
+  readonly pathDropped?: ReadonlySet<string>
+  readonly pendingReplacements?: ReadonlyMap<string, number>
+}
+
+export interface ReconcileSeatFace {
+  uiRowKey(row: ReconcileRowFace): string
+  applyCacheMetadata<T extends ReconcileRowFace>(prevRows: readonly T[] | undefined, cachedRows: readonly T[], tombstones?: ReadonlySet<string>): readonly T[]
+  mergeLiveRow<T extends ReconcileRowFace>(prev: readonly T[], incoming: T): { rows: T[]; dropped: string[] }
+  reconcileSnapshot<T extends ReconcileRowFace>(prev: readonly T[] | undefined, snapshot: readonly T[], options: ReconcileOptionsFace): { rows: T[]; dropped: string[] }
+  reconcileResetBaseline<T extends ReconcileRowFace>(input: ResetBaselineInputFace<T>): { watermark: number; rows: T[] }
+  applyVanishGuard<T extends ReconcileRowFace>(prev: readonly T[], next: readonly T[], options: VanishGuardOptionsFace): { rows: T[]; restored: string[]; telemetry: { event: string; ids: readonly string[]; count: number; at: number } | undefined }
+  decideSnapshotApplication(input: { isGenuineFetch: boolean; hasLiveState: boolean; isHandshake: boolean }): 'reconcile' | 'block' | 'cache-metadata'
+  isGenuineFetch(input: { requestedAt: number | undefined; entryFence: number; lastAppliedRequestedAt?: number; scopeMatches?: boolean }): boolean
+}
+
 export interface BoardCall {
   readonly connectionId: string
   // Older bridges omit this seat; absence means no declared capabilities.
   readonly declares?: (capability: string) => boolean
   readonly deltas?: DeltaSeatFace
+  readonly reconcile?: ReconcileSeatFace
 }
 
 export type BoardMethodHandler = (

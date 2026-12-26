@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { ROSTER_DELTA_MAX_ROWS } from '../src/core/delta.ts'
+import { ROSTER_DELTA_MAX_ROWS, RemoteBridgeDeltas } from '../src/core/delta.ts'
+import { mergeLiveRow, remoteReconcileSeat, uiRowKey } from '../src/core/reconcile.ts'
 import { SessionMeta } from '../src/core/session-meta.ts'
-import { answerOf, makeConnection, requestFrame, type ConnectionHarness } from './support/harness.ts'
+import { ControllableStream, answerOf, makeConnection, requestFrame, settle, type ConnectionHarness } from './support/harness.ts'
 
 const DECLARES_DELTA = 'delta.v1'
 
@@ -252,5 +253,59 @@ describe('session.list byte-level increments over protocol v1', () => {
     expect(answer.mode).toBe('delta')
     expect(idsOf(answer)).toEqual(['session-0450'])
     expect(new TextEncoder().encode(deltaBody).length).toBeLessThan(new TextEncoder().encode(resetBody).length / 10)
+  })
+})
+
+describe('delta reconciliation seats and optimistic identity on protocol v1', () => {
+  it('user receiving a prompt echo gets optimisticId from the host rpcId so its placeholder keeps its UI key', async () => {
+    // Given a paired connection following one session with an optimistic placeholder keyed by requestId
+    const harness = makeConnection({ paired: true })
+    const follow = new ControllableStream()
+    harness.gateway.follow = call => follow.attach(call.signal).iterable()
+    const placeholder = { id: 'optimistic-req-42', optimisticId: 'req-42' }
+    const pending = harness.connection.handleText(requestFrame(2, 'session.snapshot', { sessionId: 's-1' }))
+    follow.push({ type: 'snapshot', header: {}, cursor: 1, hasMore: false, projections: {}, records: [] })
+    await pending
+
+    // When the host publishes the persisted user message carrying source.rpcId and a later one without rpcId
+    follow.push({ type: 'event', event: { type: 'user/message', seq: 2, time: 100, data: { id: 'msg-42', role: 'user', source: { kind: 'user', rpcId: 'req-42' }, content: [{ type: 'text', text: 'hello from phone' }] } } })
+    follow.push({ type: 'event', event: { type: 'user/message', seq: 3, time: 101, data: { id: 'msg-43', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'typed on desktop' }] } } })
+    await settle()
+
+    // Then only the rpcId-backed increment carries optimisticId and claiming it keeps uiRowKey unchanged
+    const userDeltas = harness.transport.ofType('ev').filter(frame => frame.m === 'session.delta').map(frame => frame.p as Record<string, unknown>)
+    expect(userDeltas).toHaveLength(2)
+    expect(userDeltas[0]).toMatchObject({ kind: 'user-message', messageId: 'msg-42', optimisticId: 'req-42' })
+    expect('optimisticId' in (userDeltas[1] as Record<string, unknown>)).toBe(false)
+    const serverRow = { id: String(userDeltas[0]?.messageId), optimisticId: String(userDeltas[0]?.optimisticId) }
+    const claimed = mergeLiveRow([placeholder], serverRow)
+    expect(claimed.rows).toHaveLength(1)
+    expect(uiRowKey(claimed.rows[0] as { id: string; optimisticId?: string })).toBe('req-42')
+    expect(uiRowKey(placeholder)).toBe('req-42')
+    harness.connection.dispose()
+  })
+
+  it('operator invoking an extension method receives the bridge reconcile seat beside the delta seat', async () => {
+    // Given an extension method that inspects its call context reconcile seat
+    const harness = makeConnection({ paired: true })
+    harness.extensions.registerMethods({
+      methods: {
+        'demo.reconcile-key': (_payload, call) => ({
+          ok: true,
+          r: {
+            hasReconcile: call.reconcile !== undefined,
+            claimedKey: call.reconcile?.uiRowKey({ id: 'srv-9', optimisticId: 'req-9' }),
+            fallbackKey: call.reconcile?.uiRowKey({ id: 'srv-10' }),
+          },
+        }),
+      },
+    })
+    // When a client without any special capability invokes it
+    await harness.connection.handleText(requestFrame(2, 'demo.reconcile-key', {}))
+    // Then the bridge-owned reconcile seat is present and computes uiRowKey semantics
+    expect(answerOf(harness, 2).r).toEqual({ hasReconcile: true, claimedKey: 'req-9', fallbackKey: 'srv-10' })
+    expect(remoteReconcileSeat.uiRowKey({ id: 'srv-1', optimisticId: 'opt-1' })).toBe('opt-1')
+    expect(new RemoteBridgeDeltas().reconcile.uiRowKey({ id: 'x', optimisticId: 'y' })).toBe('y')
+    harness.connection.dispose()
   })
 })

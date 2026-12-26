@@ -141,16 +141,18 @@ describe('official chat markdown fence layer', () => {
     // When the shell toggles dark mode on and then back off
     document.body.setAttribute('data-ds-dark-theme', '')
     await waitFor(() => {
-      expect(view.container.querySelector(`.${DIAGRAM_CLASS}`)?.innerHTML).not.toBe(lightHtml)
+      expect(initialize).toHaveBeenLastCalledWith(expect.objectContaining({ theme: 'dark' }))
+      const darkFigure = view.container.querySelector(`.${DIAGRAM_CLASS}`)
+      expect(darkFigure?.getAttribute(DATA_STATE)).toBe('done')
+      expect(darkFigure?.innerHTML).not.toBe(lightHtml)
     })
-    expect(initialize).toHaveBeenLastCalledWith(expect.objectContaining({ theme: 'dark' }))
     const darkCount = renderFn.mock.calls.length
     document.body.removeAttribute('data-ds-dark-theme')
     await waitFor(() => {
       expect(view.container.querySelector(`.${DIAGRAM_CLASS}`)?.innerHTML).toBe(lightHtml)
+      expect(renderFn.mock.calls.length).toBe(darkCount)
     })
     // Then switching back to light reuses the cached SVG without another parse
-    expect(renderFn.mock.calls.length).toBe(darkCount)
   })
 
   it('operator sees apply register MermaidFenceLayer into the official conversation.chat.markdown.fence slot', () => {

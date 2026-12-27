@@ -9,6 +9,8 @@ import {
   PREDICTION_CLIENT_ROUTE,
   PREDICTION_CLIENT_TIMEOUT_MS,
   PREDICTION_MODEL_CLIENT_ROUTE,
+  PREDICTION_MAX_AUTO_RETRIES,
+  PREDICTION_RETRY_DELAY_MS,
   PREDICTION_SLOT_ID,
   PREDICTION_TIMEOUT_MS,
   type PredictionTiming,
@@ -613,30 +615,43 @@ describe('liangshen client prediction controller', () => {
     expect(fake.submitCalls).toEqual([])
   })
 
-  it('user silently degrades HTTP errors, non-ok payloads and network failures and recovers on a later turn', async () => {
-    // Given: three failing responses followed by a normal response across four distinct completed turns
+  it('user bounded failures retry once per turn then offer retry and recover on a later turn', async () => {
+    // Given: six failing responses followed by a normal response across four distinct completed turns under fake timers
+    vi.useFakeTimers()
     const h = makeHarness()
-    const modes: ('http500' | 'badOk' | 'throw')[] = ['http500', 'badOk', 'throw']
-    h.respond(() => {
-      const mode = modes[h.fetchCalls.length - 1]
-      if (mode === 'http500') return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) } as unknown as Response)
-      if (mode === 'badOk') return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: false, error: 'internal_error' }) } as unknown as Response)
-      return Promise.reject(new TypeError('network offline'))
-    })
-    const fake = makeFakeActions()
-    // When: three turns fail and a fourth turn succeeds
-    for (let turn = 1; turn <= 3; turn += 1) {
-      await showLatest(h, fake, turn, turn * 10)
+    try {
+      const modes: ('http500' | 'badOk' | 'throw')[] = ['http500', 'badOk', 'throw', 'http500', 'badOk', 'throw']
+      h.respond(() => {
+        const mode = modes[h.fetchCalls.length - 1]
+        if (mode === 'http500') return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) } as unknown as Response)
+        if (mode === 'badOk') return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: false, error: 'internal_error' }) } as unknown as Response)
+        return Promise.reject(new TypeError('network offline'))
+      })
+      const fake = makeFakeActions()
+      // When: three turns each fail their initial and single auto-retried call, then a fourth turn succeeds
+      for (let turn = 1; turn <= 3; turn += 1) {
+        await showLatest(h, fake, turn, turn * 10)
+        await vi.advanceTimersByTimeAsync(PREDICTION_RETRY_DELAY_MS)
+        await flushMicrotasks()
+      }
+      const afterFailures = { ...h.controller.getSnapshot() }
+      const callsAfterFailures = h.fetchCalls.length
+      h.respond(() => Promise.resolve(okResponse(['恢复后的下一步指令'])))
+      await showLatest(h, fake, 4, 40)
+      // Then: each turn made at most two attempts without infinite loops and the fourth turn recovers cleanly
+      expect(afterFailures.visible).toBe(false)
+      expect(afterFailures.retry).toBe(true)
+      expect(afterFailures.turn).toBe(3)
+      expect(callsAfterFailures).toBe(6)
+      expect(h.fetchCalls).toHaveLength(7)
+      expect(h.controller.getSnapshot().candidates).toEqual(['恢复后的下一步指令'])
+      expect(h.controller.getSnapshot().visible).toBe(true)
+      expect(h.controller.getSnapshot().turn).toBe(4)
+      expect(h.controller.getSnapshot().retry).toBeUndefined()
+    } finally {
+      h.controller.dispose()
+      vi.useRealTimers()
     }
-    const afterFailuresVisible = h.controller.getSnapshot().visible
-    h.respond(() => Promise.resolve(okResponse(['恢复后的下一步指令'])))
-    await showLatest(h, fake, 4, 40)
-    // Then: failures never throw or show UI and a later turn recovers cleanly
-    expect(afterFailuresVisible).toBe(false)
-    expect(h.fetchCalls).toHaveLength(4)
-    expect(h.controller.getSnapshot().candidates).toEqual(['恢复后的下一步指令'])
-    expect(h.controller.getSnapshot().visible).toBe(true)
-    expect(h.controller.getSnapshot().turn).toBe(4)
   })
 
   it('user times out a hung client fetch and aborts its signal deterministically', async () => {
@@ -953,6 +968,7 @@ describe('liangshen client prediction controller', () => {
 
   it('user request signature matrix refetches on model candidate and toggle changes but never loops on failure or empty', async () => {
     // Given: mutable config and programmable response payloads
+    vi.useFakeTimers()
     let cfg: HarnessConfig = { promptPrediction: true, predictionCandidates: 3, predictionModel: '' }
     const requests: Array<{ limit?: number }> = []
     let replyMode: 'ok' | 'empty' | 'http500' = 'ok'
@@ -1040,6 +1056,7 @@ describe('liangshen client prediction controller', () => {
       expect(afterRetryAfterHttpFail).toEqual({ calls: 11, visible: true, count: 1 })
     } finally {
       live.dispose()
+      vi.useRealTimers()
     }
   })
 
@@ -2162,5 +2179,147 @@ describe('prediction agentsJobs timing', () => {
     expect(lateJobs.listeners.size).toBe(0)
     expect(lateJobs.released).toEqual(['s1'])
     late.controller.dispose()
+  })
+})
+
+describe('prediction cold-start auto retry and one-click retry prompt', () => {
+  it('user turn timing auto retries once after backoff on empty result and never loops', async () => {
+    // Given: fake timers and a first empty response followed by non-empty candidates
+    vi.useFakeTimers()
+    const h = makeHarness({ config: { promptPrediction: true, predictionCandidates: 3, predictionTiming: 'turn' } })
+    try {
+      h.respond(() => h.fetchCalls.length <= 1 ? Promise.resolve(okResponse([])) : Promise.resolve(okResponse(['冷启动恢复建议'])))
+      const fake = makeFakeActions()
+      // When: turn 1 fails empty, partial backoff elapses, full backoff elapses, and more time passes
+      h.controller.observe(facts(), fake.actions)
+      await flushMicrotasks()
+      const afterFirstEmpty = { calls: h.fetchCalls.length, visible: h.controller.getSnapshot().visible, retry: h.controller.getSnapshot().retry }
+      await vi.advanceTimersByTimeAsync(PREDICTION_RETRY_DELAY_MS - 1)
+      const beforeBackoffEnds = h.fetchCalls.length
+      await vi.advanceTimersByTimeAsync(1)
+      await flushMicrotasks()
+      const afterRetrySuccess = { ...h.controller.getSnapshot() }
+      await vi.advanceTimersByTimeAsync(30_000)
+      await flushMicrotasks()
+      // Then: one automatic retry fires after the 2s backoff and never loops after succeeding
+      expect(PREDICTION_MAX_AUTO_RETRIES).toBe(1)
+      expect(PREDICTION_RETRY_DELAY_MS).toBe(2_000)
+      expect(afterFirstEmpty).toEqual({ calls: 1, visible: false, retry: undefined })
+      expect(beforeBackoffEnds).toBe(1)
+      expect(afterRetrySuccess.visible).toBe(true)
+      expect(afterRetrySuccess.candidates).toEqual(['冷启动恢复建议'])
+      expect(afterRetrySuccess.retry).toBeUndefined()
+      expect(h.fetchCalls).toHaveLength(2)
+    } finally {
+      h.controller.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('user exhausted auto retries show one-click retry that starts a fresh request without page reload', async () => {
+    // Given: HTTP 500 on attempt 1, non-ok payload on attempt 2, and success once the user clicks retry
+    vi.useFakeTimers()
+    const h = makeHarness({ config: { promptPrediction: true, predictionCandidates: 3, predictionTiming: 'turn' } })
+    try {
+      h.respond(() => {
+        if (h.fetchCalls.length === 1) return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) } as unknown as Response)
+        if (h.fetchCalls.length === 2) return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: false, error: 'internal_error' }) } as unknown as Response)
+        return Promise.resolve(okResponse(['手动重试候选']))
+      })
+      const fake = makeFakeActions()
+      h.controller.observe(facts(), fake.actions)
+      await flushMicrotasks()
+      await vi.advanceTimersByTimeAsync(PREDICTION_RETRY_DELAY_MS)
+      await flushMicrotasks()
+      const exhausted = { ...h.controller.getSnapshot() }
+      // When: repeated observations and extra time pass without clicking, then the user triggers retry explicitly
+      h.controller.observe(facts(), fake.actions)
+      h.controller.refreshConfig()
+      await vi.advanceTimersByTimeAsync(60_000)
+      await flushMicrotasks()
+      const afterIdleTime = h.fetchCalls.length
+      const clicked = h.controller.request('s1')
+      const pendingRetry = { ...h.controller.getSnapshot() }
+      await flushMicrotasks()
+      // Then: auto retries stop at two total attempts, retry UI appears, and one click recovers candidates in place
+      expect(exhausted).toMatchObject({ retry: true, visible: false })
+      expect(exhausted.pending).toBe(false)
+      expect(afterIdleTime).toBe(2)
+      expect(clicked).toBe(true)
+      expect(pendingRetry).toMatchObject({ retry: true, pending: true })
+      expect(h.controller.getSnapshot().visible).toBe(true)
+      expect(h.controller.getSnapshot().candidates).toEqual(['手动重试候选'])
+      expect(h.fetchCalls).toHaveLength(3)
+    } finally {
+      h.controller.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('user editing the draft or disposing cancels a pending auto retry timer completely', async () => {
+    // Given: an empty first response that scheduled an auto retry under fake timers
+    vi.useFakeTimers()
+    const h = makeHarness({ config: { promptPrediction: true, predictionCandidates: 3, predictionTiming: 'turn' } })
+    const h2 = makeHarness({ config: { promptPrediction: true, predictionCandidates: 3, predictionTiming: 'turn' } })
+    try {
+      h.respond(() => Promise.resolve(okResponse([])))
+      const fake = makeFakeActions()
+      h.controller.observe(facts(), fake.actions)
+      await flushMicrotasks()
+      const callsBeforeDraftEdit = h.fetchCalls.length
+      // When: the user types into the composer before the retry delay elapses and later time passes
+      h.controller.observe(facts({ draft: '用户开始输入', draftRev: 6 }), fake.actions)
+      const timersAfterDraftEdit = vi.getTimerCount()
+      await vi.advanceTimersByTimeAsync(10_000)
+      await flushMicrotasks()
+
+      h2.respond(() => Promise.resolve(okResponse([])))
+      h2.controller.observe(facts(), makeFakeActions().actions)
+      await flushMicrotasks()
+      h2.controller.dispose()
+      const timersAfterDispose = vi.getTimerCount()
+      await vi.advanceTimersByTimeAsync(10_000)
+      // Then: both pending retry timers are cleared immediately and neither issues a delayed request
+      expect(callsBeforeDraftEdit).toBe(1)
+      expect(timersAfterDraftEdit).toBe(0)
+      expect(h.fetchCalls).toHaveLength(1)
+      expect(timersAfterDispose).toBe(0)
+      expect(h2.fetchCalls).toHaveLength(1)
+    } finally {
+      h.controller.dispose()
+      h2.controller.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('user agentsJobs auto retry respects a background job that starts during the retry backoff', async () => {
+    // Given: agentsJobs mode where attempt 1 fails empty while no job is running, then a background job starts during backoff
+    vi.useFakeTimers()
+    const sessions = makeSessionListFake({ byId: { s1: { running: false } } })
+    const jobs = makeJobRosterFake({ s1: { ready: true, jobs: [] } })
+    const h = makeHarness({
+      config: { promptPrediction: true, predictionCandidates: 3, predictionTiming: 'agentsJobs' },
+      extraOptions: { sessionList: sessions.store, jobRoster: jobs.roster },
+    })
+    try {
+      h.respond(() => h.fetchCalls.length <= 1 ? Promise.resolve(okResponse([])) : Promise.resolve(okResponse(['后台完成后的建议'])))
+      const fake = makeFakeActions()
+      h.controller.observe(facts(), fake.actions)
+      await flushMicrotasks()
+      jobs.emit('s1', { ready: true, jobs: [{ owner: 's1', status: 'running' }] })
+      await vi.advanceTimersByTimeAsync(10_000)
+      await flushMicrotasks()
+      const callsWhileJobRuns = h.fetchCalls.length
+      // When: the background job settles afterwards
+      jobs.emit('s1', { ready: true, jobs: [{ owner: 's1', status: 'completed' }] })
+      await flushMicrotasks()
+      // Then: backoff timer is cancelled when the job starts and generation waits for job settlement
+      expect(callsWhileJobRuns).toBe(1)
+      expect(h.fetchCalls).toHaveLength(2)
+      expect(h.controller.getSnapshot().candidates).toEqual(['后台完成后的建议'])
+    } finally {
+      h.controller.dispose()
+      vi.useRealTimers()
+    }
   })
 })

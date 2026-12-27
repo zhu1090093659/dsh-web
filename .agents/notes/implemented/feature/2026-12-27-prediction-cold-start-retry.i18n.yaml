@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-27-prediction-cold-start-retry.md: de0f0171996f300b967b99fbe5d37237b08063b4
+2026-12-27-prediction-cold-start-retry.zh.md: e10f2b266adf174798c1989c86ea3f69532b85e3

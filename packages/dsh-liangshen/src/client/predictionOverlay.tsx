@@ -136,7 +136,8 @@ export function PredictionTurnTail(props: PredictionTurnTailProps) {
   const keepFocus = (event: { preventDefault(): void }): void => { event.preventDefault() }
   const sessionReady = !running && !removed && !blank && !awaitingFirstTurn && promptAllowed
     && (subagentMode === null || subagentMode === 'continuable')
-  const manualVisible = snapshot.manual === true
+  const actionKind = snapshot.manual === true ? 'manual' : snapshot.retry === true ? 'retry' : undefined
+  const actionVisible = actionKind !== undefined
     && snapshot.sessionId === currentSessionId
     && snapshot.turn === turnNumber
     && snapshot.seq === seq
@@ -144,20 +145,21 @@ export function PredictionTurnTail(props: PredictionTurnTailProps) {
     && draft === ''
     && phase === 'plain'
     && draftRev === snapshot.draftRev
-  if (manualVisible) {
+  if (actionVisible) {
     const pending = snapshot.pending === true
+    const isRetry = actionKind === 'retry'
     return (
       <div
         className={css.root}
         data-dsh-plugin="liangshen"
         data-dsh-part="prediction-dock"
-        data-testid="liangshen-prediction-manual"
+        data-testid={isRetry ? 'liangshen-prediction-retry' : 'liangshen-prediction-manual'}
       >
         <button
           type="button"
           className={css.item}
           data-dsh-part="prediction-item"
-          aria-label={prediction.text('prediction.manualAria')}
+          aria-label={prediction.text(isRetry ? 'prediction.retryAria' : 'prediction.manualAria')}
           aria-busy={pending ? 'true' : 'false'}
           disabled={pending}
           onMouseDown={keepFocus}
@@ -166,7 +168,7 @@ export function PredictionTurnTail(props: PredictionTurnTailProps) {
           <svg className={css.headingIcon} width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false">
             <path d="M8 1.8L9.4 5.6L13.2 7L9.4 8.4L8 12.2L6.6 8.4L2.8 7L6.6 5.6L8 1.8Z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
           </svg>
-          <span className={css.text}>{prediction.text(pending ? 'prediction.manualPending' : 'prediction.manualGenerate')}</span>
+          <span className={css.text}>{prediction.text(pending ? 'prediction.manualPending' : (isRetry ? 'prediction.retryGenerate' : 'prediction.manualGenerate'))}</span>
         </button>
       </div>
     )

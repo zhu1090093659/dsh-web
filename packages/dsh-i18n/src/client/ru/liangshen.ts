@@ -68,6 +68,8 @@ export const ru: Record<string, string> = {
   'prediction.manualGenerate': 'Сгенерировать следующие шаги',
   'prediction.manualPending': 'Генерация следующих шагов…',
   'prediction.manualAria': 'Сгенерировать следующие шаги вручную',
+  'prediction.retryGenerate': 'Повторить следующие шаги',
+  'prediction.retryAria': 'Повторить генерацию следующих шагов',
   'enhancement.previewAriaLabel': 'Предпросмотр улучшения промпта',
   'enhancement.buttonLabel': 'Улучшить',
   'enhancement.buttonAria': 'Улучшить промпт',

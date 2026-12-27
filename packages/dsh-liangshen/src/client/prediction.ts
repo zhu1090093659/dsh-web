@@ -22,6 +22,8 @@ import {
   PREDICTION_CLIENT_TIMEOUT_MS,
   PREDICTION_MODEL_CATALOG_CLIENT_TIMEOUT_MS,
   PREDICTION_MODEL_CLIENT_ROUTE,
+  PREDICTION_MAX_AUTO_RETRIES,
+  PREDICTION_RETRY_DELAY_MS,
   PREDICTION_SLOT_ID,
   isCompletedTurnEndReason,
   normalizeCandidates,
@@ -253,6 +255,7 @@ export interface PredictionSnapshot {
   readonly signature: string
   readonly manual?: boolean
   readonly pending?: boolean
+  readonly retry?: boolean
 }
 
 const EMPTY_SNAPSHOT: PredictionSnapshot = {
@@ -334,6 +337,7 @@ interface SessionTrack {
   sending: boolean
   readonly observers: Set<string>
   inflight: InflightRequest | undefined
+  retryTimer: ReturnType<typeof setTimeout> | undefined
   actions: PredictionInputActionsLike
   latest: PredictionInputFacts
 }
@@ -586,6 +590,7 @@ export class PredictionClientController {
       && current.signature === snapshot.signature
       && current.manual === snapshot.manual
       && current.pending === snapshot.pending
+      && current.retry === snapshot.retry
       && current.candidates.length === snapshot.candidates.length
       && current.candidates.every((item, index) => item === snapshot.candidates[index])
     ) {
@@ -621,6 +626,7 @@ export class PredictionClientController {
         generation: 0,
         lastRequestedSignature: undefined,
         dismissedSignature: undefined,
+        retryTimer: undefined,
         configKey: this.configReady() ? configKeyOf(this.safeConfig()) : '',
         configHydrated: this.configReady(),
         sending: false,
@@ -650,6 +656,10 @@ export class PredictionClientController {
   }
 
   private abortInflight(track: SessionTrack): void {
+    if (track.retryTimer !== undefined) {
+      clearTimeout(track.retryTimer)
+      track.retryTimer = undefined
+    }
     const inflight = track.inflight
     if (inflight === undefined) return
     track.inflight = undefined
@@ -687,7 +697,7 @@ export class PredictionClientController {
     this.evaluateTrack(track, config)
   }
 
-  private evaluateTrack(track: SessionTrack, config: ResolvedPredictionConfig, force = false): void {
+  private evaluateTrack(track: SessionTrack, config: ResolvedPredictionConfig, force = false, attempt = 1, retryUi = false): void {
     this.syncJobWatch(track, config)
     if (!this.configReady()) {
       track.generation += 1
@@ -723,11 +733,10 @@ export class PredictionClientController {
     }
 
     const signature = this.anchorSignature(track, config)
-    if (track.inflight !== undefined && (
+    if ((track.inflight !== undefined || track.retryTimer !== undefined) && (
       !draftReady
       || signature === ''
-      || track.inflight.signature !== signature
-      || track.inflight.draftRev !== track.latest.draftRev
+      || (track.inflight !== undefined && (track.inflight.signature !== signature || track.inflight.draftRev !== track.latest.draftRev))
     )) {
       track.generation += 1
       this.abortInflight(track)
@@ -814,7 +823,7 @@ export class PredictionClientController {
       this.jobRoster === undefined || hasPendingPredictionJobs(this.jobRoster.getSnapshot(track.sessionId), track.sessionId)
     )
     if (!force && (blockedByAgents || blockedByJobs)) {
-      if (track.inflight !== undefined) {
+      if (track.inflight !== undefined || track.retryTimer !== undefined) {
         track.generation += 1
         this.abortInflight(track)
       }
@@ -835,20 +844,25 @@ export class PredictionClientController {
     }
     if (span.draftRev !== track.latest.draftRev) return
     track.lastRequestedSignature = signature
-    this.startRequest(track, span.draftRev, config.predictionCandidates, track.latestTurn as number, track.latestTurnSeq as number, signature, force)
+    this.startRequest(track, span.draftRev, config.predictionCandidates, track.latestTurn as number, track.latestTurnSeq as number, signature, force, attempt, retryUi)
   }
 
   request(sessionId: string): boolean {
     if (this.closed || !this.configReady()) return false
     const config = this.safeConfig()
     const track = this.tracks.get(sessionId)
-    if (config.predictionTiming !== 'manual' || !config.promptPrediction || track === undefined) return false
+    if (!config.promptPrediction || track === undefined) return false
+    const current = this.store.getSnapshot()
+    const retryPrompt = current.retry === true && current.sessionId === sessionId && current.signature !== ''
+    if (config.predictionTiming !== 'manual' && !retryPrompt) return false
     if (!this.canPredict(sessionId, track.latest.agentPreset) || !isDraftPromptable(track.latest) || !track.anchorReady) return false
-    if (this.anchorSignature(track, config) === '') return false
+    const signature = this.anchorSignature(track, config)
+    if (signature === '') return false
+    if (retryPrompt && (current.signature !== signature || current.draftRev !== track.latest.draftRev || current.turn !== track.latestTurn || current.seq !== track.latestTurnSeq)) return false
     track.dismissedSignature = undefined
     track.lastRequestedSignature = undefined
     this.persistence.clear(sessionId)
-    this.evaluateTrack(track, config, true)
+    this.evaluateTrack(track, config, true, 1, retryPrompt)
     return track.inflight !== undefined
   }
 
@@ -880,7 +894,7 @@ export class PredictionClientController {
     this.hideFor(sessionId)
   }
 
-  private startRequest(track: SessionTrack, draftRev: number, limit: number, turn: number, seq: number, signature: string, manual = false): void {
+  private startRequest(track: SessionTrack, draftRev: number, limit: number, turn: number, seq: number, signature: string, manual = false, attempt = 1, retryUi = false): void {
     this.abortInflight(track)
     track.generation += 1
     const generation = track.generation
@@ -888,7 +902,7 @@ export class PredictionClientController {
     const requestId = ++this.requestSeq
     const timer = setTimeout(() => { controller.abort() }, this.timeoutMs)
     track.inflight = { controller, timer, requestId, generation, draftRev, turn, seq, signature }
-    if (manual) {
+    if (manual || retryUi) {
       this.publish({
         sessionId: track.sessionId,
         candidates: [],
@@ -899,7 +913,7 @@ export class PredictionClientController {
         seq,
         generation,
         signature,
-        manual: true,
+        ...(retryUi ? { retry: true } : { manual: true }),
         pending: true,
       })
     }
@@ -912,6 +926,7 @@ export class PredictionClientController {
       limit,
       ...(feedback === undefined ? {} : { feedback }),
     })
+    let failed = false
     const work = async (): Promise<void> => {
       try {
         const response = await this.fetchImpl(PREDICTION_CLIENT_ROUTE, {
@@ -921,27 +936,82 @@ export class PredictionClientController {
           body,
           signal: controller.signal,
         })
-        if (!response.ok || controller.signal.aborted) return
+        if (controller.signal.aborted || this.closed) return
+        if (!response.ok) {
+          failed = true
+          return
+        }
         const payload: unknown = await response.json()
         if (controller.signal.aborted || this.closed) return
         const candidates = payload !== null && typeof payload === 'object'
           && (payload as { ok?: unknown }).ok === true
           ? normalizeCandidates((payload as { candidates?: unknown }).candidates, limit)
           : []
+        if (candidates.length === 0) {
+          failed = true
+          return
+        }
         this.applyResponse(track, generation, requestId, draftRev, turn, seq, signature, candidates)
       } catch {
+        if (!controller.signal.aborted) failed = true
       } finally {
         clearTimeout(timer)
         if (track.inflight?.requestId === requestId) {
           track.inflight = undefined
-          const current = this.store.getSnapshot()
-          if (manual && current.sessionId === track.sessionId && current.signature === signature && current.pending === true) {
-            this.publish({ ...current, pending: false })
+          if (failed && !controller.signal.aborted && !this.closed) {
+            this.scheduleRetryOrPrompt(track, draftRev, turn, seq, signature, attempt, retryUi)
+          } else if (manual || retryUi) {
+            const current = this.store.getSnapshot()
+            if (current.sessionId === track.sessionId && current.signature === signature && current.pending === true) {
+              this.publish({ ...current, pending: false })
+            }
           }
         }
       }
     }
     void work().catch(() => {})
+  }
+
+  private scheduleRetryOrPrompt(track: SessionTrack, draftRev: number, turn: number, seq: number, signature: string, attempt: number, retryUi: boolean): void {
+    if (this.closed || track.inflight !== undefined || track.retryTimer !== undefined) return
+    if (track.latestTurn !== turn || track.latestTurnSeq !== seq || track.dismissedSignature === signature) return
+    const configNow = this.safeConfig()
+    if (!configNow.promptPrediction || !this.canPredict(track.sessionId, track.latest.agentPreset)) return
+    if (this.anchorSignature(track, configNow) !== signature) return
+    if (!isDraftPromptable(track.latest) || track.latest.draftRev !== draftRev) return
+    try {
+      if (track.actions.captureInsertion().draftRev !== draftRev) return
+    } catch {
+      return
+    }
+
+    const showManualAction = configNow.predictionTiming === 'manual' && !retryUi
+    if (!showManualAction && !retryUi && attempt <= PREDICTION_MAX_AUTO_RETRIES) {
+      const timer = setTimeout(() => {
+        if (track.retryTimer !== timer) return
+        track.retryTimer = undefined
+        if (this.closed || track.inflight !== undefined) return
+        if (track.dismissedSignature === signature || track.lastRequestedSignature !== signature) return
+        track.lastRequestedSignature = undefined
+        this.evaluateTrack(track, this.safeConfig(), false, attempt + 1, false)
+      }, PREDICTION_RETRY_DELAY_MS)
+      track.retryTimer = timer
+      return
+    }
+
+    this.publish({
+      sessionId: track.sessionId,
+      candidates: [],
+      activeIndex: 0,
+      visible: false,
+      draftRev,
+      turn,
+      seq,
+      generation: track.generation,
+      signature,
+      ...(showManualAction ? { manual: true } : { retry: true }),
+      pending: false,
+    })
   }
 
   private applyResponse(

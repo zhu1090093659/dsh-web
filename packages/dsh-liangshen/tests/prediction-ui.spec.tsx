@@ -4,7 +4,7 @@ import type { InputState, TurnLocation } from '@deepseek-ai/dsh-client-ui-conver
 import type { SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import {
   PredictionClientController,
@@ -13,6 +13,7 @@ import {
   type PredictionInputFacts,
 } from '../src/client/prediction.ts'
 import { PredictionTurnTail, type PredictionTurnTailProps } from '../src/client/predictionOverlay.tsx'
+import { PREDICTION_RETRY_DELAY_MS } from '../src/core/prediction.ts'
 import type { StorageLike } from '../src/client/prediction-storage.ts'
 import css from '../src/client/prediction.module.css'
 import { zh } from '../src/client/locales.ts'
@@ -663,5 +664,58 @@ describe('liangshen prediction turn tail component', () => {
     expect(pendingDisabled).toBe(true)
     expect(countDocks(view.container)).toBe(1)
     expect(view.container.textContent).toContain('检查回归测试')
+  })
+})
+
+describe('prediction retry prompt UI', () => {
+  it('user sees retry button after auto retries exhaust and clicking it restores candidates', async () => {
+    // Given: fake timers and empty responses for the initial call and its one automatic retry
+    vi.useFakeTimers()
+    let requests = 0
+    const box = { empty: true }
+    const fetchImpl = (() => {
+      requests += 1
+      return Promise.resolve(okResponse(box.empty ? [] : ['重试后的候选一']))
+    }) as unknown as typeof fetch
+    const controller = new PredictionClientController(
+      { locale: { getLocale: () => ({ active: 'zh' }) } } as unknown as Context,
+      () => ({ promptPrediction: true, predictionCandidates: 3, predictionTiming: 'turn' }),
+      { fetchImpl, isLiangShenSession: () => true, addKeyListener: () => () => {}, storage: memoryStorage() },
+    )
+    const fake = makeFakeActions(5)
+    try {
+      const view = mountTurns(() => [makeProps(controller, fake.actions, { turn: 1, seq: 10 })])
+      await act(async () => { await flushMicrotasks() })
+      const requestsBeforeBackoff = requests
+      await act(async () => { await vi.advanceTimersByTimeAsync(PREDICTION_RETRY_DELAY_MS) })
+      await act(async () => { await flushMicrotasks() })
+      const retryBtn = view.container.querySelector('[data-testid="liangshen-prediction-retry"] button[data-dsh-part="prediction-item"]') as HTMLButtonElement | null
+      const manualBtn = view.container.querySelector('[data-testid="liangshen-prediction-manual"]')
+      const labelBeforeClick = retryBtn?.textContent ?? ''
+      const ariaBeforeClick = retryBtn?.getAttribute('aria-label') ?? ''
+      const disabledBeforeClick = retryBtn ? retryBtn.disabled : true
+      const docksBeforeClick = countDocks(view.container)
+      // When: the user clicks the retry button once responses recover
+      box.empty = false
+      await act(async () => {
+        retryBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+        await flushMicrotasks()
+      })
+      // Then: retry button appeared with localized copy after two failed calls and click restored candidates without reload
+      expect(requestsBeforeBackoff).toBe(1)
+      expect(retryBtn !== null).toBe(true)
+      expect(labelBeforeClick).toBe(zh['prediction.retryGenerate'])
+      expect(ariaBeforeClick).toBe(zh['prediction.retryAria'])
+      expect(disabledBeforeClick).toBe(false)
+      expect(manualBtn).toBeNull()
+      expect(docksBeforeClick).toBe(0)
+      expect(countDocks(view.container)).toBe(1)
+      expect(view.container.textContent).toContain('重试后的候选一')
+      expect(view.container.querySelector('[data-testid="liangshen-prediction-retry"]')).toBeNull()
+      expect(requests).toBe(3)
+    } finally {
+      controller.dispose()
+      vi.useRealTimers()
+    }
   })
 })

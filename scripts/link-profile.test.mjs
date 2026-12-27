@@ -97,6 +97,21 @@ test('aggregate relink: replaces POSIX and Windows pnpm-store symlinks when the 
   }
 })
 
+test('aggregate relink: satisfies exact pins without treating them as x-ranges', () => {
+  const root = mkdtempSync(join(tmpdir(), 'link-profile-relink-exact-'))
+  try {
+    const satellite = join(root, 'satellites', 'dsh-skins')
+    mkdirSync(join(satellite, 'lib'), { recursive: true })
+    writeFileSync(join(satellite, 'package.json'), JSON.stringify({ name: '@linxin666/dsh-client-ui-skin-center', version: '0.4.38' }))
+    writeFileSync(join(satellite, 'lib', 'index.js'), 'export {}')
+    assert.equal(decideAggregateRelink('symlink', STORE_LINK, satellite, '0.4.38', true), 'replace')
+    assert.equal(decideAggregateRelink('symlink', STORE_LINK, satellite, '0.4.37', true), 'skip-report')
+    assert.equal(decideAggregateRelink('symlink', STORE_LINK, satellite, '0.4.39', true), 'skip-report')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('aggregate relink: keeps a link that already points outside the store', () => {
   assert.equal(decideAggregateRelink('symlink', '../../../satellites/dsh-skins', '/nonexistent', '^0.4.2', true), 'keep')
 })

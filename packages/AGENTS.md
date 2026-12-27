@@ -61,7 +61,7 @@
   `--dsw-alias-brand-primary` 当填充色（官方主题下它与前景同值，会出现
   黑底黑字/白底白字），契约见
   [primary-action-tokens-v1.md](https://github.com/zhu1090093659/dsh-skins/blob/main/contracts/primary-action-tokens-v1.md)（契约随皮肤中心迁至 dsh-skins 仓）。
-- **说明文字收敛**：字段与区块的静态规则、格式与机制说明放进标签旁共享 `HelpHint`（事实源 [`shared/client/settings/HelpHint.tsx`](../shared/client/settings/HelpHint.tsx)，由 `sync-shared.mjs` 分发到 16 个客户端包，禁止手改副本），不再新增下方常驻 hint 段落；按钮 `aria-label` 用 `"? " + label` 或本地化 help 键，且 `HelpHint` 必须与 `<label>` / `<button>` 平级（不得嵌套进 `<label>`、`<button>`、`<summary>` 或折叠卡 `headerAction`）。校验/错误、加载/连接/停用等动态状态、控件禁用原因、安全/权限风险与危险确认仍正文常驻；空面板唯一一句短引导也保留正文；不为此增删 locale 键。
+- **说明文字收敛**：在常驻说明与 `HelpHint` 之间按阅读场景取舍，不搞一刀切：字段级规则、格式、机制说明放进标签旁共享 `HelpHint`（事实源 [`shared/client/settings/HelpHint.tsx`](../shared/client/settings/HelpHint.tsx)，由 `sync-shared.mjs` 分发到 16 个客户端包，禁止手改副本），行下只保留校验错误，不再新增字段下方常驻 hint 段落；而卡片头/子卡头/分组的短副标题保留一行内联（嵌套子卡单行省略并以原生 `title` 给全文），不在卡头标题旁再缀 `?`，避免折叠态失去内容预览又满屏问号。正在操作时的场景提示（如日历选日提示、配对入口说明）、空面板唯一一句短引导、校验/错误、加载/连接/停用/DNT 等动态状态、控件禁用或不可用原因（如 `hostMissing`、`note.remoteInstall`、`wrapperSettingsHint`）、危险确认/重启说明与当前权限风险告警、数据条目简介（预设简介、商品简介、皮肤 tagline）与导航引导入口描述也保留正文。同一句说明进了 `HelpHint` 就不再在正文重复出现。`HelpHint` 必须与 `<label>` / `<button>` 平级（不得嵌套进 `<label>`、`<button>`、`<summary>` 或折叠卡 `headerAction`），按钮 `aria-label` 用 `"? " + label` 或本地化 help 键，不为此增删改 locale 键（卫星仓私有卡片分叉如 `dsh-pet` 与皮肤中心同样遵守此边界）。
 
 ## Agent 公告约定（issue #839）
 

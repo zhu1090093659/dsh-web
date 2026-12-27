@@ -174,3 +174,23 @@ describe('new-task AI parse section (#1540)', () => {
     expect(run?.className).not.toBe(submit?.className)
   })
 })
+
+describe('new-task AI parse help bubble', () => {
+  it('user opens the AI parse explanation from the label help button', () => {
+    // Given the create dialog with the parse region open
+    const { container } = renderModal()
+    const section = container.querySelector('[data-dsh-part="ai-parse"]') as HTMLElement
+
+    // Then the static explanation is not rendered inline
+    expect(section.textContent).not.toContain(t('new.aiParseHint'))
+    const trigger = section.querySelector<HTMLButtonElement>('button[data-help-hint]')
+    expect(trigger?.getAttribute('aria-label')).toBe('? ' + t('new.aiParse'))
+    expect(trigger?.closest('label')).toBeNull()
+
+    // When the operator opens the help bubble
+    act(() => { trigger!.click() })
+    // Then the tooltip carries the original explanation
+    expect(document.body.querySelector('[role="tooltip"]')?.textContent).toBe(t('new.aiParseHint'))
+    act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+  })
+})

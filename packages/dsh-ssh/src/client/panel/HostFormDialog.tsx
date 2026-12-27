@@ -80,6 +80,10 @@ export function HostFormDialog({ api, editing, onClose, onSaved }: HostFormDialo
   const passwordId = useId()
   const proxyJumpId = useId()
   const proxyCommandId = useId()
+  const keyPathId = useId()
+  const forwardAgentId = useId()
+  const environmentId = useId()
+  const tagsId = useId()
 
 
   useEffect(() => {
@@ -257,11 +261,13 @@ export function HostFormDialog({ api, editing, onClose, onSaved }: HostFormDialo
               {keysError !== null && <span className={css.formError}>{tt('form.keyListError', { error: keysError })}</span>}
             </div>
             <div className={css.formRow}>
-            <label className={css.field}>
-              <span className={css.fieldLabel}>{tt('form.keyPath')}</span>
-              <input className={css.input} value={form.keyPath} readOnly={form.managedKeyId !== ''} onChange={event => { set('keyPath', event.target.value) }} />
-              <span className={css.hint}>{tt('form.keyPathHint')}</span>
-            </label>
+            <div className={css.field}>
+              <div className={css.labelWithHelp}>
+                <label className={css.fieldLabel} htmlFor={keyPathId}>{tt('form.keyPath')}</label>
+                <HelpHint label={`? ${tt('form.keyPath')}`} content={tt('form.keyPathHint')} maxWidth={320} />
+              </div>
+              <input id={keyPathId} className={css.input} value={form.keyPath} readOnly={form.managedKeyId !== ''} onChange={event => { set('keyPath', event.target.value) }} />
+            </div>
             <label className={css.field}>
               <span className={css.fieldLabel}>{tt('form.passphrase')}</span>
               <input className={css.input} type="password" value={form.passphrase} disabled={form.managedKeyId !== ''} onChange={event => { set('passphrase', event.target.value) }} />
@@ -305,17 +311,21 @@ export function HostFormDialog({ api, editing, onClose, onSaved }: HostFormDialo
             onChange={event => { set('proxyCommand', event.target.value) }}
           />
         </div>
-        <label className={css.field}>
-          <span className={css.fieldLabel}>{tt('form.forwardAgent')}</span>
-          <input type="checkbox" checked={form.forwardAgent} onChange={event => { set('forwardAgent', event.target.checked) }} />
-          <span className={css.hint}>{tt('form.forwardAgentHint')}</span>
-        </label>
+        <div className={css.field}>
+          <div className={css.labelWithHelp}>
+            <label className={css.fieldLabel} htmlFor={forwardAgentId}>{tt('form.forwardAgent')}</label>
+            <HelpHint label={`? ${tt('form.forwardAgent')}`} content={tt('form.forwardAgentHint')} maxWidth={320} />
+          </div>
+          <input id={forwardAgentId} type="checkbox" checked={form.forwardAgent} onChange={event => { set('forwardAgent', event.target.checked) }} />
+        </div>
         <div className={css.formRow}>
-          <label className={css.field}>
-            <span className={css.fieldLabel}>{tt('form.environment')}</span>
-            <input className={css.input} value={form.environment} onChange={event => { set('environment', event.target.value) }} />
-            <span className={css.hint}>{tt('form.environmentHint')}</span>
-          </label>
+          <div className={css.field}>
+            <div className={css.labelWithHelp}>
+              <label className={css.fieldLabel} htmlFor={environmentId}>{tt('form.environment')}</label>
+              <HelpHint label={`? ${tt('form.environment')}`} content={tt('form.environmentHint')} maxWidth={320} />
+            </div>
+            <input id={environmentId} className={css.input} value={form.environment} onChange={event => { set('environment', event.target.value) }} />
+          </div>
           <label className={css.field}>
             <span className={css.fieldLabel}>{tt('form.location')}</span>
             <input className={css.input} value={form.location} onChange={event => { set('location', event.target.value) }} />
@@ -325,11 +335,13 @@ export function HostFormDialog({ api, editing, onClose, onSaved }: HostFormDialo
           <span className={css.fieldLabel}>{tt('form.description')}</span>
           <input className={css.input} value={form.description} onChange={event => { set('description', event.target.value) }} />
         </label>
-        <label className={css.field}>
-          <span className={css.fieldLabel}>{tt('form.tags')}</span>
-          <input className={css.input} value={form.tags} onChange={event => { set('tags', event.target.value) }} />
-          <span className={css.hint}>{tt('form.tagsHint')}</span>
-        </label>
+        <div className={css.field}>
+          <div className={css.labelWithHelp}>
+            <label className={css.fieldLabel} htmlFor={tagsId}>{tt('form.tags')}</label>
+            <HelpHint label={`? ${tt('form.tags')}`} content={tt('form.tagsHint')} maxWidth={320} />
+          </div>
+          <input id={tagsId} className={css.input} value={form.tags} onChange={event => { set('tags', event.target.value) }} />
+        </div>
         {error !== null && <p className={css.formError}>{tt('common.error', { error })}</p>}
         <ModalFormFooter saving={saving} onClose={onClose} onSave={save} />
       </div>

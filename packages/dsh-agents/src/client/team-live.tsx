@@ -565,7 +565,7 @@ function DetailView({ member, portrait, model, now, harnessActions, harnessError
           </div>
         </div>
         <h3 className={css.detailTask}>{member.action}</h3>
-        <p className={css.detailContext}>{runningFor === '' ? t('teamLive.detail.note') : t('teamLive.runningFor', { elapsed: runningFor })}</p>
+        {runningFor === '' ? null : <p className={css.detailContext}>{t('teamLive.runningFor', { elapsed: runningFor })}</p>}
       </section>
       <div className={css.detailDivider} />
       <div className={css.timelineHead}><h3>{t('teamLive.detail.recent')}</h3><span>{t('teamLive.detail.only', { name: member.name })}</span></div>

@@ -212,6 +212,7 @@ function satifies(version, range) {
       const base = parse(part.slice(1))
       return gte(v, base) && lt(v, bump(base, 1))
     }
+    if (/^\d+\.\d+\.\d+$/.test(part)) return cmp(v, parse(part)) === 0
     if (/^[x*X]$/.test(part)) return true
     const xRange = part.match(/^(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?$/)
     if (xRange !== null) {

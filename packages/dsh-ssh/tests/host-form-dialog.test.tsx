@@ -304,7 +304,7 @@ describe('HostFormDialog editing auth (#1910)', () => {
     expect(document.querySelectorAll('[role="tooltip"]')).toHaveLength(1)
   })
 
-  it('user finds password and agent path explanations in tooltips while short examples and forwarding risk stay inline', async () => {
+  it('user finds password, agent path, format examples and forwarding notes in tooltips instead of inline', async () => {
     // Given the edit dialog of a password-auth host
     const api = makeApi()
     const container = await renderEdit(makeHost('pw-hint', { auth: 'password' }), api)
@@ -329,14 +329,25 @@ describe('HostFormDialog editing auth (#1910)', () => {
     expect(agentTooltip).toContain('留空自动检测（SSH_AUTH_SOCK')
     expect(agentTooltip).toContain('命名管道')
 
-    // When the user switches back to key auth to inspect short examples and security risk text
+    // When the user switches back to key auth to inspect format examples and forwarding notes
     await chooseAuth(container, '密钥')
 
-    // Then short examples and the agent forwarding risk warning stay visible inline
-    expect(container.textContent).toContain('如 ~/.ssh/id_ed25519')
-    expect(container.textContent).toContain('逗号分隔')
-    expect(container.textContent).toContain('如 development / production')
-    expect(container.textContent).toContain('远端可用本机私钥签名。仅对可信主机开启')
+    // Then short examples and forwarding notes live behind their label help buttons
+    expect(container.textContent).not.toContain('如 ~/.ssh/id_ed25519')
+    expect(container.textContent).not.toContain('逗号分隔')
+    expect(container.textContent).not.toContain('如 development / production')
+    expect(container.textContent).not.toContain('远端可用本机私钥签名。仅对可信主机开启')
+    const examples: Array<[string, string]> = [
+      ['? 私钥路径', '如 ~/.ssh/id_ed25519'],
+      ['? 标签', '逗号分隔'],
+      ['? 环境', '如 development / production'],
+      ['? 启用 Agent 转发', '远端可用本机私钥签名。仅对可信主机开启'],
+    ]
+    for (const [label, expected] of examples) {
+      await act(async () => { helpButtonOf(container, label).click() })
+      expect(document.body.querySelector('[role="tooltip"]')?.textContent).toContain(expected)
+      await pressEscape()
+    }
   })
 
   it('user sees managed and custom key hints switch inside one tooltip', async () => {
@@ -387,5 +398,36 @@ describe('HostFormDialog editing auth (#1910)', () => {
     const errorNode = [...container.querySelectorAll('span')].find(el => el.className.includes('formError'))
     expect(errorNode?.textContent ?? '').toContain('受管密钥列表读取失败')
     expect(document.querySelectorAll('[role="tooltip"]')).toHaveLength(0)
+  })
+})
+
+describe('HostFormDialog remaining field hints', () => {
+  it('user opens key path, agent forward, environment and tag hints from help buttons outside labels', async () => {
+    // Given a key-auth host edit dialog
+    const container = await renderEdit(makeHost('hint-host'), makeApi())
+    const cases = [
+      ['? 私钥路径', '如 ~/.ssh/id_ed25519'],
+      ['? 启用 Agent 转发', '把本机 SSH Agent 转发到该主机（等价 ssh -A）：远端可用本机私钥签名。仅对可信主机开启。'],
+      ['? 环境', '如 development / production'],
+      ['? 标签', '逗号分隔'],
+    ] as const
+
+    for (const [label, hint] of cases) {
+      // Then each hint is absent from inline text and its trigger is not nested in a label
+      expect(container.textContent).not.toContain(hint)
+      const btn = helpButtonOf(container, label)
+      expect(btn.closest('label')).toBeNull()
+
+      // When opening its help bubble
+      await act(async () => { btn.click() })
+      // Then the bubble carries the original hint text
+      expect(document.body.querySelector('[role="tooltip"]')?.textContent).toBe(hint)
+      await pressEscape()
+    }
+
+    // And the labelled inputs still resolve through htmlFor
+    expect(inputOf(container, '私钥路径').tagName).toBe('INPUT')
+    expect(inputOf(container, '环境').tagName).toBe('INPUT')
+    expect(inputOf(container, '标签').tagName).toBe('INPUT')
   })
 })

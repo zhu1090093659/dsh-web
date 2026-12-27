@@ -415,8 +415,10 @@ export function NewTaskModal({ controller, onClose, initialTask, initialDraft, d
           forceOpen={parseError !== undefined}
         >
           <section className={css.aiParse} data-dsh-part="ai-parse">
-            <span className={css.fieldLabel}>{t('new.aiParse')}</span>
-            <p className={css.fieldHint}>{t('new.aiParseHint')}</p>
+            <div className={css.labelWithHelp}>
+              <span className={css.fieldLabel}>{t('new.aiParse')}</span>
+              <HelpHint content={t('new.aiParseHint')} label={`? ${t('new.aiParse')}`} maxWidth={320} />
+            </div>
             <textarea
               className={css.input}
               rows={3}

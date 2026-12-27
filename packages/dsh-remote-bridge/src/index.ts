@@ -14,6 +14,7 @@ import { DeviceRoster } from './core/devices.ts'
 import { createRemoteBridgeFace, RemoteBridgeRegistry, REMOTE_BRIDGE_SERVICE } from './core/extension.ts'
 import { JobRoster, type JobRegistryFace } from './core/jobs.ts'
 import { ModelEffortPreferences } from './core/model-efforts.ts'
+import { busyEnterBehavior } from './core/prompt-mode.ts'
 import { BridgeHub } from './core/hub.ts'
 import { createOwnerPeer } from './core/owner-peer.ts'
 import { PairingService, createAeadSecretLookup, createAeadSecretResolver } from './core/pairing.ts'
@@ -1248,6 +1249,7 @@ function applyImpl(ctx: Context, config?: unknown): void {
     pairing,
     roster,
     modelEfforts,
+    busyEnter: () => busyEnterBehavior(optionalService<SettingsFace>(ctx, 'settings')),
     approvals,
     questions,
     ui,

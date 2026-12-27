@@ -226,6 +226,7 @@ export interface HarnessOptions {
   readonly rosterFile?: string
   readonly roster?: DeviceRoster
   readonly modelEfforts?: ModelEffortPreferences
+  readonly busyEnter?: () => 'queue' | 'steer'
   readonly sessionMeta?: SessionMeta
   readonly permissions?: SessionPermissions
   readonly jobs?: JobRegistryFace
@@ -320,6 +321,7 @@ export function makeConnection(options: HarnessOptions = {}): ConnectionHarness 
     pairing,
     roster,
     modelEfforts,
+    ...(options.busyEnter === undefined ? {} : { busyEnter: options.busyEnter }),
     approvals,
     questions,
     ui: uiOf(options),

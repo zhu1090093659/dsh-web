@@ -162,6 +162,8 @@ export interface BridgeConnectionOptions {
   readonly usage: UsageService
   readonly permissions: SessionPermissions
   readonly modelEfforts: ModelEffortPreferences
+  /** Resolved at prompt time so the phone follows DSH's current busy-Enter setting. */
+  readonly busyEnter?: () => 'queue' | 'steer'
   readonly ownerPeer: GatewayPeer
   readonly now: () => number
   readonly clientTimeZone: () => string | undefined
@@ -1643,7 +1645,7 @@ export class BridgeConnection {
     const call = await this.#unary('session', 'prompt', {
       requestId,
       sessionId,
-      mode: 'queue',
+      mode: this.#options.busyEnter?.() ?? 'queue',
       content: [{ type: 'text', text }, ...attachments.parts],
       ...(timeZone === undefined || timeZone === '' ? {} : { clientTimeZone: timeZone }),
     })

@@ -272,6 +272,22 @@ describe('session methods over protocol v1', () => {
     expect(answerOf(harness, 11).r).toEqual({ accepted: true })
   })
 
+  it('user prompt reads the current busy-enter setting on every send', async () => {
+    // Given a paired bridge whose busy-enter setting can change between sends
+    let mode: 'queue' | 'steer' = 'queue'
+    const harness = makeConnection({ paired: true, busyEnter: () => mode })
+    harness.gateway.follow = call => new ControllableStream().attach(call.signal).iterable()
+
+    // When the user sends before and after switching the setting
+    await harness.connection.handleText(requestFrame(10, 'session.prompt', { sessionId: 's-1', text: 'first', requestId: 'r-1' }))
+    expect(harness.gateway.lastArgs('session', 'prompt')).toMatchObject({ request: { mode: 'queue' } })
+
+    mode = 'steer'
+    await harness.connection.handleText(requestFrame(11, 'session.prompt', { sessionId: 's-1', text: 'second', requestId: 'r-2' }))
+    // Then each prompt uses the mode current at its own send time
+    expect(harness.gateway.lastArgs('session', 'prompt')).toMatchObject({ request: { mode: 'steer' } })
+  })
+
   it('user repeating a prompt after a failed send is allowed to retry', async () => {
     // Given a host that fails the first prompt outright
     const harness = makeConnection({ paired: true })

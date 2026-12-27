@@ -925,7 +925,7 @@ function deepseekBaseUrl(settings: SettingsFace | undefined): string | undefined
 
 
 
-function settingsSection(settings: SettingsFace | undefined, ns: string): unknown {
+export function settingsSection(settings: SettingsFace | undefined, ns: string): unknown {
   if (settings === undefined) return undefined
   try {
     if (typeof settings.get === 'function') {

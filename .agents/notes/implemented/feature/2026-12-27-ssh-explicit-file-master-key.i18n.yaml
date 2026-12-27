@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-27-ssh-explicit-file-master-key.md: 2c9cd1059ae451bf8e204c5ccc5c4641e5b6cfa2
+2026-12-27-ssh-explicit-file-master-key.zh.md: 1842e2f6859d58dad639c0244fee9c52dee85cd9

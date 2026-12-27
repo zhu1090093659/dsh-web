@@ -51,8 +51,9 @@
 - `/api/dsh-ssh/*` 与终端 upgrade 优先采用宿主 `connection` 服务的准入判定（已认证 / trusted-host 反向代理），否则沿用严格的 loopback + 同源校验。远程访问必须配置宿主自己的 `--trusted-host`；转发头本身绝不构成放行依据，宿主拒绝或无法裁决时原回环围栏保持不变。
 - 远端会话宿主桥只在 `$DSH_HOME/dsh-ssh-host-turn.sock` 创建 0600 权限的 Unix 套接字，仅同一系统用户的本地进程可连接；它只把提示交给宿主自己的 SessionController，不监听网络，也不向网络暴露额外端口；Windows 宿主与未运行该桥的主机回退到 `sdk-preset` 运行，其 `$DSH_HOME/dsh-ssh-turns/` 下的暂存目录权限为 0700、文件为 0600，回合结束后保留 30 分钟、最长 24 小时自动清理。
 - 远程项目文件读取与保存（`GET/POST /api/dsh-ssh/projects/file`）以 `realpath` 校验目标并拒绝会话工作目录之外的路径，文本上限 1 MB；`GET /api/dsh-ssh/projects/git` 只在会话目录执行只读 git status/diff；`POST /api/dsh-ssh/projects/side` 只请求所属远端宿主桥 fork 一个侧边会话并返回会话 id。三条路由与其他远程项目路由共用同一 connection/回环围栏。
-- 密码、密钥口令与导入的私钥正文在写入 `~/.dsh/dsh-ssh.json` 前用 AES-256-GCM 加密。32 字节主密钥存放在操作系统钥匙串（Windows 凭据管理器、macOS 钥匙串或 Linux Secret Service），不进入配置文件或日志。文件权限仍为 0600、目录 0700。旧版明文存储在首次涉及凭据的读取时原子迁移；迁移或解密失败会中止该操作，既不继续使用明文，也不覆盖原文件。内联导入的私钥正文去掉首尾空白后必须以 `-----BEGIN ... PRIVATE KEY-----` 头起始。
-- 不含机密的清单读取（`ssh_list`、主机面板、`dshSsh.hosts.*`、受管密钥列表与集群目标筛选）只解析落盘的公开字段，不打开钥匙串、不解密凭据，也不迁移旧版存储，因此在没有 Secret Service 的 headless 宿主上仍可读取主机元数据。Linux 构建在凭据路径上仍强制使用 Secret Service，而不是重启后失效的内核 keyutils。钥匙串不可用或已锁定时，涉及凭据的读写会明确失败；已有密文时插件绝不生成替代主密钥。
+- 密码、密钥口令与导入的私钥正文在写入 `~/.dsh/dsh-ssh.json` 前用 AES-256-GCM 加密。默认将 32 字节主密钥存放在操作系统钥匙串（Windows 凭据管理器、macOS 钥匙串或 Linux Secret Service），不进入配置文件或日志。配置文件权限仍为 0600、目录 0700。旧版明文存储在首次涉及凭据的读取时原子迁移；迁移或解密失败会中止该操作，既不继续使用明文，也不覆盖原文件。内联导入的私钥正文去掉首尾空白后必须以 `-----BEGIN ... PRIVATE KEY-----` 头起始。
+- 没有系统钥匙串的 headless 宿主可在启动 DSH 宿主时显式设置 `DSH_SSH_MASTER_KEY_FALLBACK=file`。只有该精确取值才会把主密钥存入 `$DSH_HOME/dsh-ssh.master-key`，目录权限为 0700、文件权限为 0600，并通过临时文件原子 rename 写入。坏密钥内容与文件 IO 错误会报告文件后端错误。该模式依靠文件系统归属与宿主访问控制而非 OS 钥匙串保护根密钥，必须妥善保护 `$DSH_HOME` 与宿主上的同用户访问边界。
+- 不含机密的清单读取（`ssh_list`、主机面板、`dshSsh.hosts.*`、受管密钥列表与集群目标筛选）只解析落盘的公开字段，不打开钥匙串、不解密凭据，也不迁移旧版存储，因此在没有 Secret Service 的 headless 宿主上仍可读取主机元数据。未显式启用文件模式时，Linux 构建在凭据路径上强制使用 Secret Service，而不是重启后失效的内核 keyutils。钥匙串不可用或已锁定时，涉及凭据的读写会明确失败；钥匙串失败绝不自动改用文件存储，已有密文时插件也绝不生成替代主密钥。在系统钥匙串与文件模式之间切换不会迁移或改写既有密文，使用另一后端加密的凭据需要重新录入。
 - ssh-agent 认证仅保存 agent socket 路径（或 `pageant` 特殊值），不读取也不保存任何私钥材料。空的 agent 路径不是机密，任何时候都会提交：它表示自动检测（`SSH_AUTH_SOCK`，Windows 上再退到原生 OpenSSH 命名管道），因此把主机改成 SSH Agent 后即使路径留空也会生效。
 - Agent 转发是按主机选择性启用的能力，默认关闭。启用 `forwardAgent` 后，该主机上的每个 exec 与 PTY 会话都会向服务端请求 `auth-agent-req@openssh.com`，这意味着远端主机可以用你本机的密钥以这台机器的身份完成认证。只为你信任的主机启用，并记住这类主机上的每个会话都能使用被转发的 agent。本地端点（主机配置的 agent 路径、`SSH_AUTH_SOCK`、Windows 上的原生 OpenSSH 命名管道）解析不出来时连接直接失败，而不是什么都不转发；服务端拒绝该请求时，其错误原样呈现。
 - 隧道只监听 `127.0.0.1`。
@@ -141,7 +142,7 @@ pnpm --filter @linxin666/dsh-ssh build   # tsc 类型 + tsdown 双半区产物
 - Agent 工具的传输为宿主机器本地路径（与 ssh-skill 相同的语义）。
 - 多设备远程项目聚合要求远端主机具备 POSIX `/bin/sh` 与可用的 `node` 运行时（位于 `PATH` 或 nvm/fnm/volta/Homebrew 常见路径），并读取 JSONL 会话日志（`session.v*.jsonl` / `.jsonl.zstd`）；暂不支持仅启用 SQLite 会话存储（`sessions.sqlite`）的远端或 Windows OpenSSH 主机。
 - 远程会话的重命名、分叉、标为未读/已读与运行中阅读确认要求目标远端机器也安装支持 `session-action` / `list-reading` 操作码的 `dsh-ssh` 版本并重启其 DSH 宿主（运行中的宿主桥才挂载新操作码）；旧版远端桥会返回明确的不支持错误而不会误改本机镜像会话。仅当远端宿主桥套接字不可达（快照已标记 `hostTurnAvailable === false` 或实际请求报 `ssh/host-turn-unavailable`，例如远端宿主未运行时）时，置顶/取消置顶/归档/取消归档才回退到远端 `$DSH_HOME/storages/workspace.json` 对应数组的 0600 原子更新；桥可达但返回业务错误（如 `workspace/session-active`）时绝不走离线写绕过保护。未读状态存于远端 `sessionStatus` 内存服务、随项目同步刷新，本插件不把未读记录落盘到聚合配置。
-- 在没有可用系统钥匙串的宿主上，清单读取仍然可用。需要保留或加密凭据材料的写入仍要求钥匙串；不含凭据的写入可以成功，但该状态下插件不会改写旧版明文存储。
+- 在没有可用系统钥匙串且未显式启用文件模式的宿主上，清单读取仍然可用。需要保留或加密凭据材料的写入仍会失败关闭；不含凭据的写入可以成功，但该状态下插件不会改写旧版明文存储。切换主密钥后端后，需要重新录入由原后端加密的凭据。
 - 远程 Hero 的 CLI Harness 会话目前仅支持文本输入（携带图片附件时拒绝发送并保留草稿），不做协议级会话恢复（CLI 进程被回收或重开后不携带既往对话上下文，本机历史日志保留）；远端为 Windows OpenSSH 时不支持（SSH Harness 会话依赖 POSIX `sh` 脚本与进程组信号）。
 
 ## 数据遥测

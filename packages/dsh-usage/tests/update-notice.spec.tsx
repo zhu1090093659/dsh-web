@@ -443,6 +443,7 @@ describe('UsageUpdateDialog apply and restart lifecycle', () => {
     const onReload = vi.fn()
     let restartPostCount = 0
     let restartPosted = false
+    let pollsAfterRestart = 0
     installFetch(async (url, init) => {
       if (url === 'api/dsh-usage/update/notes') return jsonResponse(notesBody())
       if (url === 'api/dsh-usage/update/apply' && init?.method === 'POST') {
@@ -456,7 +457,10 @@ describe('UsageUpdateDialog apply and restart lifecycle', () => {
       }
       if (url === 'api/plugin-manager/restart') return jsonResponse({ restart: { mode: 'systemd', unit: 'dsh-web.service' } })
       if (url === 'api/dsh-usage/update') {
-        if (restartPosted) return jsonResponse(updateBody({ latest: null, targetVersion: null, current: '0.4.38' }))
+        if (restartPosted) {
+          pollsAfterRestart += 1
+          return jsonResponse(updateBody({ latest: null, targetVersion: null, current: pollsAfterRestart >= 2 ? '0.4.38' : '0.4.35' }))
+        }
         return jsonResponse(updateBody())
       }
       return jsonResponse({ ok: true })
@@ -472,11 +476,15 @@ describe('UsageUpdateDialog apply and restart lifecycle', () => {
     expect(screen.getByText(/dsh-web\.service/).textContent).toContain('dsh-web.service')
     expect(restartPostCount).toBe(0)
     expect(onReload).toHaveBeenCalledTimes(0)
-    // Then clicking confirm posts once and reloads after the host answers 200 again
+    // Then clicking confirm posts once and does not reload while the old version still answers 200
     fireEvent.click(confirm)
     await flushAsync()
     expect(restartPostCount).toBe(1)
     expect(onReload).toHaveBeenCalledTimes(0)
+    await act(async () => { await vi.advanceTimersByTimeAsync(USAGE_UPDATE_RESTART_POLL_MS) })
+    await flushAsync()
+    expect(onReload).toHaveBeenCalledTimes(0)
+    // When the restarted host reports the target version on the next poll, reload fires once
     await act(async () => { await vi.advanceTimersByTimeAsync(USAGE_UPDATE_RESTART_POLL_MS) })
     await flushAsync()
     expect(onReload.mock.calls).toHaveLength(1)
@@ -573,13 +581,13 @@ describe('UsageUpdateDialog apply and restart lifecycle', () => {
     expect(onReload.mock.calls).toHaveLength(1)
   })
 
-  it('user gets timeout error when apply polling never completes within eight minutes', async () => {
+  it('user keeps polling a server-running update past eight minutes without local failure or retry', async () => {
     // Given a job that stays running forever
     document.documentElement.lang = 'zh'
     vi.useFakeTimers()
     vi.setSystemTime(1_000_000)
     const onReload = vi.fn()
-    installFetch(async (url, init) => {
+    const { calls } = installFetch(async (url, init) => {
       if (url === 'api/dsh-usage/update/notes') return jsonResponse(notesBody())
       if (url === 'api/dsh-usage/update/apply' && init?.method === 'POST') {
         return jsonResponse({ job: { id: 'job-slow', phase: 'running', target: TARGET, targetVersion: '0.4.38' } })
@@ -596,13 +604,16 @@ describe('UsageUpdateDialog apply and restart lifecycle', () => {
     await flushAsync()
     fireEvent.click(document.querySelector('[data-update-action="apply"]')!)
     await flushAsync()
-    // When eight minutes pass without a terminal state
-    // Then polling stops with a timeout alert and never reloads
-    await act(async () => { await vi.advanceTimersByTimeAsync(8 * 60 * 1000 + 1000) })
+    // When more than eight minutes pass while the server still reports running
+    // Then polling continues without inventing a local error or triggering another apply POST
+    const pollsBefore = calls.filter(c => c.url.startsWith('api/dsh-usage/update/apply?id=')).length
+    await act(async () => { await vi.advanceTimersByTimeAsync(8 * 60 * 1000 + 10_000) })
     await flushAsync()
-    expect(document.querySelector('[data-update-error="apply"]')?.textContent).toContain('超时')
+    const pollsAfter = calls.filter(c => c.url.startsWith('api/dsh-usage/update/apply?id=')).length
+    expect(pollsAfter - pollsBefore).toBeGreaterThan(400)
+    expect(document.querySelector('[data-update-error="apply"]')).toBeNull()
+    expect(document.querySelector('[data-update-action="apply"]')?.textContent).toBe('正在更新…')
     expect(onReload).toHaveBeenCalledTimes(0)
-    expect(vi.getTimerCount()).toBeGreaterThanOrEqual(0)
   })
 
   it('user sees running and pending-restart banners with recovery views even when latest is null', async () => {
@@ -774,42 +785,156 @@ describe('UsageUpdateDialog apply and restart lifecycle', () => {
     expect(footer!.contains(document.querySelector('[data-update-action="apply"]'))).toBe(true)
   })
 
-  it('user gets an explicit retryable error after more than fifteen consecutive 404 job polls', async () => {
-    // Given a job whose status endpoint returns 404 continuously
+  it('user keeps an HMR-remounting job running through prolonged 404s and completes once routes return', async () => {
+    // Given a running job whose status route disappears during self-update HMR remount
     document.documentElement.lang = 'zh'
     vi.useFakeTimers()
     const onReload = vi.fn()
     let postCount = 0
+    let routeBack = false
     installFetch(async (url, init) => {
       if (url === 'api/dsh-usage/update/notes') return jsonResponse(notesBody())
       if (url === 'api/dsh-usage/update/apply' && init?.method === 'POST') {
         postCount += 1
-        return jsonResponse({ job: { id: 'job-recovered', phase: 'done', target: TARGET, targetVersion: '0.4.38' } })
+        return jsonResponse({ job: { id: 'job-hmr-404', phase: 'running', target: TARGET, targetVersion: '0.4.38' } })
       }
-      if (url.includes('id=job-recovered')) return jsonResponse({ job: { id: 'job-recovered', phase: 'done', target: TARGET, targetVersion: '0.4.38' } })
-      if (url.startsWith('api/dsh-usage/update/apply?id=')) return jsonResponse({ ok: false, error: 'unknown job' }, 404)
-      if (url === 'api/dsh-usage/update/apply') return jsonResponse({ job: { id: 'job-missing', phase: 'running', target: TARGET, targetVersion: '0.4.38' } })
+      if (url.startsWith('api/dsh-usage/update/apply?id=')) {
+        if (!routeBack) return jsonResponse({ ok: false, error: 'unknown job' }, 404)
+        return jsonResponse({ job: { id: 'job-hmr-404', phase: 'done', target: TARGET, targetVersion: '0.4.38' } })
+      }
+      if (url === 'api/dsh-usage/update/apply') return jsonResponse({ job: { id: 'job-hmr-404', phase: 'running', target: TARGET, targetVersion: '0.4.38' } })
       return jsonResponse(updateBody())
     })
     render(<UsageUpdateNotice onReload={onReload} />)
     await flushAsync()
     fireEvent.click(screen.getByRole('button', { name: '查看更新说明并更新 dsh-web v0.4.38' }))
     await flushAsync()
-    // When fifteen polls return 404
-    await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
-    // Then job is still shown running without a terminal error or reload
+    // When twenty polls return 404 during the HMR window
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000) })
+    await flushAsync()
+    // Then job stays running without a false terminal error, extra POST, or reload
     expect(document.querySelector('[data-update-error="apply"]')).toBeNull()
     expect(document.querySelector('[data-update-action="apply"]')?.textContent).toBe('正在更新…')
     expect(onReload).toHaveBeenCalledTimes(0)
+    expect(postCount).toBe(0)
 
-    // When the sixteenth consecutive 404 arrives
+    // When the route remounts and reports done
+    routeBack = true
     await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
     await flushAsync()
-    // Then explicit not-found error and retry action render, and retry succeeds
-    expect(document.querySelector('[data-update-error="apply"]')?.textContent).toContain('未找到')
-    fireEvent.click(screen.getByRole('button', { name: '重试' }))
-    await flushAsync()
-    expect(postCount).toBe(1)
+    // Then completion reloads once without requiring a manual retry click
     expect(onReload.mock.calls).toHaveLength(1)
+    expect(postCount).toBe(0)
+  })
+})
+
+describe('UsageUpdateDialog release hardening recovery contracts', () => {
+  it('user does not resume a non-restart done job on mount even when targetVersion equals latest', async () => {
+    // Given server returns a terminal non-restart done job from unparameterized GET /apply
+    document.documentElement.lang = 'zh'
+    vi.useFakeTimers()
+    const onReload = vi.fn()
+    let restartGets = 0
+    installFetch(async (url) => {
+      if (url === 'api/dsh-usage/update/notes') return jsonResponse(notesBody())
+      if (url === 'api/dsh-usage/update/apply') return jsonResponse({ job: { id: 'job-already-done', phase: 'done', target: TARGET, targetVersion: '0.4.38', restartRequired: false } })
+      if (url === 'api/plugin-manager/restart') { restartGets += 1; return jsonResponse({ restart: { mode: 'manual' } }) }
+      return jsonResponse(updateBody())
+    })
+    render(<UsageUpdateNotice onReload={onReload} />)
+    await flushAsync()
+    // When user opens dialog and advances timers
+    fireEvent.click(screen.getByRole('button', { name: '查看更新说明并更新 dsh-web v0.4.38' }))
+    await flushAsync()
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    await flushAsync()
+    // Then fresh update UI stays interactive without restart page or ghost reload
+    expect(document.querySelector('[data-restart-mode]')).toBeNull()
+    expect(document.querySelector('[data-update-error="apply"]')).toBeNull()
+    expect(document.querySelector('[data-update-action="apply"]')?.textContent).toBe('立即更新')
+    expect(restartGets).toBe(0)
+    expect(onReload).toHaveBeenCalledTimes(0)
+  })
+
+  it('user sees manual instructions without polling or reload when restart POST reports mode manual', async () => {
+    // Given a systemd plan whose POST degrades to manual mode in 202 response
+    document.documentElement.lang = 'zh'
+    vi.useFakeTimers()
+    const onReload = vi.fn()
+    let restartPosts = 0
+    installFetch(async (url, init) => {
+      if (url === 'api/dsh-usage/update/notes') return jsonResponse(notesBody())
+      if (url === 'api/dsh-usage/update/apply' && init?.method === 'POST') return jsonResponse({ job: { id: 'job-manual-degrade', phase: 'done', target: TARGET, targetVersion: '0.4.38', restartRequired: true } })
+      if (url === 'api/dsh-usage/update/apply') return jsonResponse({ job: null })
+      if (url === 'api/plugin-manager/restart' && init?.method === 'POST') { restartPosts += 1; return jsonResponse({ restart: { mode: 'manual' } }, 202) }
+      if (url === 'api/plugin-manager/restart') return jsonResponse({ restart: { mode: 'systemd', unit: 'dsh-web.service' } })
+      return jsonResponse(updateBody())
+    })
+    render(<UsageUpdateNotice onReload={onReload} />)
+    await flushAsync()
+    fireEvent.click(screen.getByRole('button', { name: '查看更新说明并更新 dsh-web v0.4.38' }))
+    await flushAsync()
+    fireEvent.click(document.querySelector('[data-update-action="apply"]')!)
+    await flushAsync()
+    // When confirm restart is clicked and timers advance several minutes
+    fireEvent.click(screen.getByRole('button', { name: '重启并生效' }))
+    await flushAsync()
+    await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60_000) })
+    await flushAsync()
+    // Then manual guidance renders and no reloading or further restart POST happens
+    expect(document.querySelector('[data-restart-mode="manual"]')?.getAttribute('data-restart-mode')).toBe('manual')
+    expect(document.querySelector('[data-update-state="restarting"]')).toBeNull()
+    expect(restartPosts).toBe(1)
+    expect(onReload).toHaveBeenCalledTimes(0)
+  })
+
+  it('user sees bounded timeout error and retryable plan when restart polling never reaches target version', async () => {
+    // Given a restart POST accepted but host keeps answering with the old running version
+    document.documentElement.lang = 'zh'
+    vi.useFakeTimers()
+    const onReload = vi.fn()
+    installFetch(async (url, init) => {
+      if (url === 'api/dsh-usage/update/notes') return jsonResponse(notesBody())
+      if (url === 'api/dsh-usage/update/apply' && init?.method === 'POST') return jsonResponse({ job: { id: 'job-restart-stuck', phase: 'done', target: TARGET, targetVersion: '0.4.38', restartRequired: true } })
+      if (url === 'api/dsh-usage/update/apply') return jsonResponse({ job: null })
+      if (url === 'api/plugin-manager/restart' && init?.method === 'POST') return jsonResponse({ restart: { mode: 'systemd' } }, 202)
+      if (url === 'api/plugin-manager/restart') return jsonResponse({ restart: { mode: 'systemd', unit: 'dsh-web.service' } })
+      return jsonResponse(updateBody({ current: '0.4.35' }))
+    })
+    render(<UsageUpdateNotice onReload={onReload} />)
+    await flushAsync()
+    fireEvent.click(screen.getByRole('button', { name: '查看更新说明并更新 dsh-web v0.4.38' }))
+    await flushAsync()
+    fireEvent.click(document.querySelector('[data-update-action="apply"]')!)
+    await flushAsync()
+    // When confirm clicked and more than three minutes pass without version change
+    fireEvent.click(screen.getByRole('button', { name: '重启并生效' }))
+    await flushAsync()
+    await act(async () => { await vi.advanceTimersByTimeAsync(3 * 60_000 + USAGE_UPDATE_RESTART_POLL_MS * 2) })
+    await flushAsync()
+    // Then restarting spinner ends, error alert shows timeout, and actionable buttons return without reloading
+    expect(document.querySelector('[data-update-state="restarting"]')).toBeNull()
+    expect(document.querySelector('[data-update-dialog="true"] [role="alert"]')?.textContent).toContain('超时')
+    expect(screen.getByRole('button', { name: '重启并生效' }).getAttribute('data-update-action')).toBe('restart')
+    expect(onReload).toHaveBeenCalledTimes(0)
+  })
+
+  it('user sees runner job warning surfaced through banner parsing into dialog', async () => {
+    // Given banner payload carries an active running job with a warning string
+    document.documentElement.lang = 'zh'
+    installFetch(async (url) => {
+      if (url === 'api/dsh-usage/update/notes') return jsonResponse(notesBody())
+      if (url === 'api/dsh-usage/update/apply') return jsonResponse({ job: { id: 'job-warning', phase: 'running', target: TARGET, targetVersion: '0.4.38', warning: 'bundle 顺序未能恢复，请重启后检查' } })
+      return jsonResponse(updateBody({ job: { id: 'job-warning', phase: 'running', target: TARGET, targetVersion: '0.4.38', warning: 'bundle 顺序未能恢复，请重启后检查' } }))
+    })
+    render(<UsageUpdateNotice />)
+    await flushAsync()
+    // When user opens the dialog from running banner
+    const trigger = document.querySelector('button[data-update-state="running"]')
+    expect(trigger?.getAttribute('data-update-state')).toBe('running')
+    fireEvent.click(trigger!)
+    await flushAsync()
+    // Then warning renders in dialog status area
+    expect(document.querySelector('[data-update-warning="true"]')?.textContent).toContain('bundle 顺序未能恢复')
   })
 })

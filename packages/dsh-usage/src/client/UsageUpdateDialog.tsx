@@ -12,6 +12,7 @@ export const USAGE_UPDATE_RELOADED_JOB_KEY = 'dsh-usage.update.reloadedJob'
 export const USAGE_UPDATE_POLL_NOT_FOUND_LIMIT = 15
 const NOTES_FETCH_TIMEOUT_MS = 30_000
 const APPLY_POST_TIMEOUT_MS = 60_000
+const RESTART_CONFIRM_TIMEOUT_MS = 3 * 60_000
 
 let fallbackReloadedJobId: string | null = null
 
@@ -135,8 +136,6 @@ export function UsageUpdateDialog(props: UsageUpdateDialogProps): ReactNode {
   const reloadOnceRef = useRef(false)
   const applyLockRef = useRef(false)
   const restartLockRef = useRef(false)
-  const jobDeadlineRef = useRef<number | null>(props.initialJob?.phase === 'running' ? Date.now() + USAGE_UPDATE_APPLY_TIMEOUT_MS : null)
-  const notFoundCountRef = useRef(0)
   const doneHandledRef = useRef<string | null>(null)
   const planRequestedForRef = useRef<string | null>(null)
 
@@ -246,14 +245,9 @@ export function UsageUpdateDialog(props: UsageUpdateDialogProps): ReactNode {
         const candidate = body.job
         if (candidate.id === '') return
         const resumable = candidate.phase === 'running'
-          || (candidate.phase === 'done' && (candidate.restartRequired === true || candidate.targetVersion === latest))
+          || (candidate.phase === 'done' && candidate.restartRequired === true)
         if (!resumable) return
-        setJob(prev => {
-          if (prev !== null) return prev
-          if (candidate.phase === 'running') jobDeadlineRef.current = Date.now() + USAGE_UPDATE_APPLY_TIMEOUT_MS
-          notFoundCountRef.current = 0
-          return candidate
-        })
+        setJob(prev => prev !== null ? prev : candidate)
       } catch {
       }
     })()
@@ -267,30 +261,13 @@ export function UsageUpdateDialog(props: UsageUpdateDialogProps): ReactNode {
     if (runningJobId === null) return
     let stopped = false
     let inFlight = false
-    notFoundCountRef.current = 0
     const timer = window.setInterval(() => {
-      if (jobDeadlineRef.current !== null && Date.now() >= jobDeadlineRef.current) {
-        stopped = true
-        window.clearInterval(timer)
-        setJob(prev => prev !== null && prev.phase === 'running' ? { ...prev, phase: 'error', error: t('usage.update.applyTimeout') } : prev)
-        return
-      }
-      if (inFlight) return
+      if (stopped || inFlight) return
       inFlight = true
       void (async () => {
         try {
           const response = await fetch(`api/dsh-usage/update/apply?id=${encodeURIComponent(runningJobId)}`, { cache: 'no-store' })
-          if (response.status === 404) {
-            notFoundCountRef.current += 1
-            if (!stopped && notFoundCountRef.current > USAGE_UPDATE_POLL_NOT_FOUND_LIMIT) {
-              stopped = true
-              window.clearInterval(timer)
-              setJob(prev => prev !== null && prev.phase === 'running' ? { ...prev, phase: 'error', error: t('usage.update.jobNotFound') } : prev)
-            }
-            return
-          }
           if (!response.ok) return
-          notFoundCountRef.current = 0
           const body = await response.json() as { job?: UsageApplyJob | null }
           if (stopped || body === null || body.job === undefined || body.job === null) return
           if (body.job.id !== runningJobId) return
@@ -349,15 +326,32 @@ export function UsageUpdateDialog(props: UsageUpdateDialogProps): ReactNode {
   }, [isRestartDone, job])
 
   const isRestarting = restartView.status === 'restarting'
+  const activeTargetVersion = job?.targetVersion
   useEffect(() => {
     if (!isRestarting) return
     let stopped = false
+    let inFlight = false
+    const deadline = Date.now() + RESTART_CONFIRM_TIMEOUT_MS
     const timer = window.setInterval(() => {
-      if (stopped) return
+      if (stopped || inFlight) return
+      if (Date.now() >= deadline) {
+        stopped = true
+        window.clearInterval(timer)
+        restartLockRef.current = false
+        setRestartView(prev => prev.status === 'restarting'
+          ? { status: 'plan', plan: prev.plan ?? { mode: 'manual' }, error: t('usage.update.restartError', { error: t('usage.update.applyTimeout') }) }
+          : prev)
+        return
+      }
+      inFlight = true
       void (async () => {
         try {
           const response = await fetch('api/dsh-usage/update', { cache: 'no-store' })
-          if (!stopped && response.ok) {
+          if (stopped || !response.ok) return
+          const body: unknown = await response.json().catch(() => undefined)
+          if (stopped) return
+          const runningCurrent = body !== null && typeof body === 'object' && typeof (body as { current?: unknown }).current === 'string' ? (body as { current: string }).current : undefined
+          if (activeTargetVersion !== undefined && runningCurrent === activeTargetVersion) {
             stopped = true
             window.clearInterval(timer)
             if (!reloadOnceRef.current) {
@@ -367,6 +361,8 @@ export function UsageUpdateDialog(props: UsageUpdateDialogProps): ReactNode {
             }
           }
         } catch {
+        } finally {
+          inFlight = false
         }
       })()
     }, USAGE_UPDATE_RESTART_POLL_MS)
@@ -374,14 +370,12 @@ export function UsageUpdateDialog(props: UsageUpdateDialogProps): ReactNode {
       stopped = true
       window.clearInterval(timer)
     }
-  }, [isRestarting])
+  }, [isRestarting, activeTargetVersion])
 
   const startApply = async (): Promise<void> => {
     if (applyLockRef.current || (job !== null && job.phase === 'running')) return
     applyLockRef.current = true
-    notFoundCountRef.current = 0
     doneHandledRef.current = null
-    jobDeadlineRef.current = Date.now() + USAGE_UPDATE_APPLY_TIMEOUT_MS
     const applyTarget = live.target ?? props.target ?? ''
     const applyVersion = job?.targetVersion ?? latest
     setJob({ id: '', phase: 'running', target: applyTarget, targetVersion: applyVersion })
@@ -410,15 +404,25 @@ export function UsageUpdateDialog(props: UsageUpdateDialogProps): ReactNode {
     if (restartLockRef.current || restartView.status !== 'plan' || restartView.plan.mode === 'manual') return
     restartLockRef.current = true
     const plan = restartView.plan
-    setRestartView({ status: 'restarting', plan })
+    setRestartView({ status: 'loading' })
     try {
       const response = await fetch('api/plugin-manager/restart', { method: 'POST', cache: 'no-store' })
+      const body: unknown = await response.json().catch(() => undefined)
       if (!response.ok) {
-        const body = await response.json().catch(() => ({})) as { error?: unknown }
-        const detail = typeof body.error === 'string' && body.error !== '' ? body.error : `HTTP ${String(response.status)}`
+        const detail = body !== null && typeof body === 'object' && typeof (body as { error?: unknown }).error === 'string'
+          ? (body as { error: string }).error
+          : `HTTP ${String(response.status)}`
         restartLockRef.current = false
         setRestartView({ status: 'plan', plan, error: t('usage.update.restartError', { error: detail }) })
+        return
       }
+      const returnedPlan = parseRestartPlan(body)
+      if ((returnedPlan?.mode ?? plan.mode) === 'manual') {
+        restartLockRef.current = false
+        setRestartView({ status: 'plan', plan: { mode: 'manual' } })
+        return
+      }
+      setRestartView({ status: 'restarting', plan: returnedPlan ?? plan })
     } catch (error) {
       restartLockRef.current = false
       setRestartView({ status: 'plan', plan, error: t('usage.update.restartError', { error: error instanceof Error ? error.message : String(error) }) })
@@ -609,6 +613,9 @@ export function UsageUpdateDialog(props: UsageUpdateDialogProps): ReactNode {
                 <div role="alert" className={styles.updateError} data-update-error="apply">{job.error ?? ''}</div>
               )}
             </div>
+          )}
+          {job?.warning !== undefined && job.warning !== '' && (
+            <p className={styles.updateMeta} role="status" data-update-warning="true">{job.warning}</p>
           )}
           <div className={styles.updateFooterActions}>
           {isRestartDone

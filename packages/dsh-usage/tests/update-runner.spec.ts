@@ -1,13 +1,13 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
-import { UsagePrefetcher, UsageUpdateCoordinator, type CommandRunner, type NativePluginManagerLike } from '../src/host/update-service.ts'
+import { UsagePrefetcher, UsageUpdateCoordinator, resolvePnpmInvocation, type CommandRunner, type NativePluginManagerLike } from '../src/host/update-service.ts'
 import { UsageUpdateRunner, type UsageApplyJob } from '../src/host/update-runner.ts'
-import { USAGE_API_PREFIX, makeUsageApplyRoute } from '../src/host/routes.ts'
+import { USAGE_API_PREFIX, makeUsageApplyRoute, makeUsageUpdateRoute } from '../src/host/routes.ts'
 import { isLoopbackRequest } from '../src/host/loopback.ts'
 
 const TARGET = '@linxin666/dsh-web-all'
@@ -592,23 +592,50 @@ describe('UsageUpdateRunner native updateBundle path', () => {
     expect(settled.job?.phase).toBe('done')
     expect(updateBundleCalls).toBe(1)
 
-    // And when a running job times out without landing on disk, it becomes error unless disk already landed
+    // And a live loop never times out into a retryable error while its updateBundle promise is still pending
     let clockNow = 5_000_000
+    let releaseLive: (() => void) | undefined
+    const liveGate = new Promise<void>(resolve => { releaseLive = resolve })
+    let liveCalls = 0
+    const liveProfile = makeProfileDir()
     const timeoutRunner = new UsageUpdateRunner({
-      getManager: () => ({ updateBundle: () => new Promise(() => {}) }),
-      profileDir: makeProfileDir(),
-      stateFile: join(profileDir, '.dsh-usage-state', 'timeout-job.json'),
+      getManager: () => ({ updateBundle: async () => { liveCalls += 1; await liveGate; return { step: 'install', result: { application: 'failed', error: { code: 'TEST_STOP', diagnostic: 'stopped' } } } } }),
+      profileDir: liveProfile,
+      stateFile: join(liveProfile, '.dsh-usage-state', 'live-timeout-job.json'),
+      now: () => clockNow,
+      sleep: async () => {},
+      timeoutMs: 480_000,
+      readFamilyVersion: () => '0.4.36',
+      idFactory: () => 'job-live-timeout',
+    })
+    const tJob = await timeoutRunner.start({ target: TARGET, targetVersion: '0.4.37' })
+    clockNow += 480_001
+    const stillLive = await timeoutRunner.get(tJob.job!.id)
+    const repeatSame = await timeoutRunner.start({ target: TARGET, targetVersion: '0.4.37' })
+    const conflict = await timeoutRunner.start({ target: TARGET, targetVersion: '0.4.38' })
+    expect(stillLive.job?.phase).toBe('running')
+    expect(repeatSame.job?.id).toBe(tJob.job?.id)
+    expect(conflict.status).toBe(409)
+    expect(liveCalls).toBe(1)
+    releaseLive!()
+    await flushMicrotasks()
+    expect((await timeoutRunner.get(tJob.job!.id)).job?.phase).toBe('error')
+
+    // And an orphaned running record without a live loop in this process still times out with explicit error
+    const orphanDir = makeProfileDir()
+    const orphanState = join(orphanDir, '.dsh-usage-state', 'stale-timeout.json')
+    writeJsonFile(orphanState, { id: 'job-stale-timeout', phase: 'running', target: TARGET, targetVersion: '0.4.37', startedAt: clockNow - 500_000, updatedAt: clockNow - 500_000, ownerPid: process.pid, profileDir: orphanDir })
+    const orphanRunner = new UsageUpdateRunner({
+      getManager: () => ({ updateBundle: async () => ({}) }),
+      profileDir: orphanDir,
+      stateFile: orphanState,
       now: () => clockNow,
       timeoutMs: 480_000,
       readFamilyVersion: () => '0.4.36',
     })
-    const timeoutProfile = (timeoutRunner as unknown as { profileDir: () => string }).profileDir()
-    setDiskInstalledVersion(timeoutProfile, TARGET, '0.4.36')
-    const tJob = await timeoutRunner.start({ target: TARGET, targetVersion: '0.4.37' })
-    clockNow += 480_001
-    const timedOut = await timeoutRunner.get(tJob.job!.id)
-    expect(timedOut.job?.phase).toBe('error')
-    expect(timedOut.job?.error).toContain('超时')
+    const orphanTimedOut = await orphanRunner.get('job-stale-timeout')
+    expect(orphanTimedOut.job?.phase).toBe('error')
+    expect(orphanTimedOut.job?.error).toContain('超时')
   })
 
   it('operator keeps job running when readInstalledVersion already returns target while updateBundle later resolves restart-required', async () => {
@@ -910,5 +937,281 @@ describe('UsageUpdateRunner disk settle window', () => {
     expect(result.job?.phase).toBe('done')
     expect(result.job?.landed).toBe('0.4.37')
     expect(result.job?.error).toBeUndefined()
+  })
+})
+
+describe('UsageUpdateRunner release hardening contracts', () => {
+  it('operator retires pending restart on unparameterized recovery once running version catches up and starts next version cleanly', async () => {
+    // Given a completed restart-required job whose running module still lags on 0.4.36
+    const profileDir = makeProfileDir()
+    let runningVersion = '0.4.36'
+    const harness = makeRunnerHarness(profileDir, {
+      manager: {},
+      readFamilyVersion: () => runningVersion,
+      updateBundleImpl: async (name, version) => {
+        setDiskInstalledVersion(profileDir, name, version)
+        return { from: '0.4.36', to: version, step: 'install', result: { application: 'applied' } }
+      },
+    })
+    // When recovering before restart, after restart and through a subsequent update to 0.4.39
+    const first = await harness.runner.start({ target: TARGET, targetVersion: '0.4.38' })
+    await flushMicrotasks()
+    const during = await harness.runner.get(undefined)
+    runningVersion = '0.4.38'
+    const afterRestart = await harness.runner.get(undefined)
+    const summaryAfterRestart = await harness.runner.getActiveSummary()
+    const explicit = await harness.runner.get(first.job!.id)
+    const second = await harness.runner.start({ target: TARGET, targetVersion: '0.4.39' })
+    await flushMicrotasks()
+    const secondDone = await harness.runner.get(second.job!.id)
+    // Then pre-restart recovery shows restart, post-restart hides it without rewriting history and next update completes
+    expect(during.job?.id).toBe(first.job?.id)
+    expect(during.job?.restartRequired).toBe(true)
+    expect(afterRestart).toEqual({ status: 200, job: null })
+    expect(summaryAfterRestart).toBeNull()
+    expect(explicit.job?.phase).toBe('done')
+    expect(explicit.job?.restartRequired).toBe(true)
+    expect(second.job?.id).not.toBe(first.job?.id)
+    expect(secondDone.job?.phase).toBe('done')
+  })
+
+  it('operator never inserts a dependency-less target into bundles when install and restore both fail and prints an official recovery command', async () => {
+    // Given an updateBundle that removes dependency, bundle selection and node_modules then fails both install and restore
+    const profileDir = makeProfileDir()
+    const pkgFile = join(profileDir, 'package.json')
+    const harness = makeRunnerHarness(profileDir, {
+      manager: {},
+      updateBundleImpl: async (_name, version) => {
+        const pkg = JSON.parse(readFileSync(pkgFile, 'utf8'))
+        delete pkg.dependencies[TARGET]
+        pkg.dsh.profile.bundles = pkg.dsh.profile.bundles.filter((b: string) => b !== TARGET)
+        writeJsonFile(pkgFile, pkg)
+        rmSync(join(profileDir, 'node_modules', ...TARGET.split('/')), { recursive: true, force: true })
+        return {
+          from: '0.4.36', to: version, step: 'install',
+          result: { application: 'failed', error: { code: 'ERR_PNPM_FETCH', diagnostic: 'offline install' } },
+          restore: { application: 'failed', error: { code: 'ERR_PNPM_FETCH', diagnostic: 'offline restore' } },
+        }
+      },
+    })
+    // When the failed job finishes
+    const started = await harness.runner.start({ target: TARGET, targetVersion: '0.4.38' })
+    await flushMicrotasks()
+    const result = (await harness.runner.get(started.job!.id)).job
+    // Then bundles never regains an uninstalled target and error carries an executable official CLI recovery command
+    const after = JSON.parse(readFileSync(pkgFile, 'utf8'))
+    expect(result?.phase).toBe('error')
+    expect(after.dependencies[TARGET]).toBeUndefined()
+    expect(after.dsh.profile.bundles).toEqual(['@deepseek-ai/dsh-base', '@linxin666/dsh-other'])
+    expect(result?.error).toContain(`dsh plugin --profile profile add ${TARGET}@0.4.36 --registry=https://registry.npmjs.org`)
+    expect(readdirSync(profileDir).filter(n => n.includes('.usage-update-') && n.endsWith('.tmp'))).toEqual([])
+  })
+
+  it('operator preserves BOM-free parsing, original file mode and backup when restoring a shuffled bundle index', async () => {
+    // Given a profile package.json with UTF-8 BOM and mode 0644 that still carries BOM after a foreign writer lands bundles
+    const profileDir = makeProfileDir()
+    const pkgFile = join(profileDir, 'package.json')
+    const original = JSON.parse(readFileSync(pkgFile, 'utf8'))
+    writeFileSync(pkgFile, '\uFEFF' + JSON.stringify(original, null, 2) + '\n', { mode: 0o644 })
+    chmodSync(pkgFile, 0o644)
+    const harness = makeRunnerHarness(profileDir, {
+      manager: {},
+      readFamilyVersion: () => '0.4.36',
+      updateBundleImpl: async (name, version) => {
+        writeJsonFile(join(profileDir, 'node_modules', ...name.split('/'), 'package.json'), { name, version })
+        const pkg = JSON.parse(readFileSync(pkgFile, 'utf8').replace(/^\uFEFF/, ''))
+        pkg.dependencies[name] = version
+        pkg.dsh.profile.bundles = ['@deepseek-ai/dsh-base', '@linxin666/dsh-other', TARGET]
+        writeFileSync(pkgFile, '\uFEFF' + JSON.stringify(pkg, null, 2) + '\n', 'utf8')
+        return { from: '0.4.36', to: version, step: 'install', result: { application: 'applied' } }
+      },
+    })
+    // When update lands and runner restores original bundle position from BOM manifest
+    const started = await harness.runner.start({ target: TARGET, targetVersion: '0.4.37' })
+    await flushMicrotasks()
+    const result = (await harness.runner.get(started.job!.id)).job
+    const after = JSON.parse(readFileSync(pkgFile, 'utf8'))
+    // Then restored order matches original list, backup exists and original file mode survives
+    expect(result?.phase).toBe('done')
+    expect(after.dsh.profile.bundles).toEqual(original.dsh.profile.bundles)
+    expect(existsSync(`${pkgFile}.bak-usage-update`)).toBe(true)
+    if (process.platform !== 'win32') expect(statSync(pkgFile).mode & 0o777).toBe(0o644)
+  })
+
+  it('operator waits before retrying a real remove-time bundle-in-use refusal and restores selection or reports warning', async () => {
+    // Given two bundle-in-use refusals that each deselect the bundle after keeping its dependency
+    const profileDir = makeProfileDir()
+    const pkgFile = join(profileDir, 'package.json')
+    const sleeps: number[] = []
+    const enabledCalls: Array<Array<[string, boolean]>> = []
+    let callsToLastRun: Array<[string, boolean]> = []
+    const makeManager = (sink: Array<[string, boolean]>, failSet: boolean): NativePluginManagerLike => ({
+      updateBundle: async (_name: string, version: string) => {
+        const pkg = JSON.parse(readFileSync(pkgFile, 'utf8'))
+        pkg.dsh.profile.bundles = pkg.dsh.profile.bundles.filter((b: string) => b !== TARGET)
+        writeJsonFile(pkgFile, pkg)
+        return { from: '0.4.36', to: version, step: 'remove', result: { application: 'failed', error: { code: 'bundle-in-use' } } }
+      },
+      setBundleEnabled: async (name: string, enabled: boolean) => {
+        sink.push([name, enabled])
+        if (failSet) throw new Error('set-enabled boom')
+        const pkg = JSON.parse(readFileSync(pkgFile, 'utf8'))
+        if (!pkg.dsh.profile.bundles.includes(name)) pkg.dsh.profile.bundles.push(name)
+        writeJsonFile(pkgFile, pkg)
+        return {}
+      },
+    })
+    const runOne = async (failRestore: boolean, tag: string) => {
+      const sink: Array<[string, boolean]> = []
+      enabledCalls.push(sink)
+      callsToLastRun = sink
+      const runner = new UsageUpdateRunner({
+        getManager: () => makeManager(sink, failRestore),
+        profileDir,
+        stateFile: join(profileDir, `.inuse-${tag}`, 'state.json'),
+        readFamilyVersion: () => '0.4.36',
+        sleep: async (ms: number) => { sleeps.push(ms) },
+        idFactory: () => `inuse-${tag}`,
+      })
+      const s = await runner.start({ target: TARGET, targetVersion: '0.4.37' })
+      await flushMicrotasks()
+      return (await runner.get(s.job!.id)).job
+    }
+    // When first run succeeds restoring selection and second fails setBundleEnabled
+    const okJob = await runOne(false, 'ok')
+    const okCalls = callsToLastRun
+    const pkgAfterOk = JSON.parse(readFileSync(pkgFile, 'utf8'))
+    const warnJob = await runOne(true, 'warn')
+    // Then retry waited before second invoke, selection restored once, original index preserved, and errors never silently swallowed
+    expect(sleeps).toContain(1_000)
+    expect(okJob?.phase).toBe('error')
+    expect(okJob?.error).toContain('bundle-in-use')
+    expect(okCalls).toEqual([[TARGET, true]])
+    expect(pkgAfterOk.dsh.profile.bundles.filter((b: string) => b === TARGET)).toHaveLength(1)
+    expect(pkgAfterOk.dsh.profile.bundles.indexOf(TARGET)).toBe(1)
+    expect(warnJob?.warning).toContain('未能恢复 bundle 勾选')
+    void enabledCalls
+  })
+
+  it('operator serializes concurrent starts to one native writer, passes registry null through and isolates route concurrency', async () => {
+    // Given a deferred native updateBundle and explicit registry null
+    const profileDir = makeProfileDir()
+    let release: (() => void) | undefined
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const seenOptions: Array<{ registry?: string | null; requestId?: string } | undefined> = []
+    let calls = 0
+    const runner = new UsageUpdateRunner({
+      getManager: () => ({
+        updateBundle: async (_n: string, _v: string, options?: { registry?: string | null; requestId?: string }) => {
+          calls += 1
+          seenOptions.push(options)
+          await gate
+          setDiskInstalledVersion(profileDir, TARGET, '0.4.37')
+          return { step: 'install', result: { application: 'applied' } }
+        },
+      }),
+      profileDir,
+      stateFile: join(profileDir, '.concurrent-state', 'state.json'),
+      readFamilyVersion: () => '0.4.36',
+      sleep: async () => {},
+      idFactory: () => 'job-concurrent-one',
+    })
+    // When concurrent starts and concurrent loopback POST requests race on the same runner
+    const [a, b] = await Promise.all([
+      runner.start({ target: TARGET, targetVersion: '0.4.37', registry: null }),
+      runner.start({ target: TARGET, targetVersion: '0.4.37', registry: null }),
+    ])
+    const other = await runner.start({ target: TARGET, targetVersion: '0.4.38', registry: null })
+    const route = makeUsageApplyRoute(HOST_CTX, undefined, runner, async () => ({ target: TARGET, targetVersion: '0.4.37', registry: null }))
+    const server = createServer((req, res) => { void route.handler(req, res) })
+    servers.push(server)
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const url = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}${USAGE_API_PREFIX}/update/apply`
+    const [r1, r2] = await Promise.all([fetch(url, { method: 'POST' }), fetch(url, { method: 'POST' })])
+    const j1 = await r1.json()
+    const j2 = await r2.json()
+    const callsBeforeRelease = calls
+    release!()
+    await flushMicrotasks()
+    // Then one native writer runs, conflicting version gets 409, registry null is preserved and route reuses job id
+    expect(a.status).toBe(200)
+    expect(b.job?.id).toBe(a.job?.id)
+    expect(other.status).toBe(409)
+    expect(callsBeforeRelease).toBe(1)
+    expect(seenOptions[0]).toHaveProperty('registry', null)
+    expect(r1.status).toBe(200)
+    expect(r2.status).toBe(200)
+    expect(j1.job.id).toBe('job-concurrent-one')
+    expect(j2.job.id).toBe('job-concurrent-one')
+  })
+
+  it('operator returns 405 with allow GET on non-GET update route and never calls loader', async () => {
+    // Given a usage update route
+    let loads = 0
+    const route = makeUsageUpdateRoute(HOST_CTX, undefined, async () => {
+      loads += 1
+      return { current: '0.4.36', latest: null } as never
+    })
+    const server = createServer((req, res) => { void route.handler(req, res) })
+    servers.push(server)
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const url = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}${USAGE_API_PREFIX}/update`
+    // When POST and GET arrive
+    const post = await fetch(url, { method: 'POST' })
+    const get = await fetch(url)
+    // Then POST is rejected before loader and GET succeeds
+    expect(post.status).toBe(405)
+    expect(post.headers.get('allow')).toBe('GET')
+    expect(get.status).toBe(200)
+    expect(loads).toBe(1)
+  })
+
+  it('operator fails closed without hostVersion in legacy fallback and prefers profileContext runtimeVersion', async () => {
+    // Given a manager without listVersions and npm latest requiring newer DSH
+    const profileDir = makeProfileDir()
+    const manager: NativePluginManagerLike = { listBundles: async () => [{ name: TARGET, installed: true, update: 'registry' }] }
+    const prefetcher = new UsagePrefetcher({ runCommand: async () => ({ code: 1, stdout: '', stderr: '' }), resolveInvocation: () => ({ command: 'pnpm', argsPrefix: [], env: {} }) })
+    const blind = new UsageUpdateCoordinator({
+      getManager: () => manager, profileDir, current: '0.4.36', hostVersion: () => undefined,
+      fetchLatest: async () => ({ version: '0.4.38', requiresDsh: '>=0.4.0-alpha.2' }),
+      prefetcher,
+    })
+    // When host version cannot be determined
+    const blindView = await blind.getView()
+    // Then fallback fails closed instead of offering an uninstallable target
+    expect(blindView.latest).toBeNull()
+    expect(blindView.npmLatest).toBe('0.4.38')
+    blind.dispose()
+    // And when profileContext publishes runtimeVersion it is used ahead of disk package probing
+    const ctx = { get: (name: string) => name === 'profileContext' ? { runtimeVersion: '0.4.0-rc.1' } : undefined } as never
+    const contextual = new UsageUpdateCoordinator({
+      ctx, getManager: () => manager, profileDir, current: '0.4.36',
+      fetchLatest: async () => ({ version: '0.4.38', requiresDsh: '>=0.4.0-rc.1' }),
+      prefetcher: new UsagePrefetcher({ runCommand: async () => ({ code: 1, stdout: '', stderr: '' }), resolveInvocation: () => ({ command: 'pnpm', argsPrefix: [], env: {} }) }),
+    })
+    const ctxView = await contextual.getView()
+    expect(ctxView.hostVersion).toBe('0.4.0-rc.1')
+    expect(ctxView.latest).toBe('0.4.38')
+    contextual.dispose()
+  })
+
+  it('operator resolves Windows .cmd pnpm hints and spaced Program Files paths to node script invocation', () => {
+    // Given an npm global-prefix style pnpm.cmd beside node_modules/pnpm/bin/pnpm.cjs under a path with spaces
+    const prefix = makeTempDir('Program Files pnpm-')
+    const cmdPath = join(prefix, 'pnpm.cmd')
+    const cjsPath = join(prefix, 'node_modules', 'pnpm', 'bin', 'pnpm.cjs')
+    mkdirSync(dirname(cjsPath), { recursive: true })
+    writeFileSync(cmdPath, '@echo off\r\n', { mode: 0o755 })
+    writeFileSync(cjsPath, 'process.exit(0)\n', { mode: 0o755 })
+    // When resolved via packageManager hint object and via direct hint path
+    const fromManager = resolvePnpmInvocation({ command: cmdPath, args: ['--store-dir', 'D:\\store path'] }, { ...process.env, PATH: prefix })
+    const fromPath = resolvePnpmInvocation(cmdPath, { ...process.env, PATH: prefix })
+    // Then both run node on pnpm.cjs rather than spawning .cmd directly, keeping extra args
+    expect(fromManager.command).toBe(process.execPath)
+    expect(fromManager.argsPrefix).toEqual([cjsPath, '--store-dir', 'D:\\store path'])
+    expect(fromPath.command).toBe(process.execPath)
+    expect(fromPath.argsPrefix).toEqual([cjsPath])
   })
 })

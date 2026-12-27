@@ -53,6 +53,10 @@ export function makeUsageUpdateRoute(
         writeJson(res, 403, { ok: false, error: 'forbidden: loopback-only' })
         return
       }
+      if (req.method !== 'GET') {
+        writeJson(res, 405, { ok: false, error: 'method not allowed' }, { 'cache-control': 'no-store', allow: 'GET' })
+        return
+      }
       writeJson(res, 200, await loadView(), { 'cache-control': 'no-store' })
     },
   }

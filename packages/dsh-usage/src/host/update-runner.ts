@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage } from 'node:http'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { resolveDshHome } from '../dsh-home.ts'
 import { isReleaseVersion, type UsageApplyJob } from '../core/update.ts'
 export type { UsageApplyJob, UsageApplyPhase } from '../core/update.ts'
@@ -12,6 +12,7 @@ import {
   installedVersionOnDisk,
   isFamilyUpdatePackage,
   isSafeProfileDir,
+  isSafeProfileName,
   readProfileManifestSafe,
   resolveProfileLocation,
   type NativePluginManagerLike,
@@ -78,6 +79,7 @@ interface SharedRunnerState {
   runningLoops: Set<string>
   lastStatusCheck: Map<string, number>
   unavailableSince: Map<string, number>
+  startChains: Map<string, Promise<void>>
   tmpCounter: number
 }
 
@@ -86,9 +88,10 @@ const SHARED_KEY = Symbol.for('dsh-web.usage-update-runner-state')
 function sharedState(): SharedRunnerState {
   const root = globalThis as unknown as { [SHARED_KEY]?: SharedRunnerState }
   if (root[SHARED_KEY] === undefined) {
-    root[SHARED_KEY] = { records: new Map(), recordFiles: new Map(), runningLoops: new Set(), lastStatusCheck: new Map(), unavailableSince: new Map(), tmpCounter: 0 }
+    root[SHARED_KEY] = { records: new Map(), recordFiles: new Map(), runningLoops: new Set(), lastStatusCheck: new Map(), unavailableSince: new Map(), startChains: new Map(), tmpCounter: 0 }
   }
   const state = root[SHARED_KEY]
+  if (state.startChains === undefined) state.startChains = new Map()
   if (state.unavailableSince === undefined) {
     state.unavailableSince = new Map()
   }
@@ -137,7 +140,7 @@ function refusalCode(result: ChangeResultLike | undefined): string | undefined {
 }
 
 function failureText(result: ChangeResultLike | undefined, step: unknown): string {
-  if (result?.application === 'cancelled') return '本次更新已取消，profile 未被改动'
+  if (result?.application === 'cancelled') return '本次更新已取消'
   const error = result?.error
   const diagnostic = typeof error?.diagnostic === 'string' ? error.diagnostic.trim() : ''
   const code = typeof error?.code === 'string' ? error.code : ''
@@ -163,7 +166,8 @@ function failureText(result: ChangeResultLike | undefined, step: unknown): strin
 
 function restoreNote(restore: ChangeResultLike | undefined): string {
   if (restore === undefined || restore === null) return ''
-  if (restore.application === 'failed' || restore.application === 'cancelled') return '；自动回滚旧版本也失败，请手动重新安装原版本'
+  if (restore.application === 'failed' || restore.application === 'cancelled') return '；自动回滚旧版本也失败'
+  if (restore.application === 'restart-required') return '；已回滚旧版本文件，需重启 DSH 后生效'
   return '；已恢复旧版本'
 }
 
@@ -273,6 +277,34 @@ export class UsageUpdateRunner {
     return this.familyVersion() !== record.targetVersion
   }
 
+  private isActiveRecord(record: PersistedUpdateJob): boolean {
+    return record.phase === 'running' || (record.phase === 'done' && record.restartRequired === true && this.familyVersion() !== record.targetVersion)
+  }
+
+  private isRecordRunning(id: string): boolean {
+    return this.findRecord(id)?.phase === 'running'
+  }
+
+  private recoveryCommand(record: PersistedUpdateJob, version: string | undefined): string {
+    const profileDir = this.profileDir(record)
+    const base = profileDir !== undefined ? basename(profileDir) : 'web'
+    const profileName = isSafeProfileName(base) ? base : 'web'
+    const versionSpec = version !== undefined && isReleaseVersion(version) ? version : '<version>'
+    return `dsh plugin --profile ${profileName} add ${record.target}@${versionSpec} --registry=https://registry.npmjs.org`
+  }
+
+  private withStartLock<T>(fn: () => Promise<T>): Promise<T> {
+    const shared = this.shared()
+    const prev = shared.startChains.get(this.stateFile) ?? Promise.resolve()
+    const run = prev.then(fn)
+    const tracked = run.then(() => undefined, () => undefined)
+    shared.startChains.set(this.stateFile, tracked)
+    void tracked.then(() => {
+      if (shared.startChains.get(this.stateFile) === tracked) shared.startChains.delete(this.stateFile)
+    })
+    return run
+  }
+
   private readPersistedFromDisk(): PersistedUpdateJob | undefined {
     try {
       const parsed: unknown = JSON.parse(readFileSync(this.stateFile, 'utf8'))
@@ -327,19 +359,24 @@ export class UsageUpdateRunner {
     if (profileDir === undefined || !isSafeProfileDir(profileDir)) return undefined
     try {
       const packageJsonPath = join(profileDir, 'package.json')
-      const raw = readFileSync(packageJsonPath, 'utf8')
-      const parsed = JSON.parse(raw) as { dsh?: { profile?: { bundles?: unknown } } }
+      const raw = readFileSync(packageJsonPath, 'utf8').replace(/^\uFEFF/, '')
+      const parsed = JSON.parse(raw) as { dependencies?: unknown; dsh?: { profile?: { bundles?: unknown } } }
+      const deps = parsed.dependencies
+      if (deps === null || typeof deps !== 'object' || !Object.hasOwn(deps, record.target)) return undefined
       const profile = parsed.dsh?.profile
       if (profile === undefined || !Array.isArray(profile.bundles)) return undefined
       const bundles = profile.bundles.filter((item): item is string => typeof item === 'string')
-      if (bundles.indexOf(record.target) === index) return undefined
+      if (!bundles.includes(record.target) || bundles.indexOf(record.target) === index) return undefined
       const nextBundles = bundles.filter(name => name !== record.target)
       nextBundles.splice(Math.min(index, nextBundles.length), 0, record.target)
       profile.bundles = nextBundles
+      let mode = 0o600
+      try { mode = statSync(packageJsonPath).mode & 0o777 } catch {}
+      try { copyFileSync(packageJsonPath, `${packageJsonPath}.bak-usage-update`) } catch {}
       const shared = this.shared()
       shared.tmpCounter += 1
       const tmp = `${packageJsonPath}.usage-update-${process.pid}-${shared.tmpCounter}.tmp`
-      writeFileSync(tmp, JSON.stringify(parsed, null, 2) + '\n', { mode: 0o600 })
+      writeFileSync(tmp, JSON.stringify(parsed, null, 2) + '\n', { mode })
       renameSync(tmp, packageJsonPath)
       return undefined
     } catch (error) {
@@ -347,14 +384,16 @@ export class UsageUpdateRunner {
     }
   }
 
-  private async restoreBundleSelection(manager: NativePluginManagerLike, record: PersistedUpdateJob): Promise<void> {
+  private async restoreBundleSelection(manager: NativePluginManagerLike, record: PersistedUpdateJob): Promise<string | undefined> {
     const profileDir = this.profileDir(record)
     const manifest = readProfileManifestSafe(profileDir)
-    if (manifest.dependencies[record.target] === undefined || manifest.bundles.includes(record.target)) return
-    if (typeof manager.setBundleEnabled !== 'function') return
+    if (manifest.dependencies[record.target] === undefined || manifest.bundles.includes(record.target)) return undefined
+    if (typeof manager.setBundleEnabled !== 'function') return '未能恢复 bundle 勾选：当前环境缺少 setBundleEnabled'
     try {
       await manager.setBundleEnabled(record.target, true)
-    } catch {
+      return undefined
+    } catch (error) {
+      return `未能恢复 bundle 勾选：${messageOf(error)}`
     }
   }
 
@@ -383,11 +422,11 @@ export class UsageUpdateRunner {
         error: record.error ?? '宿主进程已重启，上次更新任务已中断，请重新发起更新',
       })
     }
-    if (this.now() - record.startedAt >= this.timeoutMs) {
+    if (!loopRunning && this.now() - record.startedAt >= this.timeoutMs) {
       return this.persist({
         ...record,
         phase: 'error',
-        error: '更新超时（超过 8 分钟未完成），请检查插件管理任务或稍后重试',
+        error: '更新超时（超过 8 分钟无活跃执行器），请检查插件管理任务或稍后重试',
       })
     }
     if (record.viaGateway && record.gatewayJobId !== undefined && record.gatewayPort !== undefined && req !== undefined) {
@@ -465,30 +504,35 @@ export class UsageUpdateRunner {
     if (!isFamilyUpdatePackage(params.target) || !isReleaseVersion(params.targetVersion)) {
       return { status: 400, error: '无效的更新目标包或目标版本' }
     }
-    const existing = this.findRecord()
-    if (existing !== undefined) {
-      const reconciled = await this.reconcile(existing, req)
-      if (reconciled.phase === 'running') {
-        this.ensureBackground(reconciled, req)
-        return { status: 200, job: publicJob(reconciled) }
+    return this.withStartLock<{ status: number; job?: UsageApplyJob; error?: string }>(async () => {
+      const existing = this.findRecord()
+      if (existing !== undefined) {
+        const reconciled = await this.reconcile(existing, req)
+        if (reconciled.phase === 'running') {
+          if (reconciled.target !== params.target || reconciled.targetVersion !== params.targetVersion) {
+            return { status: 409, error: `另一个更新任务正在进行中（${reconciled.target}@${reconciled.targetVersion}），请等待其完成后再试` }
+          }
+          this.ensureBackground(reconciled, req)
+          return { status: 200, job: publicJob(reconciled) }
+        }
       }
-    }
-    const now = this.now()
-    const profileDir = this.profileDir()
-    const record: PersistedUpdateJob = {
-      id: this.options.idFactory !== undefined ? this.options.idFactory() : randomUUID(),
-      phase: 'running',
-      target: params.target,
-      targetVersion: params.targetVersion,
-      startedAt: now,
-      updatedAt: now,
-      ownerPid: process.pid,
-      ...(profileDir !== undefined ? { profileDir } : {}),
-      ...(params.registry !== undefined ? { registry: params.registry } : {}),
-    }
-    const saved = this.persist(record)
-    this.ensureBackground(saved, req)
-    return { status: 200, job: publicJob(saved) }
+      const now = this.now()
+      const profileDir = this.profileDir()
+      const record: PersistedUpdateJob = {
+        id: this.options.idFactory !== undefined ? this.options.idFactory() : randomUUID(),
+        phase: 'running',
+        target: params.target,
+        targetVersion: params.targetVersion,
+        startedAt: now,
+        updatedAt: now,
+        ownerPid: process.pid,
+        ...(profileDir !== undefined ? { profileDir } : {}),
+        ...(params.registry !== undefined ? { registry: params.registry } : {}),
+      }
+      const saved = this.persist(record)
+      this.ensureBackground(saved, req)
+      return { status: 200, job: publicJob(saved) }
+    })
   }
 
   async get(id: string | undefined, req?: IncomingMessage): Promise<{ status: number; job?: UsageApplyJob | null }> {
@@ -496,6 +540,7 @@ export class UsageUpdateRunner {
     if (record === undefined) return id !== undefined ? { status: 404, job: null } : { status: 200, job: null }
     const reconciled = await this.reconcile(record, req)
     if (reconciled.phase === 'running') this.ensureBackground(reconciled, req)
+    if (id === undefined && !this.isActiveRecord(reconciled)) return { status: 200, job: null }
     return { status: 200, job: publicJob(reconciled) }
   }
 
@@ -503,11 +548,7 @@ export class UsageUpdateRunner {
     const record = this.findRecord()
     if (record === undefined) return null
     const reconciled = await this.reconcile(record)
-    if (reconciled.phase === 'running') return publicJob(reconciled)
-    if (reconciled.phase === 'done' && reconciled.restartRequired === true && this.familyVersion() !== reconciled.targetVersion) {
-      return publicJob(reconciled)
-    }
-    return null
+    return this.isActiveRecord(reconciled) ? publicJob(reconciled) : null
   }
 
   private ensureBackground(record: PersistedUpdateJob, req?: IncomingMessage): void {
@@ -537,9 +578,10 @@ export class UsageUpdateRunner {
     const beforeManifest = readProfileManifestSafe(profileDir)
     const rawIndex = beforeManifest.bundles.indexOf(current.target)
     const bundleIndex = rawIndex >= 0 ? rawIndex : undefined
+    const previousVersion = this.installedVersion(current.target, profileDir)
     const options = {
       requestId: current.id,
-      ...(current.registry !== undefined && current.registry !== null ? { registry: current.registry } : {}),
+      ...(current.registry !== undefined ? { registry: current.registry } : {}),
     }
     const invoke = async (): Promise<UpdateBundleOutcomeLike> => {
       const outcome = await manager.updateBundle!(current.target, current.targetVersion, options)
@@ -549,36 +591,56 @@ export class UsageUpdateRunner {
     let outcome: UpdateBundleOutcomeLike
     try {
       outcome = await invoke()
-      if (refusalCode(outcome.result) === 'bundle-in-use') {
+      if (refusalCode(outcome.result) === 'bundle-in-use' && this.isRecordRunning(current.id)) {
+        await this.sleep(1_000)
+        if (!this.isRecordRunning(current.id)) return
         outcome = await invoke()
         if (refusalCode(outcome.result) === 'bundle-in-use') {
-          await this.restoreBundleSelection(manager, current)
-          await this.updateProfileBundleIndex(current, bundleIndex)
-          this.persist({
-            ...current,
-            phase: 'error',
-            error: '插件仍被当前 DSH 进程占用（bundle-in-use），请重启 DSH 后再执行更新',
-          })
+          current = this.findRecord(current.id) ?? current
+          if (current.phase === 'running') {
+            const selectionWarning = await this.restoreBundleSelection(manager, current)
+            const orderWarning = await this.updateProfileBundleIndex(current, bundleIndex)
+            this.persist({
+              ...current,
+              phase: 'error',
+              error: '插件仍被当前 DSH 进程占用（bundle-in-use），请重启 DSH 后再执行更新',
+              ...(this.combineWarnings(selectionWarning, orderWarning) !== undefined ? { warning: this.combineWarnings(selectionWarning, orderWarning) } : {}),
+            })
+          }
           return
         }
       }
     } catch (error) {
       current = this.findRecord(initial.id) ?? current
-      await this.updateProfileBundleIndex(current, bundleIndex)
-      this.persist({ ...current, phase: 'error', error: messageOf(error) })
+      if (current.phase === 'running') {
+        const selectionWarning = await this.restoreBundleSelection(manager, current)
+        const orderWarning = await this.updateProfileBundleIndex(current, bundleIndex)
+        this.persist({
+          ...current,
+          phase: 'error',
+          error: messageOf(error),
+          ...(this.combineWarnings(selectionWarning, orderWarning) !== undefined ? { warning: this.combineWarnings(selectionWarning, orderWarning) } : {}),
+        })
+      }
       return
     }
 
     current = this.findRecord(initial.id) ?? current
+    if (current.phase !== 'running') return
     const application = outcome.result?.application
     if (application === 'failed' || application === 'cancelled') {
-      await this.restoreBundleSelection(manager, current)
+      const selectionWarning = await this.restoreBundleSelection(manager, current)
       const orderWarning = await this.updateProfileBundleIndex(current, bundleIndex)
+      const manifestNow = readProfileManifestSafe(this.profileDir(current))
+      const restoreFailed = outcome.restore !== undefined && (outcome.restore.application === 'failed' || outcome.restore.application === 'cancelled')
+      const recoveryHint = restoreFailed && manifestNow.dependencies[current.target] === undefined
+        ? `；请执行官方命令恢复：${this.recoveryCommand(current, previousVersion ?? (typeof outcome.from === 'string' ? outcome.from : undefined))}`
+        : ''
       this.persist({
         ...current,
         phase: 'error',
-        error: failureText(outcome.result, outcome.step) + restoreNote(outcome.restore),
-        ...(orderWarning ? { warning: orderWarning } : {}),
+        error: failureText(outcome.result, outcome.step) + restoreNote(outcome.restore) + recoveryHint,
+        ...(this.combineWarnings(selectionWarning, orderWarning) !== undefined ? { warning: this.combineWarnings(selectionWarning, orderWarning) } : {}),
       })
       return
     }
@@ -587,25 +649,32 @@ export class UsageUpdateRunner {
     let manifestAfter = readProfileManifestSafe(profileDir)
     const hasProfileDir = profileDir !== undefined
     for (let attempt = 0; attempt < 6; attempt += 1) {
+      if (!this.isRecordRunning(current.id)) return
       if (installed === current.targetVersion && (!hasProfileDir || manifestAfter.dependencies[current.target] !== undefined)) break
       await this.sleep(500)
       installed = this.installedVersion(current.target, profileDir)
       manifestAfter = readProfileManifestSafe(profileDir)
     }
     if (installed !== current.targetVersion || (profileDir !== undefined && manifestAfter.dependencies[current.target] === undefined)) {
-      await this.restoreBundleSelection(manager, current)
-      const orderWarning = await this.updateProfileBundleIndex(current, bundleIndex)
-      this.persist({
-        ...current,
-        phase: 'error',
-        error: `官方插件管理器报告完成，但安装版本仍为 ${installed ?? '未知'}（目标 ${current.targetVersion}），更新未生效`,
-        ...(orderWarning ? { warning: orderWarning } : {}),
-      })
+      current = this.findRecord(current.id) ?? current
+      if (current.phase === 'running') {
+        const selectionWarning = await this.restoreBundleSelection(manager, current)
+        const orderWarning = await this.updateProfileBundleIndex(current, bundleIndex)
+        this.persist({
+          ...current,
+          phase: 'error',
+          error: `官方插件管理器报告完成，但安装版本仍为 ${installed ?? '未知'}（目标 ${current.targetVersion}），更新未生效`,
+          ...(this.combineWarnings(selectionWarning, orderWarning) !== undefined ? { warning: this.combineWarnings(selectionWarning, orderWarning) } : {}),
+        })
+      }
       return
     }
 
-    const orderWarning = await this.updateProfileBundleIndex(current, bundleIndex)
+    current = this.findRecord(current.id) ?? current
     if (current.phase !== 'running') return
+    const selectionWarning = await this.restoreBundleSelection(manager, current)
+    const orderWarning = await this.updateProfileBundleIndex(current, bundleIndex)
+    if (!this.isRecordRunning(current.id)) return
     const resultWarnings = Array.isArray(outcome.result?.warnings)
       ? outcome.result.warnings.filter((item): item is string => typeof item === 'string' && item.trim() !== '').join('；')
       : undefined
@@ -614,7 +683,7 @@ export class UsageUpdateRunner {
       phase: 'done',
       landed: installed,
       restartRequired: restartRequiredFromResult(outcome.result) || this.familyVersion() !== current.targetVersion,
-      ...(this.combineWarnings(orderWarning, resultWarnings) !== undefined ? { warning: this.combineWarnings(orderWarning, resultWarnings)! } : {}),
+      ...(this.combineWarnings(selectionWarning, orderWarning, resultWarnings) !== undefined ? { warning: this.combineWarnings(selectionWarning, orderWarning, resultWarnings)! } : {}),
     })
   }
 

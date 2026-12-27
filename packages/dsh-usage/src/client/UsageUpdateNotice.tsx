@@ -46,6 +46,7 @@ function parseJob(value: unknown): UsageApplyJob | undefined {
     targetVersion: raw.targetVersion,
     ...(raw.restartRequired !== undefined ? { restartRequired: raw.restartRequired === true } : {}),
     ...(typeof raw.error === 'string' ? { error: raw.error } : {}),
+    ...(typeof raw.warning === 'string' && raw.warning !== '' ? { warning: raw.warning } : {}),
   }
 }
 

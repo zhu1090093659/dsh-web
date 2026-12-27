@@ -115,7 +115,7 @@ export interface ProfileManifestView {
 export function readProfileManifestSafe(profileDir: string | undefined): ProfileManifestView {
   if (profileDir === undefined || !isSafeProfileDir(profileDir)) return { dependencies: {}, bundles: [] }
   try {
-    const parsed = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8')) as {
+    const parsed = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8').replace(/^\uFEFF/, '')) as {
       dependencies?: unknown
       dsh?: { profile?: { bundles?: unknown } }
     }
@@ -277,7 +277,7 @@ export const runCommandProcess: CommandRunner = (command, args, options) => {
 }
 
 function isSafeCommandHint(value: unknown): value is string {
-  return typeof value === 'string' && value.trim() !== '' && !/\s/.test(value) && !value.includes('..') && !/[;&|`$]/.test(value)
+  return typeof value === 'string' && value.trim() !== '' && !/[\0\r\n]/.test(value) && !value.includes('..') && !/[;&|`$]/.test(value)
 }
 
 function pathDirectories(env: NodeJS.ProcessEnv): string[] {
@@ -302,7 +302,7 @@ function resolveInPath(command: string, env: NodeJS.ProcessEnv): string | undefi
     return findExecutableFile(command)
   }
   const names = process.platform === 'win32' && !/\.exe$/i.test(command)
-    ? [command, `${command}.exe`, `${command}.cmd`, `${command}.CMD`, 'pnpm.exe', 'pnpm.cmd']
+    ? [`${command}.cmd`, `${command}.exe`, `${command}.CMD`, command]
     : [command]
   for (const dir of pathDirectories(env)) {
     for (const name of names) {
@@ -313,17 +313,19 @@ function resolveInPath(command: string, env: NodeJS.ProcessEnv): string | undefi
   return undefined
 }
 
-function invocationForRealPath(realPath: string, env: NodeJS.ProcessEnv): PnpmInvocation | undefined {
+function invocationForRealPath(realPath: string, env: NodeJS.ProcessEnv, extraArgs: string[] = []): PnpmInvocation | undefined {
   const lower = realPath.toLowerCase()
   const childEnv: NodeJS.ProcessEnv = { ...env, PATH: `${dirname(process.execPath)}${delimiter}${env.PATH ?? ''}` }
   if (lower.endsWith('.js') || lower.endsWith('.cjs') || lower.endsWith('.mjs')) {
-    return { command: process.execPath, argsPrefix: [realPath], env: { ...childEnv, ELECTRON_RUN_AS_NODE: '1' } }
+    return { command: process.execPath, argsPrefix: [realPath, ...extraArgs], env: { ...childEnv, ELECTRON_RUN_AS_NODE: '1' } }
   }
   if (lower.endsWith('.cmd') || lower.endsWith('.bat')) {
     const dir = dirname(realPath)
     const siblings = [
       join(dir, 'pnpm.cjs'),
       join(dir, 'pnpm.mjs'),
+      join(dir, 'node_modules', 'pnpm', 'bin', 'pnpm.cjs'),
+      join(dir, 'node_modules', 'pnpm', 'dist', 'pnpm.cjs'),
       join(dir, '..', 'bin', 'pnpm.cjs'),
       join(dir, '..', 'dist', 'pnpm.cjs'),
       join(dir, '..', 'node_modules', 'pnpm', 'bin', 'pnpm.cjs'),
@@ -332,12 +334,12 @@ function invocationForRealPath(realPath: string, env: NodeJS.ProcessEnv): PnpmIn
     for (const script of siblings) {
       const found = findExecutableFile(script)
       if (found !== undefined) {
-        return { command: process.execPath, argsPrefix: [found], env: { ...childEnv, ELECTRON_RUN_AS_NODE: '1' } }
+        return { command: process.execPath, argsPrefix: [found, ...extraArgs], env: { ...childEnv, ELECTRON_RUN_AS_NODE: '1' } }
       }
     }
     return undefined
   }
-  return { command: realPath, argsPrefix: [], env: childEnv }
+  return { command: realPath, argsPrefix: extraArgs, env: childEnv }
 }
 
 function invocationFromPackageManager(value: unknown): PnpmInvocation | undefined {
@@ -350,6 +352,9 @@ function invocationFromPackageManager(value: unknown): PnpmInvocation | undefine
   const lower = command.toLowerCase()
   if (lower.endsWith('.js') || lower.endsWith('.cjs') || lower.endsWith('.mjs')) {
     return { command: process.execPath, argsPrefix: [command, ...args], env: { ...baseEnv, ELECTRON_RUN_AS_NODE: '1' } }
+  }
+  if (lower.endsWith('.cmd') || lower.endsWith('.bat')) {
+    return invocationForRealPath(command, baseEnv, args)
   }
   return { command, argsPrefix: args, env: baseEnv }
 }
@@ -611,6 +616,10 @@ export class UsageUpdateCoordinator {
     const source = this.options.hostVersion
     if (typeof source === 'string') return source
     if (typeof source === 'function') return source()
+    const profileContext = getService<{ runtimeVersion?: unknown } | null>(this.ctx, 'profileContext')
+    if (profileContext !== null && profileContext !== undefined && typeof profileContext.runtimeVersion === 'string' && isReleaseVersion(profileContext.runtimeVersion)) {
+      return profileContext.runtimeVersion
+    }
     return readHostDshVersion()
   }
 
@@ -685,7 +694,7 @@ export class UsageUpdateCoordinator {
     if (fetched === undefined) {
       return { plan: { target: carrier, latest: null, npmLatest: null }, cacheable: false }
     }
-    const compatibleWithHost = fetched.requiresDsh === undefined || hostVersion === undefined || isDshRangeSatisfied(hostVersion, fetched.requiresDsh)
+    const compatibleWithHost = fetched.requiresDsh === undefined || (hostVersion !== undefined && isDshRangeSatisfied(hostVersion, fetched.requiresDsh))
     const latest = compatibleWithHost && isNewerRelease(current, fetched.version) ? fetched.version : null
     const showRequires = fetched.requiresDsh !== undefined && compareReleaseVersions(fetched.version, latest ?? current)! > 0
     return {

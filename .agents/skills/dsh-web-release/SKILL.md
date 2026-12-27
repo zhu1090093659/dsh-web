@@ -61,7 +61,7 @@ whenToUse: Explicit dsh-web release/publish requests; release-pipeline, automati
 
 在修改版本号、合并到 `main`、创建或推送 tag 之前，先按第 1 节确定 `PREVIOUS_VERSION` 与 `TARGET_VERSION`，再完成本审计；全新安装成功不能替代存量用户自动升级成功。
 
-自动升级必须覆盖真实存在的每一条路径：当前唯一会改写用户 profile 的入口是 plugin-manager 的 `check-updates` → `update` 任务；`dsh-doctor` 已在 0.4.0 退出家族，仓库里没有启动期迁移器，直接 `dsh web` 不做迁移。若将来重新引入启动期迁移器，必须为它补上同样的验证；任何绕过迁移器的启动方式都要明确标为不支持，并在 release notes 写出恢复方式，不能默认为兼容。
+自动升级必须覆盖真实存在的每一条会改写用户 profile 的路径：仓内 `@linxin666/dsh-client-ui-plugin-manager` HTTP 网关（`POST /api/plugin-manager/update` 的单包更新与 legacy `migrate` 分支、`/updates` 批量更新、install/remove）、官方插件详情页原生版本区与官方 Remote `pluginManager.updateBundle`、官方 `dsh plugin` CLI，以及 `dsh-usage` 侧栏内联更新（`POST /api/dsh-usage/update/apply`，进程内调官方 `pluginManager.updateBundle`，仅在目标仍存在于 `dependencies` 且已勾选时带 `.bak-usage-update` 备份恢复原 `dsh.profile.bundles` 下标，勾选丢失时经 `setBundleEnabled` 恢复，状态落盘 `$DSH_HOME/dsh-usage/update-job.json`，另有只写 pnpm store 的 `pnpm store add --ignore-scripts` 预下载，重启确认走 plugin-manager `/api/plugin-manager/restart`）。`dsh-doctor` 已在 0.4.0 退出家族，仓库里没有启动期迁移器，直接 `dsh web` 不做旧包名迁移也不升级插件版本。各更新入口的目标与来源语义不同（侧栏内联用 `listVersions` 选当前宿主兼容的最高版、只更新同名包、不迁移 legacy 包名且依赖声明写成精确版本；plugin-manager 列表工具条读 npm `/latest`，latest 不兼容宿主时 412 而不自动退到较低兼容版；直接 `dsh web` 不升级也不迁移），release notes 必须写明这些差异和未验证平台的官方 CLI 升级/恢复命令，验证矩阵同时覆盖侧栏内联入口与 plugin-manager 更新入口。若将来重新引入启动期迁移器，必须为它补上同样的验证；任何绕过迁移器的启动方式都要明确标为不支持，并在 release notes 写出恢复方式，不能默认为兼容。
 
 以 `PREVIOUS_TAG..HEAD` 的实际 diff、目标 npm tarball 和当前 profile 格式为依据，逐项检查以下兼容面：
 

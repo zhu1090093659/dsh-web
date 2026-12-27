@@ -7,6 +7,7 @@ import { USAGE_UPDATE_CACHE_MS, fetchRegistryLatest, installedFamilyVersion, rea
 
 export const FAMILY_UPDATE_PACKAGES = ['@linxin666/dsh-web-all', '@linxin666/dsh-usage'] as const
 export type FamilyUpdatePackage = (typeof FAMILY_UPDATE_PACKAGES)[number]
+export const USAGE_UPDATE_NEGATIVE_CACHE_MS = 2 * 60 * 1000
 
 export interface ServiceContextLike {
   get(name: string): unknown
@@ -529,6 +530,7 @@ export interface UsageUpdateCoordinatorOptions {
   fetchImpl?: typeof fetch
   now?: () => number
   cacheMs?: number
+  negativeCacheMs?: number
   current?: string | (() => string)
   hostVersion?: string | (() => string | undefined)
   profileDir?: string
@@ -581,6 +583,7 @@ export class UsageUpdateCoordinator {
   private readonly fetchImpl: typeof fetch
   private readonly now: () => number
   private readonly cacheMs: number
+  private readonly negativeCacheMs: number
   private readonly options: UsageUpdateCoordinatorOptions
   private cached: CachedPlan | undefined
   private pending: Promise<InternalPlanResult> | undefined
@@ -594,6 +597,7 @@ export class UsageUpdateCoordinator {
     this.fetchImpl = options.fetchImpl ?? fetch
     this.now = options.now ?? Date.now
     this.cacheMs = options.cacheMs ?? USAGE_UPDATE_CACHE_MS
+    this.negativeCacheMs = options.negativeCacheMs ?? USAGE_UPDATE_NEGATIVE_CACHE_MS
   }
 
   private pnpmHint(): unknown {
@@ -714,7 +718,10 @@ export class UsageUpdateCoordinator {
   }
 
   private async internalPlan(current: string, profileDir: string | undefined): Promise<InternalPlanResult> {
-    if (this.cached !== undefined && this.now() - this.cached.at < this.cacheMs) return { plan: this.cached.plan, cacheable: true }
+    if (this.cached !== undefined) {
+      const ttl = this.cached.plan.latest === null ? this.negativeCacheMs : this.cacheMs
+      if (this.now() - this.cached.at < ttl) return { plan: this.cached.plan, cacheable: true }
+    }
     if (this.pending !== undefined) return this.pending
     this.pending = this.loadPlan(current, profileDir)
       .then((result) => {

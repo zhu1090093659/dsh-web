@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
-import { UsagePrefetcher, UsageUpdateCoordinator, resolvePnpmInvocation, type CommandRunner, type NativePluginManagerLike } from '../src/host/update-service.ts'
+import { USAGE_UPDATE_NEGATIVE_CACHE_MS, UsagePrefetcher, UsageUpdateCoordinator, resolvePnpmInvocation, type CommandRunner, type NativePluginManagerLike } from '../src/host/update-service.ts'
 import { UsageUpdateRunner, type UsageApplyJob } from '../src/host/update-runner.ts'
 import { USAGE_API_PREFIX, makeUsageApplyRoute, makeUsageUpdateRoute } from '../src/host/routes.ts'
 import { isLoopbackRequest } from '../src/host/loopback.ts'
@@ -285,6 +285,45 @@ describe('UsageUpdateCoordinator DSH compatibility matching and prefetch', () =>
     // Then first is fail-closed latest null and uncached so second retries and succeeds
     expect(first.latest).toBeNull()
     expect(second.latest).toBe('0.4.38')
+    expect(calls).toBe(2)
+  })
+
+  it('operator expires negative no-update plans sooner than positive plans so new releases are found promptly', async () => {
+    // Given a listed registry initially offering no version newer than the running module
+    const profileDir = makeProfileDir()
+    let now = 1_000_000
+    let available = false
+    let calls = 0
+    const manager: NativePluginManagerLike = {
+      listBundles: async () => [{ name: TARGET, installed: true, update: 'registry' }],
+      listVersions: async () => {
+        calls += 1
+        return {
+          status: 'listed', registry: 'https://registry.npmjs.org', omitted: 0,
+          versions: available ? [{ version: '0.4.39', prerelease: false, bundle: true, tags: ['latest'] }] : [],
+        }
+      },
+    }
+    const coordinator = new UsageUpdateCoordinator({
+      getManager: () => manager, profileDir, current: '0.4.38', hostVersion: '0.4.0-rc.1',
+      now: () => now,
+      prefetcher: new UsagePrefetcher({ runCommand: async () => ({ code: 0, stdout: profileDir + '\n', stderr: '' }) }),
+    })
+    // When a release appears after the negative check and reads cross the negative TTL only
+    const first = await coordinator.getView()
+    available = true
+    now += USAGE_UPDATE_NEGATIVE_CACHE_MS - 1
+    const withinNegativeTtl = await coordinator.getView()
+    now += 1
+    const afterNegativeTtl = await coordinator.getView()
+    now += USAGE_UPDATE_NEGATIVE_CACHE_MS + 1
+    const positiveStillCached = await coordinator.getView()
+    // Then negative plans expire after two minutes while positive plans keep the longer TTL
+    expect(USAGE_UPDATE_NEGATIVE_CACHE_MS).toBe(2 * 60 * 1000)
+    expect(first.latest).toBeNull()
+    expect(withinNegativeTtl.latest).toBeNull()
+    expect(afterNegativeTtl.latest).toBe('0.4.39')
+    expect(positiveStillCached.latest).toBe('0.4.39')
     expect(calls).toBe(2)
   })
 

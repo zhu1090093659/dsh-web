@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { USAGE_UPDATE_ACTIVE_POLL_MS, USAGE_UPDATE_POLL_MS, UsageUpdateNotice } from '../src/client/UsageUpdateNotice.tsx'
+import { USAGE_UPDATE_ACTIVE_POLL_MS, USAGE_UPDATE_POLL_MS, USAGE_UPDATE_RECHECK_STALE_MS, USAGE_UPDATE_RETRY_POLL_MS, UsageUpdateNotice } from '../src/client/UsageUpdateNotice.tsx'
 import { USAGE_UPDATE_RELOADED_JOB_KEY, isBrowserLoopbackHost, USAGE_UPDATE_PREFETCH_POLL_MS, USAGE_UPDATE_RESTART_POLL_MS, UsageUpdateDialog } from '../src/client/UsageUpdateDialog.tsx'
 
 const TARGET = '@linxin666/dsh-web-all'
@@ -145,7 +145,7 @@ describe('UsageUpdateNotice banner', () => {
     expect(screen.queryByRole('button')).toBeNull()
   })
 
-  it('user gets hourly visibility-aware rechecking with timer cleanup on unmount', async () => {
+  it('user gets periodic visibility-aware rechecking with timer cleanup on unmount', async () => {
     // Given a mounted card whose one-hour tick passes while hidden
     vi.useFakeTimers()
     vi.setSystemTime(0)
@@ -155,7 +155,7 @@ describe('UsageUpdateNotice banner', () => {
     const view = render(<UsageUpdateNotice />)
     await flushAsync()
     expect(calls).toHaveLength(1)
-    expect(USAGE_UPDATE_POLL_MS).toBe(60 * 60 * 1000)
+    expect(USAGE_UPDATE_POLL_MS).toBe(5 * 60 * 1000)
     // When visibility returns late and full intervals elapse
     visibility = 'hidden'
     act(() => { document.dispatchEvent(new Event('visibilitychange')) })
@@ -173,6 +173,73 @@ describe('UsageUpdateNotice banner', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(USAGE_UPDATE_POLL_MS) })
     expect(calls).toHaveLength(3)
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('user retries failed update checks after one minute instead of waiting a full poll cycle', async () => {
+    // Given a host route failing once with a transport error and once with HTTP 503
+    vi.useFakeTimers()
+    vi.setSystemTime(1_000_000)
+    document.documentElement.lang = 'zh'
+    let attempt = 0
+    installFetch(async () => {
+      attempt += 1
+      if (attempt === 1) throw new Error('offline')
+      if (attempt === 2) return jsonResponse({ error: 'unavailable' }, 503)
+      return jsonResponse(updateBody())
+    })
+    render(<UsageUpdateNotice />)
+    await flushAsync()
+    // When one retry interval elapses twice after the two failures
+    expect(screen.queryByRole('button')).toBeNull()
+    await act(async () => { await vi.advanceTimersByTimeAsync(USAGE_UPDATE_RETRY_POLL_MS) })
+    await flushAsync()
+    expect(screen.queryByRole('button')).toBeNull()
+    await act(async () => { await vi.advanceTimersByTimeAsync(USAGE_UPDATE_RETRY_POLL_MS) })
+    await flushAsync()
+    // Then the third attempt surfaces the available update without waiting five minutes
+    expect(USAGE_UPDATE_RETRY_POLL_MS).toBe(60 * 1000)
+    expect(screen.getByRole('button', { name: '查看更新说明并更新 dsh-web v0.4.38' }).textContent).toBe('dsh-web v0.4.38 可更新')
+  })
+
+  it('user discovers a new release on desktop window focus once the last check is stale', async () => {
+    // Given a visible desktop page that never fires visibilitychange and has no update at mount
+    vi.useFakeTimers()
+    vi.setSystemTime(1_000_000)
+    document.documentElement.lang = 'zh'
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
+    let published = false
+    const { calls } = installFetch(async () => jsonResponse(published
+      ? updateBody()
+      : updateBody({ latest: null, targetVersion: null, prefetch: 'idle' })))
+    const view = render(<UsageUpdateNotice />)
+    await flushAsync()
+    expect(calls).toHaveLength(1)
+    expect(screen.queryByRole('button')).toBeNull()
+    // When focus fires before and after the two-minute staleness threshold after release
+    await act(async () => { await vi.advanceTimersByTimeAsync(USAGE_UPDATE_RECHECK_STALE_MS - 1) })
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    await flushAsync()
+    expect(calls).toHaveLength(1)
+    published = true
+    await act(async () => { await vi.advanceTimersByTimeAsync(2) })
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    await flushAsync()
+    // Then returning to the window refreshes immediately and shows the release banner
+    expect(calls.length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByRole('button', { name: '查看更新说明并更新 dsh-web v0.4.38' }).textContent).toBe('dsh-web v0.4.38 可更新')
+    view.unmount()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('user sees a reported release even when a pre-update host omits target during HMR skew', async () => {
+    // Given a legacy update payload carrying current and latest without a target field
+    document.documentElement.lang = 'zh'
+    installFetch(async () => jsonResponse({ current: '0.4.38', latest: '0.4.39' }))
+    // When the notice parses the response
+    render(<UsageUpdateNotice />)
+    await flushAsync()
+    // Then the update reminder still renders instead of being dropped
+    expect(screen.getByRole('button', { name: '查看更新说明并更新 dsh-web v0.4.39' }).textContent).toBe('dsh-web v0.4.39 可更新')
   })
 
   it('user reads updated banner copy when the host locale switches', async () => {

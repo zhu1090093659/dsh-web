@@ -4,7 +4,7 @@ Status: implemented
 
 位置部分已被 [usage foot card above the Settings row](2026-09-23-usage-foot-card-above-settings.md) 取代：卡片现位于「设置」行上方；DOM 挂载决策保持不变。
 
-更新提醒部分已被 [usage inline update with aggregated release notes and DSH-matched target](2026-12-26-usage-inline-update-and-aggregated-notes.md) 部分取代：第 7 条的 GitHub 发布说明外链与下文两条更新相关备选已被内联的「匹配 DSH 本体版本」更新流程取代；提醒的小时级可见性轮询与安静的失败关闭检查保持有效。
+更新提醒部分已被 [usage inline update with aggregated release notes and DSH-matched target](2026-12-26-usage-inline-update-and-aggregated-notes.md) 部分取代：第 7 条的 GitHub 发布说明外链与下文两条更新相关备选已被内联的「匹配 DSH 本体版本」更新流程取代；提醒的位置与安静的失败关闭检查保持有效（轮询节奏与缓存期由上述取代笔记更新为 5 分钟可见轮询、2 分钟阈值聚焦/可见重查与 2 分钟负缓存）。
 
 部分取代了 [usage sidebar surface removed](../simplification/2026-09-18-usage-sidebar-surface-removed.md)：侧栏入口行、其可折叠面板与仅为该入口存在的 entry-core `actions` API 保持移除，但侧栏重新拥有一个用量界面——一张紧凑速览卡。
 
@@ -20,7 +20,7 @@ Status: implemented
 4. 收起后的 56px 栏轨通过 `data-sidebar-collapsed` 祖先门控隐藏卡片，沿用旧条的栏轨行为。
 5. 语义属性：卡片输出 `data-dsh-plugin="usage"` 与 `data-dsh-part="foot-card"`，以及裸值 `foot-card-main` / `foot-card-toggle` / `foot-card-strip` / `foot-card-usage` / `foot-card-balances` 部件行；契约新增这些行，旧 `data-dsh-usage-entry` / `data-dsh-usage-view` 锚点从 usage 插件行移除。
 6. 文案：新增五个 zh 键（`usage.foot.cost`、`usage.foot.noData`、`usage.foot.open`、`usage.foot.collapse`、`usage.foot.expand`）并配 en 镜像与 ru 语言包条目，其余复用已有键。
-7. 更新提醒（第 7 条被部分取代，见 [usage inline update with aggregated release notes and DSH-matched target](2026-12-26-usage-inline-update-and-aggregated-notes.md)）：卡片在展开态用量按钮上方、收起态一行摘要上方挂一个兄弟控件，仅在 `/api/dsh-usage/update` 报告存在兼容的更新版本且 `target` 可经 registry 原地更新时显示。宿主仍从 `@linxin666/dsh-usage` 清单读取当前安装家族版本、缓存成功结果并在失败时不缓存直接失败关闭，浏览器在页面可见时仍每小时刷新固定同源路由（预下载状态轮询仅在弹窗打开时进行）。已被取代的旧事实（旧行为：点击外链打开最新 GitHub 发布说明、绝不写 profile 也不重启 DSH）：该控件现为 `<button>`，点击打开页内弹窗，聚合展示 `(current, targetVersion]` 的更新说明并在后台把包预下载进 pnpm store；安装与任何重启只在用户显式确认后通过官方 `pluginManager.updateBundle` 与 plugin-manager 重启方案执行。收起摘要条在提醒旁保持自身单行内容不变。
+7. 更新提醒（第 7 条被部分取代，见 [usage inline update with aggregated release notes and DSH-matched target](2026-12-26-usage-inline-update-and-aggregated-notes.md)）：卡片在展开态用量按钮上方、收起态一行摘要上方挂一个兄弟控件，仅在 `/api/dsh-usage/update` 报告存在兼容的更新版本且 `target` 可经 registry 原地更新时显示。宿主从 `@linxin666/dsh-usage` 清单读取运行中家族版本，找到兼容更新时缓存计划一小时、未找到时只缓存两分钟并在失败时不缓存直接失败关闭；浏览器在页面可见时每 5 分钟刷新固定同源路由，失败 1 分钟重试，可见性恢复、窗口聚焦或联网且距上次检查满 2 分钟时立即重查（预下载状态轮询仅在弹窗打开或任务运行中进行）。已被取代的旧事实（旧行为：点击外链打开最新 GitHub 发布说明、绝不写 profile 也不重启 DSH）：该控件现为 `<button>`，点击打开页内弹窗，聚合展示 `(current, targetVersion]` 的更新说明并在后台把包预下载进 pnpm store；安装与任何重启只在用户显式确认后通过官方 `pluginManager.updateBundle` 与 plugin-manager 重启方案执行。收起摘要条在提醒旁保持自身单行内容不变。
 
 ## Alternatives considered
 

@@ -5,9 +5,12 @@ import { t } from './locales.ts'
 import { UsageUpdateDialog, markJobReloadedOnce } from './UsageUpdateDialog.tsx'
 import styles from './usage.module.css'
 
-export const USAGE_UPDATE_POLL_MS = 60 * 60 * 1000
+export const USAGE_UPDATE_POLL_MS = 5 * 60 * 1000
+export const USAGE_UPDATE_RETRY_POLL_MS = 60 * 1000
+export const USAGE_UPDATE_RECHECK_STALE_MS = 2 * 60 * 1000
 export const USAGE_UPDATE_ACTIVE_POLL_MS = 2_000
 const UPDATE_FETCH_TIMEOUT_MS = 10_000
+const FAMILY_TARGET_PACKAGE = '@linxin666/dsh-web-all'
 
 interface UpdateBannerInfo {
   current: string
@@ -54,7 +57,13 @@ function parseUpdate(value: Partial<UsageUpdateView> | null): UpdateBannerInfo |
   if (value === null || typeof value !== 'object' || typeof value.current !== 'string' || !isReleaseVersion(value.current)) return null
   const job = parseJob(value.job)
   const latest = typeof value.latest === 'string' && isReleaseVersion(value.latest) && isNewerRelease(value.current, value.latest) ? value.latest : null
-  const target = typeof value.target === 'string' && value.target !== '' ? value.target : job !== undefined ? job.target : null
+  const target = typeof value.target === 'string' && value.target !== ''
+    ? value.target
+    : job !== undefined
+      ? job.target
+      : value.target === undefined && latest !== null
+        ? FAMILY_TARGET_PACKAGE
+        : null
   if (target === null) return null
   const pendingRestart = job !== undefined && job.phase === 'done' && job.restartRequired === true
   const runningJob = job !== undefined && job.phase === 'running'
@@ -126,7 +135,7 @@ export function UsageUpdateNotice(props: UsageUpdateNoticeProps = {}): ReactNode
     let refreshingView = false
     let refreshingJob = false
     let fast = false
-    let lastCheckedAt = 0
+    let lastCheckedAt: number | null = null
     let timer: number | undefined
 
     function clearRefresh(): void {
@@ -155,12 +164,15 @@ export function UsageUpdateNotice(props: UsageUpdateNoticeProps = {}): ReactNode
       refreshingView = true
       clearRefresh()
       lastCheckedAt = Date.now()
+      let retrySoon = false
       try {
         const response = await fetch('api/dsh-usage/update', {
           cache: 'no-store',
           signal: AbortSignal.timeout(UPDATE_FETCH_TIMEOUT_MS),
         })
-        if (response.ok) {
+        if (!response.ok) {
+          retrySoon = true
+        } else {
           const body = await response.json() as Partial<UsageUpdateView> | null
           const rawJob = body !== null && typeof body === 'object' ? parseJob(body.job) : undefined
           const next = parseUpdate(body)
@@ -179,9 +191,10 @@ export function UsageUpdateNotice(props: UsageUpdateNoticeProps = {}): ReactNode
           }
         }
       } catch {
+        retrySoon = true
       } finally {
         refreshingView = false
-        if (!disposed) scheduleRefresh()
+        if (!disposed) scheduleRefresh(retrySoon ? USAGE_UPDATE_RETRY_POLL_MS : intervalMs())
       }
     }
 
@@ -243,22 +256,34 @@ export function UsageUpdateNotice(props: UsageUpdateNoticeProps = {}): ReactNode
       },
     }
 
+    function onActiveSignal(): void {
+      if (disposed || document.visibilityState !== 'visible' || refreshingView) return
+      const elapsed = lastCheckedAt === null ? null : Date.now() - lastCheckedAt
+      if (elapsed === null || elapsed >= USAGE_UPDATE_RECHECK_STALE_MS) {
+        void tick()
+        return
+      }
+      scheduleRefresh(Math.max(0, intervalMs() - elapsed))
+    }
+
     function onVisibility(): void {
       if (document.visibilityState !== 'visible') {
         clearRefresh()
         return
       }
-      const remaining = Math.max(0, intervalMs() - (Date.now() - lastCheckedAt))
-      if (remaining === 0) void tick()
-      else scheduleRefresh(remaining)
+      onActiveSignal()
     }
     document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('focus', onActiveSignal)
+    window.addEventListener('online', onActiveSignal)
     void refreshView()
     return () => {
       disposed = true
       pollerRef.current = null
       clearRefresh()
       document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('focus', onActiveSignal)
+      window.removeEventListener('online', onActiveSignal)
     }
   }, [applyJobToBanner, maybeReloadForDoneJob])
 

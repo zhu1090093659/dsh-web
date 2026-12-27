@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -233,6 +235,38 @@ describe('home summary pure selection model', () => {
 })
 
 describe('HomeHeroFrame HOC wrapper behavior', () => {
+  it('user opening a popup above the home summary composer is not clipped by the shrunk scroll body overflow', () => {
+    // Given the home summary stylesheet and a rendered hero frame wrapping the official scroll body
+    const cleanCss = readFileSync(resolve(process.cwd(), 'src/client/home-summary.module.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+    const hostHeroRule = ".root[data-phase='hero'] :where(:scope, *) .scrollBody"
+    const classAndAttrCount = (selector: string): number => (selector.match(/\.[\w-]+|\[[^\]]*\]/g) ?? []).length
+    const flag = flagSource(true)
+    const { container } = renderNode(
+      <HomeHeroFrame
+        hero={true}
+        controller={makeController({ host: HOST_MIRROR }).controller}
+        onOpenBoard={() => {}}
+        onOpenTask={() => {}}
+        onNewTask={() => {}}
+        currentWorkspace={workspaceSource('ws-1')}
+        homeSummaryEnabledSource={flag.source}
+      >
+        <div data-conversation-scroll=""><div>composer</div></div>
+      </HomeHeroFrame>,
+    )
+    // When the descendant rule overriding the scroll body's overflow is selected from the stylesheet
+    const override = cleanCss.split('}')
+      .map(chunk => chunk.split('{'))
+      .map(parts => ({ selector: (parts[0] ?? '').trim(), body: parts.slice(1).join('{').trim() }))
+      .find(rule => rule.selector.includes('[data-conversation-scroll]') && rule.body.includes('overflow: visible'))
+    // Then the wrapper exposes the official scroll body and the override outranks the host hero overflow-y: auto rule
+    expect(container.querySelector('[data-dsh-taskboard-hero-frame]')?.firstElementChild?.hasAttribute('data-conversation-scroll')).toBe(true)
+    expect(override?.body ?? '').toContain('flex: none')
+    expect(override?.body ?? '').toContain('overflow: visible')
+    expect(override?.body ?? '').not.toContain('!important')
+    expect(classAndAttrCount(override?.selector ?? '')).toBeGreaterThan(classAndAttrCount(hostHeroRule))
+  })
+
   it('user on a non-home phase or toggling phase gets zero extra wrapper or card DOM, and home gets card after children', () => {
     // Given a mounted HomeHeroFrame around a conversation scroll body with the summary switch on
     const body = <div data-testid="scroll-body">composer</div>

@@ -9,7 +9,9 @@
   overflow-y: auto;
 }
 
-.heroFrame [data-conversation-scroll] {
+/* Outranks ui-conversation's (0,3,0) hero scroll-body overflow-y: auto rule; otherwise
+ * the flex:none scroll body stays a scrollport and clips upward composer popups. */
+.heroFrame[data-dsh-taskboard-hero-frame] [data-conversation-scroll][data-conversation-scroll] {
   flex: none;
   overflow: visible;
 }

@@ -17,7 +17,7 @@ import { ModelEffortPreferences } from './core/model-efforts.ts'
 import { busyEnterBehavior } from './core/prompt-mode.ts'
 import { BridgeHub } from './core/hub.ts'
 import { createOwnerPeer } from './core/owner-peer.ts'
-import { PairingService, createAeadSecretLookup, createAeadSecretResolver } from './core/pairing.ts'
+import { PairingService, createAeadSecretLookup } from './core/pairing.ts'
 import { LiveActivityNotifier } from './core/liveactivity.ts'
 import { PUSH_STARTUP_QUIET_MS, PushNotifier, type PushRoute } from './core/push.ts'
 import { SessionFocusTracker } from './host/session-focus.ts'
@@ -172,6 +172,8 @@ function makeUpgradeHandler(hub: BridgeHub, roster: DeviceRoster, log: (message:
     const token = presentedTokenOf(req)
     const device = token === undefined ? undefined : roster.authenticate(token)
     const auth: ConnectionAuth | undefined = device === undefined ? undefined : { deviceId: device.deviceId }
+    const lookup = createAeadSecretLookup(pairing, roster)
+    let deviceIdFromAead: string | undefined
     serveUpgrade({
       socket,
       secWebSocketKey: key,
@@ -180,8 +182,13 @@ function makeUpgradeHandler(hub: BridgeHub, roster: DeviceRoster, log: (message:
       ...(auth === undefined ? {} : { auth }),
       aead: {
         required: false,
-        resolveSecret: createAeadSecretResolver(pairing, roster),
+        resolveSecret: (rid) => {
+          const match = lookup(rid)
+          deviceIdFromAead = match?.deviceId
+          return match?.secret
+        },
       },
+      resolveAeadAuth: () => (deviceIdFromAead === undefined ? undefined : { deviceId: deviceIdFromAead }),
     })
   }
 }

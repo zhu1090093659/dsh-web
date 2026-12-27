@@ -956,6 +956,11 @@
   gap: 16px;
 }
 
+.timelineInner > * {
+  --dsh-chat-content-width: initial;
+  --dsh-composer-card-max-width: initial;
+}
+
 .loadMoreWrap {
   display: flex;
   justify-content: center;
@@ -973,7 +978,7 @@
   flex-direction: column;
   align-items: flex-end;
   gap: 8px;
-  max-width: min(calc(var(--dsh-chat-content-width, 760px) * 0.72), 82%);
+  max-width: min(var(--dsh-chat-bubble-max-width, calc(760px * 0.72)), 82%);
   min-width: 0;
 }
 

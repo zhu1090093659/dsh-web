@@ -8,12 +8,11 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 
 /**
  * Pinned union of dsh.client.inject module ids across every workspace
- * package. Re-verified for the 0.3.0-rc.4 cohort plus 0.4.0-alpha.2 dual-generation
- * compatibility (fifteen names: in 0.2.3-alpha.3 `dsh-client-ui-slots` became
- * an `immediately: true` dynamic plugin row alongside `ui-primitives` and
- * `ui-dockkit`, while `dsh-client-store` remains a static module; in 0.4.0-alpha.2
- * `dsh-client-input-trigger` split out of `dsh-client-ui-input-trigger` as the
- * owner of `ctx.inputTriggers`):
+ * package. Re-verified against the DSH 0.4.0-rc.1 client roster (fifteen names:
+ * in 0.2.3-alpha.3 `dsh-client-ui-slots` became an `immediately: true` dynamic plugin
+ * row alongside `ui-primitives` and `ui-dockkit`, while `dsh-client-store` remains
+ * a static module; in 0.4.0-alpha.2 `dsh-client-input-trigger` split out of
+ * `dsh-client-ui-input-trigger` as the owner of `ctx.inputTriggers`):
  * each name is a browser
  * roster row of the shell composition (dsh-web-app cordis.patch.yml
  * dsh.client rows) or a frozen static module (dsh-client-ui-slots;
@@ -79,11 +78,11 @@ function collectInjects() {
   return [...names].sort()
 }
 
-test('every dsh.client.inject name is an approved 0.3.0-rc.4 / 0.4.0-alpha.2 client module', () => {
+test('every dsh.client.inject name is an approved 0.4.0-rc.1 client module', () => {
   for (const name of collectInjects()) {
     assert.ok(
       APPROVED_INJECT_MODULES.includes(name),
-      `inject name outside the approved 0.3.0-rc.4 / 0.4.0-alpha.2 module set: ${name}`,
+      `inject name outside the approved 0.4.0-rc.1 module set: ${name}`,
     )
   }
 })

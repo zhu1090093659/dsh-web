@@ -68,7 +68,7 @@ pnpm market:check
 node scripts/verify-version.mjs 0.4.38
 ```
 
-CI 与发布挂载冒烟测试挂载目标为 `@deepseek-ai/dsh@0.4.0-alpha.2`，与家族包通过 `dsh.engines.dsh >=0.4.0-alpha.2` 声明的最低宿主版本一致。
+CI 与发布挂载冒烟测试挂载目标为 `@deepseek-ai/dsh@0.4.0-rc.1`，与家族包通过 `dsh.engines.dsh >=0.4.0-rc.1` 声明的最低宿主版本一致。
 
 ### Registry 发布后核对与挂载验证
 

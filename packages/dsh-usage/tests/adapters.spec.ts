@@ -422,3 +422,83 @@ describe('providerErrorMessage', () => {
     expect(providerErrorMessage(500, 'whatever')).toBe('HTTP 500')
   })
 })
+
+describe('Kimi For Coding plan parse', () => {
+  const adapter = adapterFor('kimi-coding')!
+
+  it('operator sees precise rolling and monthly usage without the retired weekly placeholder', () => {
+    // Given the official response after removal of the weekly quota
+    const body = {
+      usage: { limit: '100', remaining: '100', resetTime: '2026-12-28T13:15:54.650Z' },
+      limits: [{ window: { duration: 300, timeUnit: 'TIME_UNIT_MINUTE' }, detail: { limit: '100', used: '3' } }],
+      usages: {
+        limit_5h: { used_ratio: '0.0256', reset_time: '2026-12-27T08:00:00.000Z' },
+        limit_month_total: { used_ratio: '0.1651', reset_time: '2027-01-01T00:00:00.000Z' },
+        limit_month_code: { used_ratio: '0.0258', reset_time: '2027-01-01T00:00:00.000Z' },
+      },
+      user: { membership: { level: 'Kimi Code' } },
+    }
+
+    // When the API-key adapter parses the response
+    const parsed = adapter.plan?.parse(200, body)
+
+    // Then precise rolling and monthly ratios replace the integer and placeholder readings
+    expect(parsed).toEqual({
+      planName: 'Kimi Code',
+      windows: [
+        { key: '5h', percent: 2.56, resetsAt: '2026-12-27T08:00:00.000Z' },
+        { key: 'monthMembership', percent: 0.1651 * 100, resetsAt: '2027-01-01T00:00:00.000Z' },
+        { key: 'monthCode', percent: 2.58, resetsAt: '2027-01-01T00:00:00.000Z' },
+      ],
+    })
+  })
+
+  it('operator keeps legacy weekly parsing only when detailed usage is absent', () => {
+    // Given the legacy response without a detailed usages object
+    const body = {
+      usage: { limit: '100', used: '40', resetTime: '2026-08-31T00:00:00Z' },
+      limits: [{ window: { duration: 300, timeUnit: 'TIME_UNIT_MINUTE' }, detail: { limit: '100', used: '10' } }],
+    }
+
+    // When the adapter parses that response
+    const parsed = adapter.plan?.parse(200, body)
+
+    // Then the existing five-hour and weekly windows remain available
+    expect(parsed?.windows).toEqual([
+      { key: '5h', name: undefined, percent: 10, resetsAt: undefined },
+      { key: 'week', name: 'Weekly', percent: 40, resetsAt: '2026-08-31T00:00:00.000Z' },
+    ])
+  })
+
+  it('operator does not resurrect the retired weekly placeholder from an empty detailed object', () => {
+    // Given a response whose detailed usage object is present but empty
+    const body = {
+      usage: { limit: '100', remaining: '100' },
+      limits: [{ window: { duration: 300, timeUnit: 'TIME_UNIT_MINUTE' }, detail: { limit: '100', used: '2' } }],
+      usages: {},
+    }
+
+    // When the adapter parses the response
+    const parsed = adapter.plan?.parse(200, body)
+
+    // Then only the real rolling window is shown
+    expect(parsed?.windows).toEqual([{ key: '5h', name: undefined, percent: 2, resetsAt: undefined }])
+  })
+
+  it.each([
+    ['300 minutes', 300, 'TIME_UNIT_MINUTE', '5h'],
+    ['5 hours', 5, 'TIME_UNIT_HOUR', '5h'],
+    ['10080 minutes', 10_080, 'TIME_UNIT_MINUTE', 'week'],
+    ['168 hours', 168, 'TIME_UNIT_HOUR', 'week'],
+    ['7 days', 7, 'TIME_UNIT_DAY', 'week'],
+  ])('operator sees %s as a localized window', (_label, duration, timeUnit, key) => {
+    // Given a limit expressed with a supported time unit
+    const body = { limits: [{ window: { duration, timeUnit }, detail: { limit: '100', used: '10' } }] }
+
+    // When the adapter normalizes the window duration
+    const parsed = adapter.plan?.parse(200, body)
+
+    // Then it uses the shared locale key instead of a raw provider duration
+    expect(parsed?.windows).toEqual([{ key, name: undefined, percent: 10, resetsAt: undefined }])
+  })
+})

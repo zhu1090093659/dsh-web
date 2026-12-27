@@ -152,6 +152,25 @@ function moonshotBalance(host: string, currency: string, ids: readonly string[])
 }
 
 
+const KIMI_USAGE_WINDOWS: ReadonlyArray<readonly [string, string]> = [
+  ['limit_5h', '5h'],
+  ['limit_7d', 'week'],
+  ['limit_month_total', 'monthMembership'],
+  ['limit_month_code', 'monthCode'],
+]
+
+function kimiLimitKey(window: unknown): string {
+  if (typeof window !== 'object' || window === null) return 'window'
+  const row = window as Record<string, unknown>
+  const duration = toNum(row.duration)
+  const unit = str(row.timeUnit)?.toUpperCase().replace(/^TIME_UNIT_/, '')
+  const minutesPerUnit = unit === 'MINUTE' ? 1 : unit === 'HOUR' ? 60 : unit === 'DAY' ? 1_440 : undefined
+  if (duration === undefined) return 'window'
+  if (minutesPerUnit === undefined) return `w-${duration}`
+  const minutes = duration * minutesPerUnit
+  return minutes === 300 ? '5h' : minutes === 10_080 ? 'week' : `w-${duration}`
+}
+
 const KIMI_CODING: ProviderAdapter = {
   ids: ['kimi-coding'],
   displayName: 'Kimi For Coding',
@@ -160,7 +179,7 @@ const KIMI_CODING: ProviderAdapter = {
     parse: (status, body) => {
       if (status !== 200 || typeof body !== 'object' || body === null) return undefined
       const root = body as Record<string, unknown>
-      const windows: PlanWindowView[] = []
+      const windows = new Map<string, PlanWindowView>()
       const limits = root.limits
       if (Array.isArray(limits)) {
         for (const entry of limits) {
@@ -169,28 +188,41 @@ const KIMI_CODING: ProviderAdapter = {
           const window = (entry as Record<string, unknown>).window
           if (typeof detail !== 'object' || detail === null) continue
           const row = detail as Record<string, unknown>
-          const duration = typeof window === 'object' && window !== null ? toNum((window as Record<string, unknown>).duration) : undefined
-          const unit = typeof window === 'object' && window !== null ? str((window as Record<string, unknown>).timeUnit) : undefined
-          const key = duration === 300 && unit === 'TIME_UNIT_MINUTE' ? '5h' : duration !== undefined ? `w-${duration}` : 'window'
+          const key = kimiLimitKey(window)
           const percent = quotaUsedPercent(row.used, row.remaining, row.limit)
-          windows.push({ key, name: str(row.name), percent, resetsAt: toIso(row.resetTime) })
+          windows.set(key, { key, name: str(row.name), percent, resetsAt: toIso(row.resetTime) })
         }
       }
-      const usage = root.usage
-      if (typeof usage === 'object' && usage !== null) {
+      const usages = root.usages
+      if (typeof usages === 'object' && usages !== null && !Array.isArray(usages)) {
+        const rows = usages as Record<string, unknown>
+        for (const [id, key] of KIMI_USAGE_WINDOWS) {
+          const value = rows[id]
+          if (typeof value !== 'object' || value === null) continue
+          const row = value as Record<string, unknown>
+          const ratio = toNum(row.used_ratio)
+          const previous = windows.get(key)
+          const percent = ratio === undefined ? previous?.percent : clampPercent(ratio * 100)
+          const resetsAt = toIso(row.reset_time) ?? previous?.resetsAt
+          windows.set(key, { key, ...(percent !== undefined ? { percent } : {}), ...(resetsAt !== undefined ? { resetsAt } : {}) })
+        }
+      } else {
+        const usage = root.usage
+        if (typeof usage === 'object' && usage !== null) {
         const weekly = usage as Record<string, unknown>
-        windows.push({
+          windows.set('week', {
           key: 'week',
           name: 'Weekly',
           percent: quotaUsedPercent(weekly.used, weekly.remaining, weekly.limit),
           resetsAt: toIso(weekly.resetTime),
         })
+        }
       }
-      if (windows.length === 0) return undefined
+      if (windows.size === 0) return undefined
       const user = root.user
       const membership = typeof user === 'object' && user !== null ? (user as Record<string, unknown>).membership : undefined
       const planName = typeof membership === 'object' && membership !== null ? str((membership as Record<string, unknown>).level) : undefined
-      return { planName, windows }
+      return { planName, windows: [...windows.values()] }
     },
   },
 }

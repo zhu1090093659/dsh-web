@@ -646,10 +646,14 @@ export class PredictionClientController {
       const stored = this.persistence.read(facts.sessionId)
       if (stored !== undefined && stored.effectiveRoute !== '') track.sessionModel = stored.effectiveRoute
     }
-    if (isCompletedReplyTail(facts) && (track.latestTurn === undefined || facts.turn >= track.latestTurn)) {
-      track.latestTurn = facts.turn
-      track.latestTurnSeq = facts.seq
-      track.anchorReady = true
+    if (isCompletedReplyTail(facts)) {
+      const stored = this.persistence.read(facts.sessionId)
+      const belowStored = stored !== undefined && facts.turn < stored.turn && (track.latestTurn === undefined || track.latestTurn < stored.turn)
+      if (!belowStored && (track.latestTurn === undefined || facts.turn >= track.latestTurn)) {
+        track.latestTurn = facts.turn
+        track.latestTurnSeq = facts.seq
+        track.anchorReady = true
+      }
     }
     this.evaluateTrack(track, config)
   }
@@ -680,6 +684,14 @@ export class PredictionClientController {
     }
 
     const draftReady = isDraftPromptable(track.latest)
+    const stored = force ? undefined : this.persistence.read(track.sessionId)
+
+    // Turn tails mount and observe in arbitrary order; an anchor older than stored must neither clear it nor request.
+    if (stored !== undefined && track.latestTurn !== undefined && track.latestTurn < stored.turn) {
+      if (!draftReady) this.hideFor(track.sessionId)
+      return
+    }
+
     const signature = this.anchorSignature(track, config)
     if (track.inflight !== undefined && (
       !draftReady
@@ -702,6 +714,47 @@ export class PredictionClientController {
     }
 
     if (!draftReady || !track.anchorReady || signature === '') return
+
+    // Restore precedes manual and agents gates: matching stored candidates never auto-request.
+    if (stored !== undefined) {
+      const matches = stored.turn === track.latestTurn
+        && stored.seq === track.latestTurnSeq
+        && stored.signature === signature
+        && stored.effectiveRoute === this.effectiveRouteFor(track, config)
+      if (matches) {
+        if (!stored.visible || stored.dismissed || stored.consumed) {
+          track.dismissedSignature = stored.signature
+          track.lastRequestedSignature = stored.signature
+          if (config.predictionTiming !== 'manual') {
+            this.hideFor(track.sessionId)
+            return
+          }
+        } else if (track.dismissedSignature !== signature) {
+          let restoreSpan: TokenSpanLike
+          try {
+            restoreSpan = track.actions.captureInsertion()
+          } catch {
+            return
+          }
+          if (restoreSpan.draftRev !== track.latest.draftRev) return
+          track.lastRequestedSignature = stored.signature
+          this.publish({
+            sessionId: track.sessionId,
+            candidates: [...stored.candidates],
+            activeIndex: 0,
+            visible: true,
+            draftRev: restoreSpan.draftRev,
+            turn: stored.turn,
+            seq: stored.seq,
+            generation: track.generation,
+            signature: stored.signature,
+          })
+          return
+        }
+      } else {
+        this.persistence.clear(track.sessionId)
+      }
+    }
 
     if (config.predictionTiming === 'manual' && !force) {
       const current = this.store.getSnapshot()
@@ -732,46 +785,6 @@ export class PredictionClientController {
       if (track.lastRequestedSignature === signature) track.lastRequestedSignature = undefined
       this.hideFor(track.sessionId)
       return
-    }
-
-    const stored = force ? undefined : this.persistence.read(track.sessionId)
-    if (stored !== undefined) {
-      const matches = stored.turn === track.latestTurn
-        && stored.seq === track.latestTurnSeq
-        && stored.signature === signature
-        && stored.effectiveRoute === this.effectiveRouteFor(track, config)
-      if (matches) {
-        if (!stored.visible || stored.dismissed || stored.consumed) {
-          track.dismissedSignature = stored.signature
-          track.lastRequestedSignature = stored.signature
-          this.hideFor(track.sessionId)
-          return
-        }
-        if (track.dismissedSignature !== signature) {
-          let restoreSpan: TokenSpanLike
-          try {
-            restoreSpan = track.actions.captureInsertion()
-          } catch {
-            return
-          }
-          if (restoreSpan.draftRev !== track.latest.draftRev) return
-          track.lastRequestedSignature = stored.signature
-          this.publish({
-            sessionId: track.sessionId,
-            candidates: [...stored.candidates],
-            activeIndex: 0,
-            visible: true,
-            draftRev: restoreSpan.draftRev,
-            turn: stored.turn,
-            seq: stored.seq,
-            generation: track.generation,
-            signature: stored.signature,
-          })
-          return
-        }
-      } else {
-        this.persistence.clear(track.sessionId)
-      }
     }
 
     if (!force && (track.lastRequestedSignature === signature || track.dismissedSignature === signature)) return

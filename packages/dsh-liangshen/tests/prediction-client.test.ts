@@ -1451,6 +1451,120 @@ describe('liangshen client prediction controller', () => {
     expect(fakeRe.submitCalls).toHaveLength(1)
     h2.controller.dispose()
   })
+
+  it('user ascending multi-turn observe on ready rebuild restores stored latest turn with zero POST', async () => {
+    // Given: stored visible candidates for turn 10 seq 100 from a prior controller
+    const backing = makeMemoryStorage()
+    const original = ['核对训练进度', '整理发布说明', '检查回归结果']
+    const h1 = makeHarness({ extraOptions: { storage: backing.storage, isConfigReady: () => true } })
+    h1.respond(() => Promise.resolve(okResponse(original)))
+    await observePersisted(h1, makeFakeActions(), { turn: 10, seq: 100 })
+    h1.controller.dispose()
+    // When: a rebuilt controller whose config is already ready observes older turn tails before the latest turn
+    const h2 = makeHarness({ extraOptions: { storage: backing.storage, isConfigReady: () => true } })
+    const fake = makeFakeActions({ draftRev: 19 })
+    h2.controller.observe(facts({ turn: 1, seq: 5, draftRev: 19 }), fake.actions, 'obs-turn-1')
+    h2.controller.refreshConfig()
+    h2.controller.observe(facts({ turn: 3, seq: 25, draftRev: 19 }), fake.actions, 'obs-turn-3')
+    const snapshotBeforeLatest = h2.controller.getSnapshot()
+    h2.controller.observe(facts({ turn: 10, seq: 100, draftRev: 19 }), fake.actions, 'obs-turn-10')
+    h2.controller.refreshConfig()
+    await flushMicrotasks()
+    // Then: older turns neither cleared storage nor requested, and latest restored exact candidates at live draftRev
+    expect(snapshotBeforeLatest.visible).toBe(false)
+    expect(h2.fetchCalls).toHaveLength(0)
+    expect(h2.controller.getSnapshot()).toMatchObject({
+      sessionId: 's1', visible: true, turn: 10, seq: 100, draftRev: 19, candidates: original,
+    })
+    expect(diskRecordOf(backing, 's1')).toMatchObject({ turn: 10, seq: 100, visible: true, candidates: original })
+    h2.controller.dispose()
+  })
+
+  it('user shuffled multi-turn observe never hides or clears restored candidates from late older turn tails', async () => {
+    // Given: stored visible candidates for turn 10 seq 100 and a rebuilt controller with ready config
+    const backing = makeMemoryStorage()
+    const original = ['候选甲', '候选乙', '候选丙']
+    const h1 = makeHarness({ extraOptions: { storage: backing.storage } })
+    h1.respond(() => Promise.resolve(okResponse(original)))
+    await observePersisted(h1, makeFakeActions(), { turn: 10, seq: 100 })
+    h1.controller.dispose()
+    // When: turns observe in shuffled order with older tails both before and after the latest tail
+    const h2 = makeHarness({ extraOptions: { storage: backing.storage } })
+    const fake = makeFakeActions()
+    for (const [turn, seq] of [[4, 40], [10, 100], [2, 20], [8, 80]] as const) {
+      h2.controller.observe(facts({ turn, seq }), fake.actions, 'obs-turn-' + String(turn))
+    }
+    h2.controller.detach('s1', 'obs-turn-4')
+    h2.controller.detach('s1', 'obs-turn-2')
+    h2.controller.refreshConfig()
+    await flushMicrotasks()
+    // Then: stored turn 10 remains visible and on disk with zero POST regardless of older tail mounts or partial detaches
+    expect(h2.fetchCalls).toHaveLength(0)
+    expect(h2.controller.getSnapshot()).toMatchObject({ visible: true, turn: 10, seq: 100, candidates: original })
+    expect(diskRecordOf(backing, 's1')).toMatchObject({ turn: 10, visible: true, candidates: original })
+    h2.controller.dispose()
+  })
+
+  it('user agents mode restores stored candidates across full track detach even while a descendant still runs', async () => {
+    // Given: stored candidates generated in agents mode with history reference enabled while descendants were settled
+    let childRunning = false
+    const timingConfig = { promptPrediction: true, predictionCandidates: 3, predictionTiming: 'agents' as const, predictionHistoryReference: true }
+    const sessionList = {
+      getSnapshot: () => ({
+        byId: {
+          s1: { running: false },
+          child: { parentId: 's1', origin: 'subagent', running: childRunning },
+        },
+      }),
+      subscribe: () => () => {},
+    }
+    const backing = makeMemoryStorage()
+    const original = ['先确认子任务状态', '再看汇总结果']
+    const h1 = makeHarness({ config: timingConfig, extraOptions: { storage: backing.storage, sessionList } })
+    h1.respond(() => Promise.resolve(okResponse(original)))
+    await observePersisted(h1, makeFakeActions(), { turn: 10, seq: 100 })
+    expect(diskRecordOf(backing, 's1')?.candidates).toEqual(original)
+    h1.controller.dispose()
+    // When: rebuilt controller loses its last observer after older turns and re-observes with a running descendant
+    childRunning = true
+    const h2 = makeHarness({ config: timingConfig, extraOptions: { storage: backing.storage, sessionList } })
+    const fake = makeFakeActions()
+    h2.controller.observe(facts({ turn: 1, seq: 5 }), fake.actions, 'first-old')
+    h2.controller.detach('s1', 'first-old')
+    h2.controller.observe(facts({ turn: 3, seq: 30 }), fake.actions, 'second-old')
+    h2.controller.observe(facts({ turn: 10, seq: 100 }), fake.actions, 'latest-tail')
+    h2.controller.observe(facts({ turn: 2, seq: 20 }), fake.actions, 'late-old')
+    await flushMicrotasks()
+    // Then: exact stored candidates restored with zero POST despite running descendant and track recreation
+    expect(h2.fetchCalls).toHaveLength(0)
+    expect(h2.controller.getSnapshot()).toMatchObject({ visible: true, turn: 10, seq: 100, candidates: original })
+    expect(diskRecordOf(backing, 's1')).toMatchObject({ turn: 10, visible: true, candidates: original })
+    h2.controller.dispose()
+  })
+
+  it('user genuinely newer turn after older-turn observations clears old record and generates once', async () => {
+    // Given: stored visible candidates for turn 10 seq 100
+    const backing = makeMemoryStorage()
+    const h1 = makeHarness({ extraOptions: { storage: backing.storage } })
+    h1.respond(() => Promise.resolve(okResponse(['旧轮候选一', '旧轮候选二'])))
+    await observePersisted(h1, makeFakeActions(), { turn: 10, seq: 100 })
+    h1.controller.dispose()
+    // When: rebuilt controller first sees an older turn 3 and then a genuinely newer turn 11
+    const h2 = makeHarness({ extraOptions: { storage: backing.storage } })
+    const fake = makeFakeActions()
+    h2.controller.observe(facts({ turn: 3, seq: 30 }), fake.actions, 'obs-turn-3')
+    await flushMicrotasks()
+    const diskAfterOlder = diskRecordOf(backing, 's1')
+    h2.respond(() => Promise.resolve(okResponse(['新轮候选甲', '新轮候选乙'])))
+    h2.controller.observe(facts({ turn: 11, seq: 110 }), fake.actions, 'obs-turn-11')
+    await flushMicrotasks()
+    // Then: older turn left turn 10 untouched while newer turn 11 replaced it with exactly one request
+    expect(diskAfterOlder).toMatchObject({ turn: 10, visible: true, candidates: ['旧轮候选一', '旧轮候选二'] })
+    expect(h2.fetchCalls).toHaveLength(1)
+    expect(h2.controller.getSnapshot()).toMatchObject({ visible: true, turn: 11, seq: 110, candidates: ['新轮候选甲', '新轮候选乙'] })
+    expect(diskRecordOf(backing, 's1')).toMatchObject({ turn: 11, seq: 110, visible: true, candidates: ['新轮候选甲', '新轮候选乙'] })
+    h2.controller.dispose()
+  })
 })
 
 describe('prediction local feedback and history config client contract', () => {
@@ -1724,5 +1838,68 @@ describe('prediction generation timing', () => {
     expect(empty).toMatchObject({ manual: true, pending: false, visible: false })
     expect(h.fetchCalls).toHaveLength(1)
     h.controller.dispose()
+  })
+
+  it('user manual mode restores persisted visible candidates with zero POST and keeps dismiss non-automatic', async () => {
+    // Given: manual timing where one click generated and persisted visible candidates
+    const backing = makeMemoryStorage()
+    const config = { promptPrediction: true, predictionCandidates: 3, predictionTiming: 'manual' as const }
+    const h1 = makeHarness({ config, extraOptions: { storage: backing.storage } })
+    const fake1 = makeFakeActions()
+    h1.controller.observe(facts(), fake1.actions, 'm1')
+    h1.controller.request('s1')
+    await flushMicrotasks()
+    expect(h1.controller.getSnapshot().visible).toBe(true)
+    h1.controller.dispose()
+    // When: rebuilt manual controller observes the same turn, refreshes, and dismisses
+    const h2 = makeHarness({ config, extraOptions: { storage: backing.storage } })
+    const fake2 = makeFakeActions({ draftRev: 9 })
+    h2.controller.observe(facts({ draftRev: 9 }), fake2.actions, 'm2')
+    h2.controller.refreshConfig()
+    await flushMicrotasks()
+    const restored = h2.controller.getSnapshot()
+    const callsAfterRestore = h2.fetchCalls.length
+    const dismissed = h2.controller.dismiss()
+    await flushMicrotasks()
+    // Then: reload restored candidates directly without POST; dismiss showed the action again without retry
+    expect(restored).toMatchObject({ visible: true, turn: 1, seq: 10, draftRev: 9, candidates: ['补充单元测试', '运行测试验证', '总结本次改动'] })
+    expect(restored.manual).toBeUndefined()
+    expect(callsAfterRestore).toBe(0)
+    expect(dismissed).toBe(true)
+    expect(h2.controller.getSnapshot()).toMatchObject({ manual: true, visible: false })
+    expect(h2.fetchCalls).toHaveLength(0)
+    expect(diskRecordOf(backing, 's1')).toMatchObject({ visible: false, dismissed: true, consumed: false })
+    // And: a further rebuild after manual dismiss never resurrects candidates or sends a POST
+    const h3 = makeHarness({ config, extraOptions: { storage: backing.storage } })
+    h3.controller.observe(facts(), makeFakeActions().actions, 'm3')
+    await flushMicrotasks()
+    expect(h3.controller.getSnapshot()).toMatchObject({ manual: true, visible: false, candidates: [] })
+    expect(h3.fetchCalls).toHaveLength(0)
+    h2.controller.dispose()
+    h3.controller.dispose()
+  })
+
+  it('user manual mode restored candidates can be adopted directly with consumed tombstone and zero POST', async () => {
+    // Given: manual candidates persisted by an explicit click on one controller
+    const backing = makeMemoryStorage()
+    const config = { promptPrediction: true, predictionCandidates: 3, predictionTiming: 'manual' as const }
+    const h1 = makeHarness({ config, extraOptions: { storage: backing.storage } })
+    h1.controller.observe(facts(), makeFakeActions().actions, 'seed')
+    h1.controller.request('s1')
+    await flushMicrotasks()
+    h1.controller.dispose()
+    // When: rebuilt manual controller restores them and the user adopts index 1
+    const h2 = makeHarness({ config, extraOptions: { storage: backing.storage } })
+    const fake2 = makeFakeActions({ draftRev: 12 })
+    h2.controller.observe(facts({ draftRev: 12 }), fake2.actions, 'restored-manual')
+    await flushMicrotasks()
+    const adoptOk = h2.controller.adopt(1, { turn: 1, seq: 10 })
+    await flushMicrotasks()
+    // Then: adoption inserted and submitted once, persisted consumed, and never called prediction POST
+    expect(adoptOk).toBe(true)
+    expect(fake2.submitCalls).toEqual(['运行测试验证'])
+    expect(diskRecordOf(backing, 's1')).toMatchObject({ visible: false, dismissed: false, consumed: true })
+    expect(h2.fetchCalls).toHaveLength(0)
+    h2.controller.dispose()
   })
 })

@@ -20,7 +20,7 @@ Status: implemented
 
 两个设置下拉框的模型选项都来自 `GET /liangshen/prediction/models`，这是一条要求鉴权、只读的 Host 路由，调用 `listProviders()` 与 `listModels(provider)` 并带单 provider 超时上限（`PREDICTION_MODEL_CATALOG_TIMEOUT_MS`，默认 10 秒）。它只返回有界、去重、派生长度上限 321 的 `{ provider, model, label }` 条目，绝不暴露凭据或端点。部分 provider 失败或超时返回存活模型并置 `partial: true`；全部失败或超时返回受控 `internal_error` 且不暴露细节。浏览器 store 对 GET 应用自身超时（`PREDICTION_MODEL_CATALOG_CLIENT_TIMEOUT_MS`，默认 13 秒）并清理 abort/dispose 定时器，在加载与错误间保留上一份 ready 选项。原生 `<select>` 只在 `ready` 目录缺少已存值时标注不可用。用户文案归包内 zh/en 字典与集中的 `dsh-i18n` ru 镜像。
 
-`predictionTiming` 是默认 `turn` 的 volatile `turn | agents | manual` 选择，旧 profile 保持每轮后生成。`agents` 读取官方浏览器 `sessions.list` 快照中 `byId` 的 `origin === 'subagent'` `parentId`/`running`（排除普通 fork），带环保护遍历所有后代层级、忽略无关会话，并订阅列表，在最后个后代落定时重估同一锚点，不轮询也不新增 Host 路由；列表不可用时安全等待。`manual` 发布最新回合操作而不自动请求，只有显式 `request(sessionId)` 才清同签名 tombstone 并启动一次带进度状态的请求；收起手动候选后恢复操作而不重新生成。时机进入 `configKey` 与 `anchorSignature`。非空 `enhancementModel` 使用解析出的精确 provider/model，绝不读取 `predictionModel`，失败不改投；设置变化时客户端立即中止旧请求并清掉过期预览，Host 也独立丢弃迟到的在途旧结果。菜单状态只保留为键盘守卫，不再禁用增强点击或应用；不可增强状态显示不同的本地化提示原因。
+`predictionTiming` 是默认 `turn` 的 volatile `turn | agents | manual` 选择，旧 profile 保持每轮后生成。`agents` 读取官方浏览器 `sessions.list` 快照中 `byId` 的 `origin === 'subagent'` `parentId`/`running`（排除普通 fork），带环保护遍历所有后代层级、忽略无关会话，并订阅列表，在最后个后代落定时重估同一锚点，不轮询也不新增 Host 路由；列表不可用时安全等待。`manual` 发布最新回合操作而不自动请求（刷新重载时先零 POST 恢复匹配的已存可见候选），只有显式 `request(sessionId)` 才清同签名 tombstone 并启动一次带进度状态的请求；收起手动候选后恢复操作而不重新生成。时机进入 `configKey` 与 `anchorSignature`。非空 `enhancementModel` 使用解析出的精确 provider/model，绝不读取 `predictionModel`，失败不改投；设置变化时客户端立即中止旧请求并清掉过期预览，Host 也独立丢弃迟到的在途旧结果。菜单状态只保留为键盘守卫，不再禁用增强点击或应用；不可增强状态显示不同的本地化提示原因。
 
 ## Testing
 

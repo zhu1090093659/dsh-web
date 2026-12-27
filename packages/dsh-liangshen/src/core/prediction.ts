@@ -39,7 +39,7 @@ export const PREDICTION_HISTORY_SEARCH_LIMIT = 8
 export const PREDICTION_FEEDBACK_MAX_ITEMS_PER_KIND = 4
 export const PREDICTION_FEEDBACK_ITEM_MAX_CHARS = 200
 
-export const PREDICTION_TIMING_CHOICES = ['turn', 'agents', 'manual'] as const
+export const PREDICTION_TIMING_CHOICES = ['turn', 'agents', 'agentsJobs', 'manual'] as const
 export type PredictionTiming = typeof PREDICTION_TIMING_CHOICES[number]
 
 export interface PredictionConfig {

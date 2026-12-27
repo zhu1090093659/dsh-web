@@ -39,7 +39,7 @@ export const ru: Record<string, string> = {
   'settings.promptPrediction': 'Предсказание следующей команды',
   'settings.promptPredictionHint': 'После завершения ответа предлагает варианты следующей команды для пустого поля ввода. По умолчанию выключено.',
   'settings.predictionTiming': 'Момент генерации вариантов',
-  'settings.predictionTimingHint': 'После каждого хода, после завершения всего дерева субагентов или только по нажатию. По умолчанию — после каждого хода.',
+  'settings.predictionTimingHint': 'После каждого хода, после завершения дерева субагентов или после завершения и дерева субагентов, и фоновых задач этой сессии; в ручном режиме — только по нажатию. По умолчанию — после каждого хода.',
   'settings.predictionHistoryReference': 'Опора на историю сессий',
   'settings.predictionHistoryReferenceHint': 'Ищет релевантные фрагменты в прошлых сессиях той же рабочей директории для подсказок. По умолчанию выключено, независимо от переключателя предсказания; текущая сессия приоритетнее.',
   'settings.promptEnhancement': 'Улучшение Prompt',
@@ -101,5 +101,6 @@ export const ru: Record<string, string> = {
   'presentation.native': 'native',
   'predictionTiming.turn': 'Каждый ход',
   'predictionTiming.agents': 'Все субагенты',
+  'predictionTiming.agentsJobs': 'Агенты и фоновые задачи',
   'predictionTiming.manual': 'Вручную',
 }

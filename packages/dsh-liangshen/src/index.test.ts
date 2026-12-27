@@ -176,6 +176,7 @@ describe('workflow toggles and liangshenWorkflow service', () => {
       expect(resolveConfig(Config({ predictionCandidates: value })).predictionCandidates).toBe(value)
     }
     expect(() => Config({ predictionTiming: 'later' as never })).toThrow()
+    expect(resolveConfig(Config({ predictionTiming: 'agentsJobs' })).predictionTiming).toBe('agentsJobs')
   })
 
   it('operator resolves plain and live volatile workflow overrides independently', () => {

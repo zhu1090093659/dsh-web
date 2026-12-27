@@ -20,7 +20,7 @@ Status: implemented
 
 两个设置下拉框的模型选项都来自 `GET /liangshen/prediction/models`，这是一条要求鉴权、只读的 Host 路由，调用 `listProviders()` 与 `listModels(provider)` 并带单 provider 超时上限（`PREDICTION_MODEL_CATALOG_TIMEOUT_MS`，默认 10 秒）。它只返回有界、去重、派生长度上限 321 的 `{ provider, model, label }` 条目，绝不暴露凭据或端点。部分 provider 失败或超时返回存活模型并置 `partial: true`；全部失败或超时返回受控 `internal_error` 且不暴露细节。浏览器 store 对 GET 应用自身超时（`PREDICTION_MODEL_CATALOG_CLIENT_TIMEOUT_MS`，默认 13 秒）并清理 abort/dispose 定时器，在加载与错误间保留上一份 ready 选项。原生 `<select>` 只在 `ready` 目录缺少已存值时标注不可用。用户文案归包内 zh/en 字典与集中的 `dsh-i18n` ru 镜像。
 
-`predictionTiming` 是默认 `turn` 的 volatile `turn | agents | manual` 选择，旧 profile 保持每轮后生成。`agents` 读取官方浏览器 `sessions.list` 快照中 `byId` 的 `origin === 'subagent'` `parentId`/`running`（排除普通 fork），带环保护遍历所有后代层级、忽略无关会话，并订阅列表，在最后个后代落定时重估同一锚点，不轮询也不新增 Host 路由；列表不可用时安全等待。`manual` 发布最新回合操作而不自动请求（刷新重载时先零 POST 恢复匹配的已存可见候选），只有显式 `request(sessionId)` 才清同签名 tombstone 并启动一次带进度状态的请求；收起手动候选后恢复操作而不重新生成。时机进入 `configKey` 与 `anchorSignature`。非空 `enhancementModel` 使用解析出的精确 provider/model，绝不读取 `predictionModel`，失败不改投；设置变化时客户端立即中止旧请求并清掉过期预览，Host 也独立丢弃迟到的在途旧结果。菜单状态只保留为键盘守卫，不再禁用增强点击或应用；不可增强状态显示不同的本地化提示原因。
+`predictionTiming` 是默认 `turn` 的 volatile `turn | agents | agentsJobs | manual` 选择，旧 profile 保持每轮后生成。`agents` 读取官方浏览器 `sessions.list` 快照中 `byId` 的 `origin === 'subagent'` `parentId`/`running`（排除普通 fork），带环保护遍历所有后代层级、忽略无关会话，并订阅列表，在最后个后代落定时重估同一锚点，不轮询也不新增 Host 路由；列表不可用时安全等待。`agentsJobs`（标签「Agent 与后台全完成」/ `Agents & jobs`）把同一子 Agent 树门控与本会话拥有的后台任务门控叠加。后台任务门控由 `RemotePredictionJobRoster` 基于官方 Gateway `remote.$stream` + `remote:job.list`（`job/list`）端点实现，经 `ctx.inject(['remote:job'])` 软接入（不硬注入，缺少 job 命名空间不会阻塞梁神拨杆或设置卡挂载）：流按被 watch 会话做引用计数共享，只为锚点已就绪的 `agentsJobs` 轨道打开，在切换模式、最后一个观察者 detach、roster 卸载或控制器销毁时释放。只有 `owner === sessionId`、`attached !== true` 且状态不是 `completed`/`killed`/`failed` 的任务才阻塞（无主、他方会话与附带前台任务忽略；未知的非终态状态按未结束安全等待）。由于空列表在 `ClientJobsModel` 中没有 key，`RemotePredictionJobRoster` 自行记录每个条目的就绪位：初始未就绪，只有收到当前物理代里有效的 `type === 'rows'` 帧（含 `jobs: []`）才就绪，每次物理代 `open` 与 `carrierFailed` 时重新标为未就绪，流失败或退出时同样关闭就绪位。`remote:job` 不可用或流正在重连时不发 POST、保持等待；精确匹配当前签名的已存候选仍按共享签名恢复规则恢复。`manual` 发布最新回合操作而不自动请求（刷新重载时先零 POST 恢复匹配的已存可见候选），只有显式 `request(sessionId)` 才清同签名 tombstone 并启动一次带进度状态的请求；收起手动候选后恢复操作而不重新生成。时机进入 `configKey` 与 `anchorSignature`。非空 `enhancementModel` 使用解析出的精确 provider/model，绝不读取 `predictionModel`，失败不改投；设置变化时客户端立即中止旧请求并清掉过期预览，Host 也独立丢弃迟到的在途旧结果。菜单状态只保留为键盘守卫，不再禁用增强点击或应用；不可增强状态显示不同的本地化提示原因。
 
 ## Testing
 
@@ -51,6 +51,8 @@ Status: implemented
 为简化替换而读取私有 Lexical 编辑器，或用私有编辑器状态驱动发送被否决。私有节点与内部状态会耦合到壳层内部实现，并可能丢失 chip 或 quote。公开 slot 属主值与公开 InputActions 是唯一编辑器边界。
 
 轮询 Host Agent registry 或新增后代状态 endpoint 被否决。官方浏览器会话列表快照已经提供带订阅清理的血缘与运行状态，事件驱动重估避免第二事实源、轮询开销与新的鉴权面。预测与增强共用 `predictionModel` 也被否决，因为两种操作的费用、时延与质量要求独立。把打开或隐藏菜单视为草稿不可增强同样被否决：菜单守卫属于键盘处理，不属于鼠标资格。
+
+直接读取 `ctx.jobs.state.getSnapshot().rows[sessionId]` 并配合 `ctx.jobs.watchRows(sessionId)` 作为后台任务门控被否决。官方 `ClientJobsModel.rowsReplaced` 在列表变空时删除会话 key，且在原本不存在的 key 收到首帧空列表时不发出变更通知，导致 key 缺失同时混合了「加载中」「明确空列表」与「流断开被清除」三种状态。`RemotePredictionJobRoster` 改为在 Gateway 可重连流上消费整集 `job/list` 帧，显式记录每个条目的当代就绪位并精确观测空数组，不轮询也不新增 Host 端点就实现确定性的失败关闭语义。
 
 ## Consequences
 

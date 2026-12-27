@@ -511,6 +511,7 @@ export function SegmentField(props: {
   disabled: boolean
   invalid: boolean
   onEdit: (text: string) => void
+  groupClassName?: string
 }) {
   return (
     <SegmentGroup
@@ -518,6 +519,7 @@ export function SegmentField(props: {
       role="group"
       aria-label={props.label}
       aria-invalid={props.invalid || undefined}
+      className={props.groupClassName}
     >
       {props.options.map((option, index) => {
         const active = option.value === props.value
@@ -620,6 +622,7 @@ export function ChoiceField(props: FieldProps & {
   choices: ReadonlyArray<{ value: string; label: string }>
   /** Defaults to select because deployment-defined choice lists may outgrow a segment row. */
   presentation?: FieldPresentation
+  groupClassName?: string
 }) {
   const segmented = props.presentation === 'segment'
   const options = [{ value: '', label: props.inheritLabel }, ...props.choices]
@@ -654,6 +657,7 @@ export function ChoiceField(props: FieldProps & {
             disabled={props.disabled}
             invalid={props.invalid}
             onEdit={props.onEdit}
+            groupClassName={props.groupClassName}
           />
         )
         : (

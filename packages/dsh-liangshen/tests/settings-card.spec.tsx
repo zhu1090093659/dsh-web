@@ -21,6 +21,7 @@ import {
 import { numberField, type FieldState } from '../src/client/settings-form.ts'
 import type { PredictionModelCatalogSnapshot } from '../src/client/prediction.ts'
 import cardCss from '../src/client/settings-card.module.css'
+import predictionSettingsCss from '../src/client/prediction-settings.module.css'
 
 afterEach(() => { cleanup() })
 
@@ -165,16 +166,19 @@ describe('LiangShenSettingsCard', () => {
     })
     // When: the operator selects descendant timing and an enhancement-only model
     fireEvent.click(optionFor('settings-liangshen-prediction-timing', 'predictionTiming.agents'))
+    fireEvent.click(optionFor('settings-liangshen-prediction-timing', 'predictionTiming.agentsJobs'))
     const enhancementModel = document.getElementById('settings-liangshen-enhancement-model') as HTMLSelectElement
     fireEvent.change(enhancementModel, { target: { value: 'kimi-code/k3.2-flash' } })
     // Then: each setting writes its own field without touching predictionModel
     expect(edit).toHaveBeenCalledWith('predictionTiming', 'agents')
+    expect(edit).toHaveBeenCalledWith('predictionTiming', 'agentsJobs')
     expect(edit).toHaveBeenCalledWith('enhancementModel', 'kimi-code/k3.2-flash')
     expect(edit).not.toHaveBeenCalledWith('predictionModel', expect.anything())
     expect(segmentOptions('settings-liangshen-prediction-timing').map(option => option.textContent)).toEqual([
       'settings.inherit',
       'predictionTiming.turn',
       'predictionTiming.agents',
+      'predictionTiming.agentsJobs',
       'predictionTiming.manual',
     ])
   })
@@ -787,7 +791,8 @@ describe('predictionHistoryReference settings card', () => {
     // Then: timing uses the wide full-row layout while booleans stay compact and the select exposes its full route
     expect(timingGroup.parentElement?.classList.contains(cardCss.fieldWide)).toBe(true)
     expect(autoPlanGroup.parentElement?.classList.contains(cardCss.fieldWide)).toBe(false)
-    expect(timingGroup.querySelectorAll('button')).toHaveLength(4)
+    expect(timingGroup.querySelectorAll('button')).toHaveLength(5)
+    expect(timingGroup.className).toContain(predictionSettingsCss.timingSegmentGroup ?? '')
     expect(modelSelect.title).toBe('kimi-code/k3.2-flash')
     expect(timingGroup.parentElement?.classList.contains(cardCss.field)).toBe(true)
   })

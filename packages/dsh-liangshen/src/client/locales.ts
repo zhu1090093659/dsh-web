@@ -38,7 +38,7 @@ export const zh = {
   'settings.promptPrediction': '提示词预测',
   'settings.promptPredictionHint': '开启提示词输入预测，默认关闭。',
   'settings.predictionTiming': '候选生成时机',
-  'settings.predictionTimingHint': '每轮完成后立即生成，或等待整棵子 Agent 树完成；手动模式只在点击后生成。默认每轮完成。',
+  'settings.predictionTimingHint': '每轮完成后立即生成，可等待整棵子 Agent 树完成，或等子 Agent 树与本会话后台任务全部落定后生成；手动模式只在点击后生成。默认每轮完成。',
   'settings.predictionHistoryReference': '历史会话参考',
   'settings.predictionHistoryReferenceHint': '开启后在同一工作区的历史会话中检索相关片段辅助预测，默认关闭；与提示词预测开关相互独立，当前会话内容优先。',
   'settings.promptEnhancement': '提示词增强',
@@ -100,6 +100,7 @@ export const zh = {
   'presentation.native': 'native',
   'predictionTiming.turn': '每轮完成',
   'predictionTiming.agents': '子 Agent 全完成',
+  'predictionTiming.agentsJobs': 'Agent 与后台全完成',
   'predictionTiming.manual': '手动生成',
 }
 
@@ -142,7 +143,7 @@ export const en: Record<keyof typeof zh, string> = {
   'settings.promptPrediction': 'Prompt prediction',
   'settings.promptPredictionHint': 'Enable prompt input prediction. Off by default.',
   'settings.predictionTiming': 'Candidate timing',
-  'settings.predictionTimingHint': 'Generate after each turn, wait for the whole subagent tree, or generate only on click. Default: after each turn.',
+  'settings.predictionTimingHint': 'Generate after each turn, after the subagent tree settles, or after both the subagent tree and background jobs in this session settle; manual generates only on click. Default: after each turn.',
   'settings.predictionHistoryReference': 'History session reference',
   'settings.predictionHistoryReferenceHint': 'Search relevant snippets from past sessions in the same workspace to inform predictions. Off by default, independent of prompt prediction; the current session takes priority.',
   'settings.promptEnhancement': 'Prompt enhancement',
@@ -204,6 +205,7 @@ export const en: Record<keyof typeof zh, string> = {
   'presentation.native': 'native',
   'predictionTiming.turn': 'Each turn',
   'predictionTiming.agents': 'All subagents',
+  'predictionTiming.agentsJobs': 'Agents & jobs',
   'predictionTiming.manual': 'Manual',
 }
 

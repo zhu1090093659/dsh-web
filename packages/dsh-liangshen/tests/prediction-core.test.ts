@@ -391,11 +391,13 @@ describe('prediction history reference and local feedback core contract', () => 
     // Given: missing, invalid, and volatile timing settings
     const fallback = normalizePredictionConfig({ predictionTiming: 'later' as never })
     const agents = normalizePredictionConfig({ predictionTiming: { get: () => 'agents' } })
+    const agentsJobs = normalizePredictionConfig({ predictionTiming: 'agentsJobs' })
     const manual = normalizePredictionConfig({ predictionTiming: 'manual' })
     // When: settings are normalized
     // Then: legacy configs keep every-turn behavior and invalid values cannot create a new mode
     expect(fallback.predictionTiming).toBe('turn')
     expect(agents.predictionTiming).toBe('agents')
+    expect(agentsJobs.predictionTiming).toBe('agentsJobs')
     expect(manual.predictionTiming).toBe('manual')
   })
 

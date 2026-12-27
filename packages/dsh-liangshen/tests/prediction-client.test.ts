@@ -18,11 +18,17 @@ import {
   hasRunningPredictionDescendant,
   PredictionModelCatalogStore,
   installPredictionClient,
+  type PredictionSessionListSnapshot,
+  type PredictionSessionListStore,
   type PredictionInputActionsLike,
   type PredictionInputFacts,
   type PredictionClientOptions,
   type TokenSpanLike,
 } from '../src/client/prediction.ts'
+import type {
+  PredictionJobRosterLike,
+  PredictionJobRosterSnapshot,
+} from '../src/client/prediction-jobs.ts'
 
 interface FakeEditorState {
   draft: string
@@ -1901,5 +1907,260 @@ describe('prediction generation timing', () => {
     expect(diskRecordOf(backing, 's1')).toMatchObject({ visible: false, dismissed: false, consumed: true })
     expect(h2.fetchCalls).toHaveLength(0)
     h2.controller.dispose()
+  })
+})
+
+function makeSessionListFake(initial: PredictionSessionListSnapshot) {
+  let snapshot = initial
+  const listeners = new Set<() => void>()
+  const store: PredictionSessionListStore = {
+    getSnapshot: () => snapshot,
+    subscribe: (listener) => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+  }
+  return {
+    store,
+    set(next: PredictionSessionListSnapshot) {
+      snapshot = next
+      for (const listener of [...listeners]) listener()
+    },
+    listenerCount: () => listeners.size,
+  }
+}
+
+function makeJobRosterFake(initial: Record<string, PredictionJobRosterSnapshot> = {}) {
+  const snapshots: Record<string, PredictionJobRosterSnapshot> = { ...initial }
+  const listeners = new Set<() => void>()
+  const watched: string[] = []
+  const released: string[] = []
+  const roster: PredictionJobRosterLike = {
+    getSnapshot: sessionId => snapshots[sessionId],
+    watch: (sessionId) => {
+      watched.push(sessionId)
+      let active = true
+      return () => {
+        if (!active) return
+        active = false
+        released.push(sessionId)
+      }
+    },
+    subscribe: (listener) => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+  }
+  return {
+    roster,
+    watched,
+    released,
+    listeners,
+    emit(sessionId: string, snapshot: PredictionJobRosterSnapshot) {
+      snapshots[sessionId] = snapshot
+      for (const listener of [...listeners]) listener()
+    },
+  }
+}
+
+describe('prediction agentsJobs timing', () => {
+  it('user waits for the first job roster frame before generating when no background jobs exist', async () => {
+    // Given: no running descendants and a job roster that has not delivered its baseline yet
+    const sessions = makeSessionListFake({ byId: { s1: { running: false } } })
+    const jobs = makeJobRosterFake()
+    const h = makeHarness({
+      config: { promptPrediction: true, predictionCandidates: 3, predictionTiming: 'agentsJobs' },
+      extraOptions: { sessionList: sessions.store, jobRoster: jobs.roster },
+    })
+    const fake = makeFakeActions()
+    // When: a qualifying reply arrives before the job baseline and then an empty baseline arrives
+    h.controller.observe(facts(), fake.actions)
+    await flushMicrotasks()
+    const beforeBaseline = { calls: h.fetchCalls.length, visible: h.controller.getSnapshot().visible }
+    jobs.emit('s1', { ready: true, jobs: [] })
+    await flushMicrotasks()
+    // Then: baseline absence blocks and the explicit empty roster releases exactly one request
+    expect(beforeBaseline).toEqual({ calls: 0, visible: false })
+    expect(jobs.watched).toEqual(['s1'])
+    expect(h.fetchCalls).toHaveLength(1)
+    expect(h.controller.getSnapshot().visible).toBe(true)
+    h.controller.dispose()
+    expect(jobs.released).toEqual(['s1'])
+  })
+
+  it('user requires both the subagent tree and owned background jobs to settle before generating', async () => {
+    // Given: a running subagent descendant and a running background job owned by the session
+    const sessions = makeSessionListFake({
+      byId: {
+        s1: { running: false },
+        child: { parentId: 's1', origin: 'subagent', running: true },
+      },
+    })
+    const jobs = makeJobRosterFake({
+      s1: { ready: true, jobs: [{ owner: 's1', status: 'running' }] },
+    })
+    const h = makeHarness({
+      config: { promptPrediction: true, predictionCandidates: 3, predictionTiming: 'agentsJobs' },
+      extraOptions: { sessionList: sessions.store, jobRoster: jobs.roster },
+    })
+    const fake = makeFakeActions()
+    h.controller.observe(facts(), fake.actions)
+    // When: only the background job finishes while the subagent still runs
+    jobs.emit('s1', { ready: true, jobs: [{ owner: 's1', status: 'completed' }] })
+    await flushMicrotasks()
+    const afterJobOnly = h.fetchCalls.length
+    // When: the subagent tree also settles
+    sessions.set({ byId: { s1: { running: false }, child: { parentId: 's1', origin: 'subagent', running: false } } })
+    await flushMicrotasks()
+    // Then: neither condition alone triggers and only the final remaining settlement generates once
+    expect(afterJobOnly).toBe(0)
+    expect(h.fetchCalls).toHaveLength(1)
+    expect(h.controller.getSnapshot()).toMatchObject({ visible: true, sessionId: 's1', turn: 1, seq: 10 })
+    h.controller.dispose()
+  })
+
+  it('user keeps waiting on stopping jobs and unblocks once they reach killed or failed settlement', async () => {
+    // Given: background jobs in stopping and failed terminal-adjacent states
+    const sessions = makeSessionListFake({ byId: { s1: { running: false } } })
+    const jobs = makeJobRosterFake({
+      s1: { ready: true, jobs: [{ owner: 's1', status: 'stopping' }] },
+    })
+    const h = makeHarness({
+      config: { promptPrediction: true, predictionCandidates: 3, predictionTiming: 'agentsJobs' },
+      extraOptions: { sessionList: sessions.store, jobRoster: jobs.roster },
+    })
+    const fake = makeFakeActions()
+    h.controller.observe(facts(), fake.actions)
+    await flushMicrotasks()
+    const whileStopping = h.fetchCalls.length
+    // When: the job is cancelled and the roster reports killed settlement
+    jobs.emit('s1', { ready: true, jobs: [{ owner: 's1', status: 'killed' }] })
+    await flushMicrotasks()
+    // Then: stopping holds the gate and killed settlement releases it without waiting for exit zero
+    expect(whileStopping).toBe(0)
+    expect(h.fetchCalls).toHaveLength(1)
+    expect(h.controller.getSnapshot().visible).toBe(true)
+    h.controller.dispose()
+  })
+
+  it('user ignores unowned foreign and attached running jobs in the visible job roster', async () => {
+    // Given: a visible roster carrying unowned, foreign-owned, and attached foreground jobs
+    const sessions = makeSessionListFake({ byId: { s1: { running: false } } })
+    const jobs = makeJobRosterFake({
+      s1: {
+        ready: true,
+        jobs: [
+          { status: 'running' },
+          { owner: 'other-session', status: 'running' },
+          { owner: 's1', status: 'running', attached: true },
+          { owner: 's1', status: 'failed' },
+        ],
+      },
+    })
+    const h = makeHarness({
+      config: { promptPrediction: true, predictionCandidates: 3, predictionTiming: 'agentsJobs' },
+      extraOptions: { sessionList: sessions.store, jobRoster: jobs.roster },
+    })
+    // When: a qualifying reply is observed
+    h.controller.observe(facts(), makeFakeActions().actions)
+    await flushMicrotasks()
+    // Then: only this session's detached live jobs gate generation
+    expect(h.fetchCalls).toHaveLength(1)
+    expect(h.controller.getSnapshot().visible).toBe(true)
+    h.controller.dispose()
+  })
+
+  it('user late background job start aborts in-flight work and retries once after settlement', async () => {
+    // Given: an agentsJobs request that began after an empty ready roster
+    const sessions = makeSessionListFake({ byId: { s1: { running: false } } })
+    const jobs = makeJobRosterFake({ s1: { ready: true, jobs: [] } })
+    const h = makeHarness({
+      config: { promptPrediction: true, predictionCandidates: 3, predictionTiming: 'agentsJobs' },
+      extraOptions: { sessionList: sessions.store, jobRoster: jobs.roster },
+    })
+    const first = Promise.withResolvers<Response>()
+    h.respond(() => first.promise)
+    h.controller.observe(facts(), makeFakeActions().actions)
+    const firstSignal = h.fetchCalls[0]?.signal
+    // When: a new background job starts before the first response arrives
+    jobs.emit('s1', { ready: true, jobs: [{ owner: 's1', status: 'running' }] })
+    first.resolve(okResponse(['过期候选']))
+    await flushMicrotasks()
+    const hiddenWhileJobRuns = h.controller.getSnapshot().visible
+    // When: the background job settles afterwards
+    h.respond(() => Promise.resolve(okResponse(['后台完成后的建议'])))
+    jobs.emit('s1', { ready: true, jobs: [{ owner: 's1', status: 'completed' }] })
+    await flushMicrotasks()
+    // Then: the stale response is discarded and exactly one fresh request supplies visible candidates
+    expect(firstSignal?.aborted).toBe(true)
+    expect(hiddenWhileJobRuns).toBe(false)
+    expect(h.fetchCalls).toHaveLength(2)
+    expect(h.controller.getSnapshot()).toMatchObject({ visible: true, candidates: ['后台完成后的建议'] })
+    h.controller.dispose()
+  })
+
+  it('user agentsJobs timing fails closed while the official job roster service is unavailable', async () => {
+    // Given: descendant session list present but no job roster service attached
+    const sessions = makeSessionListFake({ byId: { s1: { running: false } } })
+    const h = makeHarness({
+      config: { promptPrediction: true, predictionCandidates: 3, predictionTiming: 'agentsJobs' },
+      extraOptions: { sessionList: sessions.store },
+    })
+    // When: a qualifying reply is observed and later config refresh runs
+    h.controller.observe(facts(), makeFakeActions().actions)
+    h.controller.refreshConfig()
+    await flushMicrotasks()
+    // Then: no speculative request is issued without job state
+    expect(h.fetchCalls).toHaveLength(0)
+    expect(h.controller.getSnapshot().visible).toBe(false)
+    h.controller.dispose()
+  })
+
+  it('user switching timing or detaching releases job watches and late roster attachment reopens them', async () => {
+    // Given: an agentsJobs session initially blocked by a running owned background job
+    const sessions = makeSessionListFake({ byId: { s1: { running: false } } })
+    const jobs = makeJobRosterFake({
+      s1: { ready: true, jobs: [{ owner: 's1', status: 'running' }] },
+    })
+    const config = { promptPrediction: true, predictionCandidates: 3, predictionTiming: 'agentsJobs' as const }
+    const h = makeHarness({ config, extraOptions: { sessionList: sessions.store, jobRoster: jobs.roster } })
+    h.controller.observe(facts(), makeFakeActions().actions)
+    await flushMicrotasks()
+    // When: timing switches to turn mode, then back to agentsJobs, and the session detaches
+    h.setConfig({ ...config, predictionTiming: 'turn' })
+    h.controller.refreshConfig()
+    await flushMicrotasks()
+    const callsInTurnMode = h.fetchCalls.length
+    const visibleInTurnMode = h.controller.getSnapshot().visible
+    h.setConfig(config)
+    h.controller.refreshConfig()
+    h.controller.detach('s1')
+    // Then: turn mode neither watches jobs nor blocks on them, and detach releases the later watch
+    expect(callsInTurnMode).toBe(1)
+    expect(visibleInTurnMode).toBe(true)
+    expect(jobs.watched).toEqual(['s1', 's1'])
+    expect(jobs.released).toEqual(['s1', 's1'])
+    expect(jobs.listeners.size).toBe(1)
+    h.controller.dispose()
+    expect(jobs.listeners.size).toBe(0)
+
+    // Given: a fresh controller that starts without a job roster (late remote:job mount)
+    const lateJobs = makeJobRosterFake({ s1: { ready: true, jobs: [] } })
+    const late = makeHarness({ config, extraOptions: { sessionList: sessions.store } })
+    late.controller.observe(facts(), makeFakeActions().actions)
+    const beforeAttach = late.fetchCalls.length
+    // When: the official job roster attaches and later detaches through its cleanup callback
+    const detachRoster = late.controller.attachJobRoster(lateJobs.roster)
+    await flushMicrotasks()
+    const afterAttachCalls = late.fetchCalls.length
+    const afterAttachVisible = late.controller.getSnapshot().visible
+    detachRoster()
+    // Then: attachment starts watches and detachment unsubscribes cleanly
+    expect(beforeAttach).toBe(0)
+    expect(afterAttachCalls).toBe(1)
+    expect(afterAttachVisible).toBe(true)
+    expect(lateJobs.listeners.size).toBe(0)
+    expect(lateJobs.released).toEqual(['s1'])
+    late.controller.dispose()
   })
 })

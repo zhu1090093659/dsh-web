@@ -9,6 +9,7 @@ import { LiangShenMark } from './LiangShenMark.tsx'
 import { BooleanField, ChoiceField, PluginSettingsCard, SegmentField, ValueField, type FieldProps } from './PluginSettingsCard.tsx'
 import { CardForm, booleanField, choiceField, numberField, textField, type CardActions, type CardShell, type FieldSpec, type FieldState as CardFieldState } from './settings-form.ts'
 import cardCss from './settings-card.module.css'
+import predictionSettingsCss from './prediction-settings.module.css'
 import { HelpHint } from './HelpHint.tsx'
 import { PredictionModelCatalogStore, type PredictionModelCatalogSnapshot } from './prediction.ts'
 
@@ -407,6 +408,7 @@ export function LiangShenSettingsCard(props: LiangShenSettingsCardProps) {
         hint={t('settings.predictionTimingHint')}
         choices={PREDICTION_TIMING_CHOICES.map(choice => ({ value: choice, label: t(`predictionTiming.${choice}`) }))}
         presentation="segment"
+        groupClassName={predictionSettingsCss.timingSegmentGroup}
         {...fieldProps}
         {...state.predictionTiming}
         onEdit={(text) => { props.edit('predictionTiming', text) }}

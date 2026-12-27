@@ -7,6 +7,14 @@ import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { LIANGSHEN_PRESET_ID } from '../core/lever.ts'
 import { PredictionTurnTail as PredictionTurnTailComponent } from './predictionOverlay.tsx'
+import {
+  RemotePredictionJobRoster,
+  hasPendingPredictionJobs,
+  type PredictionJobListFrameLike,
+  type PredictionJobRosterLike,
+  type PredictionJobStreamOptions,
+  type PredictionManagedJobStreamLike,
+} from './prediction-jobs.ts'
 import { PredictionFeedbackStore, PredictionStorageStore, isValidPredictionWorkspace, type StorageLike } from './prediction-storage.ts'
 import { en, zh, type LiangShenKey } from './locales.ts'
 import {
@@ -343,6 +351,7 @@ export interface PredictionClientOptions {
   readonly isConfigReady?: () => boolean
   readonly feedbackStore?: PredictionFeedbackStore
   readonly sessionList?: PredictionSessionListStore
+  readonly jobRoster?: PredictionJobRosterLike
 }
 
 interface ConfigFormLike {
@@ -359,6 +368,14 @@ interface LocaleServiceLike {
   getSnapshot?(): { active?: string }
   subscribe?(listener: () => void): () => void
   bind?(ns: string): ((key: string, vars?: Readonly<Record<string, string | number>>) => string) | undefined
+}
+
+interface PredictionRemoteStreamFace {
+  $stream(options: PredictionJobStreamOptions): PredictionManagedJobStreamLike
+}
+
+interface PredictionJobNamespaceFace {
+  list(request: { sessionId: string }, signal?: AbortSignal): AsyncIterable<PredictionJobListFrameLike>
 }
 
 function readService<T>(ctx: Context, name: string): T | undefined {
@@ -454,6 +471,9 @@ export class PredictionClientController {
   private readonly configReady: () => boolean
   private readonly sessionList: PredictionSessionListStore | undefined
   private readonly unsubscribeSessionList: (() => void) | undefined
+  private jobRoster: PredictionJobRosterLike | undefined
+  private unsubscribeJobRoster: (() => void) | undefined
+  private readonly jobWatches = new Map<string, () => void>()
 
   constructor(
     private readonly ctx: Context,
@@ -485,6 +505,15 @@ export class PredictionClientController {
       this.unsubscribeSessionList = this.sessionList?.subscribe(() => { this.refreshDescendants() })
     } catch {
       this.unsubscribeSessionList = undefined
+    }
+    if (options.jobRoster !== undefined) this.setJobRoster(options.jobRoster)
+  }
+
+  attachJobRoster(roster: PredictionJobRosterLike): () => void {
+    if (this.closed) return () => {}
+    this.setJobRoster(roster)
+    return () => {
+      if (this.jobRoster === roster) this.setJobRoster(undefined)
     }
   }
 
@@ -659,6 +688,7 @@ export class PredictionClientController {
   }
 
   private evaluateTrack(track: SessionTrack, config: ResolvedPredictionConfig, force = false): void {
+    this.syncJobWatch(track, config)
     if (!this.configReady()) {
       track.generation += 1
       this.abortInflight(track)
@@ -775,9 +805,15 @@ export class PredictionClientController {
       return
     }
 
-    if (!force && config.predictionTiming === 'agents' && (
+    const waitsForAgents = config.predictionTiming === 'agents' || config.predictionTiming === 'agentsJobs'
+    const waitsForJobs = config.predictionTiming === 'agentsJobs'
+    const blockedByAgents = waitsForAgents && (
       this.sessionList === undefined || hasRunningPredictionDescendant(this.sessionList.getSnapshot(), track.sessionId)
-    )) {
+    )
+    const blockedByJobs = waitsForJobs && (
+      this.jobRoster === undefined || hasPendingPredictionJobs(this.jobRoster.getSnapshot(track.sessionId), track.sessionId)
+    )
+    if (!force && (blockedByAgents || blockedByJobs)) {
       if (track.inflight !== undefined) {
         track.generation += 1
         this.abortInflight(track)
@@ -818,6 +854,7 @@ export class PredictionClientController {
 
   detach(sessionId?: string, observerId?: string): void {
     if (sessionId === undefined) {
+      this.releaseAllJobWatches()
       for (const track of this.tracks.values()) {
         track.generation += 1
         this.abortInflight(track)
@@ -835,6 +872,11 @@ export class PredictionClientController {
     track.generation += 1
     this.abortInflight(track)
     this.tracks.delete(sessionId)
+    const releaseJobWatch = this.jobWatches.get(sessionId)
+    if (releaseJobWatch !== undefined) {
+      this.jobWatches.delete(sessionId)
+      try { releaseJobWatch() } catch {}
+    }
     this.hideFor(sessionId)
   }
 
@@ -1134,13 +1176,68 @@ export class PredictionClientController {
   refreshDescendants(): void {
     if (this.closed) return
     const config = this.safeConfig()
-    if (config.predictionTiming !== 'agents') return
+    if (config.predictionTiming !== 'agents' && config.predictionTiming !== 'agentsJobs') return
     for (const track of this.tracks.values()) this.evaluateTrack(track, config)
+  }
+
+  refreshJobs(): void {
+    if (this.closed) return
+    const config = this.safeConfig()
+    if (config.predictionTiming !== 'agentsJobs') {
+      for (const track of this.tracks.values()) this.syncJobWatch(track, config)
+      return
+    }
+    for (const track of this.tracks.values()) this.evaluateTrack(track, config)
+  }
+
+  private setJobRoster(roster: PredictionJobRosterLike | undefined): void {
+    try { this.unsubscribeJobRoster?.() } catch {}
+    this.unsubscribeJobRoster = undefined
+    this.releaseAllJobWatches()
+    this.jobRoster = roster
+    if (roster !== undefined) {
+      try {
+        this.unsubscribeJobRoster = roster.subscribe(() => { this.refreshJobs() })
+      } catch {
+        this.unsubscribeJobRoster = undefined
+      }
+    }
+    if (this.closed) return
+    const config = this.safeConfig()
+    for (const track of this.tracks.values()) this.evaluateTrack(track, config)
+  }
+
+  private syncJobWatch(track: SessionTrack, config: ResolvedPredictionConfig): void {
+    const shouldWatch = this.jobRoster !== undefined && config.predictionTiming === 'agentsJobs' && track.anchorReady
+    const existing = this.jobWatches.get(track.sessionId)
+    if (shouldWatch) {
+      if (existing !== undefined || this.jobRoster === undefined) return
+      try {
+        this.jobWatches.set(track.sessionId, this.jobRoster.watch(track.sessionId))
+      } catch {
+      }
+      return
+    }
+    if (existing !== undefined) {
+      this.jobWatches.delete(track.sessionId)
+      try { existing() } catch {}
+    }
+  }
+
+  private releaseAllJobWatches(): void {
+    for (const release of this.jobWatches.values()) {
+      try { release() } catch {}
+    }
+    this.jobWatches.clear()
   }
 
   dispose(): void {
     if (this.closed) return
     this.closed = true
+    try { this.unsubscribeJobRoster?.() } catch {}
+    this.unsubscribeJobRoster = undefined
+    this.releaseAllJobWatches()
+    this.jobRoster = undefined
     for (const track of this.tracks.values()) {
       this.abortInflight(track)
       track.generation += 1
@@ -1212,9 +1309,36 @@ export function installPredictionClient(
   }
 
   let disposed = false
+  let jobRosterFiber: { dispose(): Promise<void> } | undefined
+  if (options.jobRoster === undefined) {
+    try {
+      jobRosterFiber = ctx.inject(['remote:job'], (scope) => {
+        const remote = readService<PredictionRemoteStreamFace>(scope, 'remote')
+        const jobs = readService<PredictionJobNamespaceFace>(scope, 'remote:job')
+        if (remote === undefined || jobs === undefined || typeof remote.$stream !== 'function' || typeof jobs.list !== 'function') return
+        const roster = new RemotePredictionJobRoster(
+          (sessionId, signal) => jobs.list({ sessionId }, signal),
+          optionsOf => remote.$stream(optionsOf),
+        )
+        const detachRoster = controller.attachJobRoster(roster)
+        return () => {
+          detachRoster()
+          roster.dispose()
+        }
+      })
+    } catch {
+      jobRosterFiber = undefined
+    }
+  }
+
   const disposeAll = (): void => {
     if (disposed) return
     disposed = true
+    const fiber = jobRosterFiber
+    jobRosterFiber = undefined
+    if (fiber !== undefined) {
+      try { void fiber.dispose().catch(() => {}) } catch {}
+    }
     removeKeyListener()
     try {
       unsubscribeConfig?.()

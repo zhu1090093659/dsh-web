@@ -19,7 +19,7 @@ import { UsageSettingsCardController } from './usage-settings-card.ts'
 import type { UsageDayResponse, UsageDayView, UsageOverviewView, UsageWindowView } from '../core/types.ts'
 import { calendarDateKeys, clampDateKeyRange, MAX_WINDOW_DAYS, mergeDayViews } from '../core/period.ts'
 import { singleFlight } from './visible-polling.ts'
-import { mergeKimiCodeSubscription, type KimiCodeStatusResponse } from './kimi-code.ts'
+import { mergeSubscriptionHubOverview } from './subscription-hub.ts'
 import { createActiveRouteSource } from './active-route.ts'
 
 
@@ -43,16 +43,16 @@ async function usageFetch<T>(path: string, method: 'GET' | 'POST', signal?: Abor
   return (await response.json()) as T
 }
 
-const withKimiCodeSubscription = async (snapshot: UsageOverviewView): Promise<UsageOverviewView> =>
-  await mergeKimiCodeSubscription(snapshot, () => usageFetch<KimiCodeStatusResponse>('/kimi-code/api/status', 'GET'))
+const withSubscriptionHubQuota = async (snapshot: UsageOverviewView): Promise<UsageOverviewView> =>
+  await mergeSubscriptionHubOverview(snapshot)
 
-const requestOverview = singleFlight(async () => await withKimiCodeSubscription(await usageFetch<UsageOverviewView>('api/dsh-usage/overview', 'GET')))
+const requestOverview = singleFlight(async () => await withSubscriptionHubQuota(await usageFetch<UsageOverviewView>('api/dsh-usage/overview', 'GET')))
 
 const usageApi: UsageHttpApi = {
 
   overview: requestOverview,
   day: async (date: string, signal?: AbortSignal) => (await usageFetch<UsageDayResponse>('api/dsh-usage/day?date=' + encodeURIComponent(date), 'GET', signal)).day,
-  refresh: async () => await withKimiCodeSubscription(await usageFetch<UsageOverviewView>('api/dsh-usage/refresh', 'POST')),
+  refresh: async () => await mergeSubscriptionHubOverview(await usageFetch<UsageOverviewView>('api/dsh-usage/refresh', 'POST'), { refresh: true }),
 }
 
 const legacyDayCache = new Map<string, UsageDayView>()

@@ -1,4 +1,5 @@
-import type { PlanWindowView, ProviderSnapshotView, UsageOverviewView } from '../core/types.ts'
+import type { ProviderSnapshotView, UsageOverviewView } from '../core/types.ts'
+import { parseKimiCodeSubscriptionStatus, subscriptionLabelsOrDefault } from '../core/subscription-hub.ts'
 
 interface KimiCodeWindow {
   id: string
@@ -11,6 +12,7 @@ export interface KimiCodeStatusResponse {
   ok: true
   value: {
     hasCredentials: boolean
+    authenticated?: boolean
     activeAccountId?: string
     accounts?: Array<{ id: string; authKind?: string }>
     quotaError?: string | null
@@ -24,25 +26,6 @@ export interface KimiCodeStatusResponse {
 
 export type KimiCodeStatusLoader = () => Promise<KimiCodeStatusResponse>
 
-function planWindow(window: KimiCodeWindow): PlanWindowView {
-  const key = window.id === 'limit_5h' || window.id === 'limit5h'
-    ? '5h'
-    : window.id === 'limit_7d' || window.id === 'limit7d'
-      ? 'week'
-      : window.id === 'limit_month_total' || window.id === 'monthTotal'
-        ? 'monthMembership'
-        : window.id === 'limit_month_code' || window.id === 'monthCode'
-          ? 'monthCode'
-          : window.id
-  const reset = window.resetsAt === null ? undefined : new Date(window.resetsAt)
-  return {
-    key,
-    ...(!['5h', 'week', 'month', 'monthMembership', 'monthCode'].includes(key) ? { name: window.label } : {}),
-    ...(Number.isFinite(window.usedPercent) ? { percent: Math.max(0, Math.min(100, window.usedPercent)) } : {}),
-    ...(reset !== undefined && !Number.isNaN(reset.getTime()) ? { resetsAt: reset.toISOString() } : {}),
-  }
-}
-
 export async function mergeKimiCodeSubscription(
   snapshot: UsageOverviewView,
   load: KimiCodeStatusLoader,
@@ -51,19 +34,20 @@ export async function mergeKimiCodeSubscription(
   if (route === undefined) return snapshot
   try {
     const { value } = await load()
-    if (value.hasCredentials !== true) return snapshot
-    const activeAccount = value.accounts?.find((account) => account.id === value.activeAccountId)
+    const reading = parseKimiCodeSubscriptionStatus(value as unknown as Record<string, unknown>, subscriptionLabelsOrDefault())
+    if (reading === undefined) return snapshot
     const provider: ProviderSnapshotView = {
       ...route,
-      credential: activeAccount?.authKind === 'api-key' ? 'api-key' : 'oauth',
+      credential: reading.credential,
       supported: true,
-      planSupported: true,
-      updatedAt: value.quota?.fetchedAt ?? Date.now(),
-      ...(value.quota !== null
-        ? { plan: { planName: value.quota.planName ?? undefined, windows: value.quota.windows.map(planWindow), updatedAt: value.quota.fetchedAt } }
-        : {}),
-      ...(typeof value.quotaError === 'string' && value.quotaError !== '' ? { error: value.quotaError } : {}),
+      planSupported: reading.planSupported,
+      updatedAt: reading.updatedAt,
     }
+    if (reading.plan !== undefined) provider.plan = reading.plan
+    else delete provider.plan
+    if (reading.balance !== undefined) provider.balance = reading.balance
+    if (reading.error !== undefined) provider.error = reading.error
+    else delete provider.error
     return { ...snapshot, providers: snapshot.providers.map((entry) => entry.provider === 'kimi-code' ? provider : entry) }
   } catch {
     return snapshot

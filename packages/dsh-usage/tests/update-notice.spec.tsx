@@ -37,12 +37,14 @@ function notesBody(overrides: Record<string, unknown> = {}): Record<string, unkn
     ok: true,
     current: '0.4.35',
     latest: '0.4.38',
-    groups: {
-      feat: [{ version: '0.4.38', zh: '中文新增条目', en: 'English feature item' }],
-      improve: [{ version: '0.4.37', zh: '中文优化条目', en: 'English improvement item' }],
-      fix: [{ version: '0.4.38', zh: '中文修复条目', en: 'English fix item' }],
-      other: [{ version: '0.4.37', zh: '中文其他条目', en: 'English other item' }],
-    },
+    categories: [
+      { key: 'features', zhTitle: '新功能', enTitle: 'New features', items: [{ version: '0.4.38', zh: '中文新增条目', en: 'English feature item' }] },
+      { key: 'improvements', zhTitle: '改进', enTitle: 'Improvements', items: [{ version: '0.4.37', zh: '中文优化条目', en: 'English improvement item' }] },
+      { key: 'bug-fixes', zhTitle: '错误修复', enTitle: 'Bug fixes', items: [{ version: '0.4.38', zh: '中文修复条目', en: 'English fix item' }] },
+      { key: 'other', zhTitle: '其他', enTitle: 'Other', items: [{ version: '0.4.37', zh: '中文其他条目', en: 'English other item' }] },
+    ],
+    versionCount: 2,
+    versionFrom: '0.4.37',
     notices: [{ version: '0.4.38', text: '升级前请确认宿主版本' }],
     missing: [],
     truncated: false,
@@ -277,8 +279,9 @@ describe('UsageUpdateDialog notes and interactions', () => {
     await screen.findByText('中文新增条目')
     // Then groups, badges, notices, missing, truncated and prefetch render inside the modal with no link or navigation
     expect(dialog.getAttribute('aria-modal')).toBe('true')
-    expect(dialog.textContent).toContain('dsh-web v0.4.35 → v0.4.38')
-    for (const text of ['新增', '优化', '修复', '其他', '中文优化条目', '中文修复条目', '中文其他条目', 'v0.4.38', 'v0.4.37', '升级前请确认宿主版本', '正在后台下载插件包…']) {
+    expect(dialog.textContent).toContain('更新到 v0.4.38')
+    expect(dialog.textContent).toContain('自 v0.4.35 以来的更新内容')
+    for (const text of ['新功能', '改进', '错误修复', '其他', '中文优化条目', '中文修复条目', '中文其他条目', 'v0.4.38', 'v0.4.37', '升级前请确认宿主版本', '正在后台下载插件包…']) {
       expect(dialog.textContent).toContain(text)
     }
     expect(dialog.querySelector('[data-update-missing]')?.textContent).toContain('v0.4.36')
@@ -294,6 +297,119 @@ describe('UsageUpdateDialog notes and interactions', () => {
     await screen.findByRole('dialog')
     fireEvent.click(document.querySelector('[data-update-overlay]')!)
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+  it('user navigates dynamic category and area outline with scroll jump and Later close without applying', async () => {
+    // Given notes with area subcategories, a custom Linux category and a table
+    document.documentElement.lang = 'zh'
+    const customNotes = {
+      ok: true,
+      current: '0.4.35',
+      latest: '0.4.38',
+      categories: [
+        {
+          key: 'features', zhTitle: '新功能', enTitle: 'New features', items: [
+            { version: '0.4.36', area: 'agents', zh: '梁神支持按子 Agent 树生成建议', en: 'LiangShen subagent timing' },
+            { version: '0.4.37', area: 'plugins', zh: '插件支持批量管理', en: 'Plugin batch management' },
+            { version: '0.4.37', zh: '通用界面细节打磨', en: 'General interface polish' },
+          ],
+        },
+        {
+          key: 'custom:linux', zhTitle: 'Linux', enTitle: 'Linux', items: [
+            {
+              version: '0.4.38', zh: '', en: '', tableAlone: true,
+              table: {
+                align: ['left', 'right'],
+                zh: { headers: ['指标', '耗时'], rows: [['CPU', '3 秒']] },
+                en: { headers: ['Metric', 'Duration'], rows: [['CPU', '3 s']] },
+              },
+            },
+            { version: '0.4.38', zh: 'Linux 沙箱支持改进', en: 'Linux sandbox support' },
+          ],
+        },
+      ],
+      notices: [],
+      missing: [],
+      truncated: false,
+      versionCount: 3,
+      versionFrom: '0.4.36',
+    }
+    const { calls } = installFetch(async (url) => {
+      if (url === 'api/dsh-usage/update/notes') return jsonResponse(customNotes)
+      return jsonResponse(updateBody())
+    })
+    render(<UsageUpdateNotice />)
+    fireEvent.click(await screen.findByRole('button', { name: '查看更新说明并更新 dsh-web v0.4.38' }))
+    await screen.findByText('梁神支持按子 Agent 树生成建议')
+    // When reading outline, dynamic categories, summary and table, then jumping to a subcategory
+    expect(document.querySelector('[data-update-nav-id="cat:features"]')?.textContent).toBe('新功能3')
+    expect(document.querySelector('[data-update-nav-sub="features:agents"]')?.textContent).toBe('Agent')
+    expect(document.querySelector('[data-update-nav-sub="features:plugins"]')?.textContent).toBe('插件')
+    expect(document.querySelector('[data-update-nav-sub="features:other"]')?.textContent).toBe('其他')
+    expect(document.querySelector('[data-update-nav-id="cat:custom:linux"]')?.textContent).toBe('Linux2')
+    expect(document.querySelector('[data-update-versions-span]')?.textContent).toBe('3 个版本 · v0.4.36 – v0.4.38')
+    expect(document.querySelector('table')?.textContent).toContain('3 秒')
+    expect(document.querySelector('[data-update-group="custom:linux"] [data-update-topic]')).toBeNull()
+
+    const pane = document.querySelector('[data-update-notes-pane]') as HTMLElement
+    pane.scrollTop = 20
+    const rect = (top: number) => ({ x: 0, y: top, top, bottom: top + 20, left: 0, right: 600, width: 600, height: 20, toJSON: () => ({}) } as DOMRect)
+    pane.getBoundingClientRect = () => rect(100)
+    const targetAnchor = document.querySelector('[data-update-group="features"] [data-update-topic="agents"] h4') as HTMLElement
+    targetAnchor.getBoundingClientRect = () => rect(450)
+    pane.scrollTo = ((options?: ScrollToOptions) => {
+      if (options !== undefined && typeof options.top === 'number') pane.scrollTop = options.top
+    }) as typeof pane.scrollTo
+    fireEvent.click(document.querySelector('[data-update-nav-sub="features:agents"]')!)
+
+    // Then right pane scrolls to the anchor, marks that outline entry current and keeps other categories mounted
+    expect(pane.scrollTop).toBe(362)
+    expect(document.querySelector('[data-update-nav-sub="features:agents"]')?.getAttribute('aria-pressed')).toBe('true')
+    expect(document.querySelector('[data-update-group="custom:linux"]') !== null).toBe(true)
+    expect(screen.getByText('插件支持批量管理').textContent).toBe('插件支持批量管理')
+
+    // Then Later closes the dialog in place with zero update POST
+    fireEvent.click(screen.getByRole('button', { name: '稍后' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByText('dsh-web v0.4.38 可更新').textContent).toBe('dsh-web v0.4.38 可更新')
+    expect(calls.some(entry => entry.method === 'POST')).toBe(false)
+  })
+
+  it('user scroll-spy follows reading position and respects click aim until manual wheel', async () => {
+    // Given a mounted dialog with two categories and custom element rects
+    document.documentElement.lang = 'zh'
+    installFetch(async (url) => {
+      if (url === 'api/dsh-usage/update/notes') return jsonResponse(notesBody())
+      return jsonResponse(updateBody())
+    })
+    render(<UsageUpdateDialog current="0.4.35" latest="0.4.38" target={TARGET} onClose={() => {}} />)
+    await screen.findByText('中文新增条目')
+    const rect = (top: number, height: number) => ({ x: 0, y: top, top, bottom: top + height, left: 0, right: 600, width: 600, height, toJSON: () => ({}) } as DOMRect)
+    const pane = document.querySelector('[data-update-notes-pane]') as HTMLElement
+    pane.getBoundingClientRect = () => rect(0, 300)
+    Object.defineProperty(pane, 'clientHeight', { value: 300, configurable: true })
+    Object.defineProperty(pane, 'scrollHeight', { value: 2000, configurable: true })
+    pane.scrollTop = 500
+    pane.scrollTo = (() => {}) as typeof pane.scrollTo
+    for (const h of document.querySelectorAll('[data-update-notes-pane] h3, [data-update-notes-pane] h4')) {
+      (h as HTMLElement).getBoundingClientRect = () => rect(900, 20)
+    }
+    const featHeading = document.querySelector('[data-update-group="features"] h3') as HTMLElement
+    const improveHeading = document.querySelector('[data-update-group="improvements"] h3') as HTMLElement
+    featHeading.getBoundingClientRect = () => rect(-400, 20)
+    improveHeading.getBoundingClientRect = () => rect(10, 20)
+
+    // When user scrolls so improvements heading reaches top line, scroll-spy marks improvements
+    fireEvent.scroll(pane)
+    expect(document.querySelector('[data-update-nav-group="improvements"]')?.getAttribute('aria-pressed')).toBe('true')
+
+    // Then clicking features locks aim while smooth scroll runs until a manual wheel releases it
+    fireEvent.click(document.querySelector('[data-update-nav-group="features"]')!)
+    fireEvent.scroll(pane)
+    expect(document.querySelector('[data-update-nav-group="features"]')?.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.wheel(pane)
+    fireEvent.scroll(pane)
+    expect(document.querySelector('[data-update-nav-group="improvements"]')?.getAttribute('aria-pressed')).toBe('true')
+    expect(document.querySelector('[data-update-group="features"]')?.getAttribute('data-update-group')).toBe('features')
   })
 
   it('user switches item language instantly from cached bilingual notes and shows mismatch hint when npm latest is higher', async () => {

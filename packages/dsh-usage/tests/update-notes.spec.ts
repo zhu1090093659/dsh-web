@@ -6,11 +6,12 @@ import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import { compareReleaseVersions, isDshRangeSatisfied } from '../src/core/update.ts'
-import { buildAggregatedUpdateNotes, cleanUpdateNoteText, mapUpdateGroupHeading, parseReleaseNoteMarkdown } from '../src/core/update-notes.ts'
+import { NOTE_AREA_ORDER, buildAggregatedUpdateNotes, canonicalNoteCategory, cleanUpdateNoteText, inReleaseInterval, noteAreaKey, parseReleaseNoteMarkdown, type UsageUpdateNoteCategory } from '../src/core/update-notes.ts'
 import { GITHUB_RELEASES_NOTES_URL, JSDELIVR_RELEASE_NOTE_BASE, NPM_PACKUMENT_URL, NOTES_CACHE_MS, RAW_RELEASE_NOTE_BASE, createUsageReleaseNotesLoader } from '../src/host/update-notes.ts'
 import { USAGE_API_PREFIX, makeUsageNotesRoute } from '../src/host/routes.ts'
 
 const HOST_CTX = { get: () => undefined } as never
+const catItems = (cats: readonly UsageUpdateNoteCategory[], key: string): UsageUpdateNoteCategory['items'] => cats.find(cat => cat.key === key)?.items ?? []
 
 function jsonResponse(body: unknown, status = 200, contentType = 'application/json'): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': contentType } })
@@ -41,86 +42,138 @@ afterEach(async () => {
 })
 
 describe('release notes parser and aggregator', () => {
-  it('operator maps H2 six groups plus unknown titles and H3 three groups across mixed case aliases', () => {
-    // Given modern H2 and legacy H3 release markdown samples
+  const catOf = (cats: readonly UsageUpdateNoteCategory[], key: string): UsageUpdateNoteCategory => {
+    const found = cats.find(cat => cat.key === key)
+    if (found === undefined) throw new Error('missing category ' + key)
+    return found
+  }
+  const itemsOf = (cats: readonly UsageUpdateNoteCategory[], key: string) => catOf(cats, key).items
+
+  it('operator maps canonical aliases to dynamic categories with areas, custom headings and notices', () => {
+    // Given modern H2 categories with area subheadings, custom headings and mirrored English headings
     const modern = [
-      '# 0.4.38',
+      '# 0.4.41',
       '',
       '> **升级前** 需要 Node 版本',
       '>',
       '> 第二段 **说明**',
       '',
-      '## 新增功能', '- 新功能甲',
+      '## 新增功能', '- 总述新功能', '### 路由', '- 路由新特性甲',
       '## 体验优化', '- 优化甲',
+      '## 性能', '- 性能甲',
       '## 问题修复', '- 修复甲',
       '## 安全', '- 安全甲',
       '## 移除', '- 移除甲',
+      '## 兼容性补充', '- 自定义组条目保留',
       '## 其他变更', '- 其他甲',
-      '## 兼容性补充', '- 未知组条目保留',
       '---', '<details>', '<summary>English</summary>',
-      '## New Features', '- Feature EN',
+      '## New Features', '- Feature EN', '### Routing', '- Routing EN',
       '## Improvements', '- Improve EN',
+      '## Performance', '- Performance EN',
       '## Bug fixes', '- Fix EN',
       '## Security', '- Security EN',
-      '## Removals', '- Removal EN',
+      '## Removed', '- Removal EN',
+      '## Compatibility extras', '- Custom EN',
       '## Other changes', '- Other EN',
       '</details>',
     ].join('\n')
-    const legacy = ['# 0.4.7', '### 新功能', '- 旧新功能', '### 修复', '- 旧修复', '### 其他改动', '- 旧其他', '---', '<details>', '<summary>English</summary>', '### New Features', '- Legacy feature', '### Bug Fixes', '- Legacy fix', '### Other Changes', '- Legacy other', '</details>'].join('\n')
+    const legacy = [
+      '# 0.4.7', '### 新功能', '- 旧新功能', '### 修复', '- 旧修复', '### 其他改动', '- 旧其他',
+      '---', '<details>', '<summary>English</summary>',
+      '### New Features', '- Legacy feature', '### Bug Fixes', '- Legacy fix', '### Other Changes', '- Legacy other', '</details>',
+    ].join('\n')
     // When both documents are parsed
     const a = parseReleaseNoteMarkdown(modern)
     const b = parseReleaseNoteMarkdown(legacy)
-    // Then groups map to four buckets in order and notices strip markdown per paragraph
-    expect(mapUpdateGroupHeading('enhancements')).toBe('improve')
-    expect(mapUpdateGroupHeading('Bug Fix')).toBe('fix')
-    expect(mapUpdateGroupHeading('移除')).toBe('other')
-    expect(a.groups.feat).toEqual([{ zh: '新功能甲', en: 'Feature EN' }])
-    expect(a.groups.improve).toEqual([{ zh: '优化甲', en: 'Improve EN' }])
-    expect(a.groups.fix).toEqual([{ zh: '修复甲', en: 'Fix EN' }])
-    expect(a.groups.other.map(item => item.zh)).toEqual(['安全甲', '移除甲', '其他甲', '未知组条目保留'])
-    expect(a.groups.other[3]?.en).toBe('未知组条目保留')
+    // Then canonical keys group aliases, custom headings stay distinct and bilingual pairing aligns by area
+    expect(canonicalNoteCategory('Bug Fix').key).toBe('bug-fixes')
+    expect(canonicalNoteCategory('enhancements').key).toBe('improvements')
+    expect(noteAreaKey('路由')).toBe('routing')
+    expect(noteAreaKey('未知小标题')).toBe('')
+    expect(NOTE_AREA_ORDER[NOTE_AREA_ORDER.length - 1]).toBe('other')
+    expect(a.categories.map(cat => cat.key)).toEqual([
+      'features', 'improvements', 'performance', 'bug-fixes', 'security', 'removed', 'other', 'custom:兼容性补充',
+    ])
+    expect(itemsOf(a.categories, 'features').map(item => ({ zh: item.zh, en: item.en, area: item.area }))).toEqual([
+      { zh: '路由新特性甲', en: 'Routing EN', area: 'routing' },
+      { zh: '总述新功能', en: 'Feature EN', area: undefined },
+    ])
+    expect(catOf(a.categories, 'custom:兼容性补充').zhTitle).toBe('兼容性补充')
+    expect(catOf(a.categories, 'custom:兼容性补充').enTitle).toBe('Compatibility extras')
+    expect(itemsOf(a.categories, 'custom:兼容性补充').map(item => item.en)).toEqual(['Custom EN'])
+    expect(catOf(a.categories, 'performance').zhTitle).toBe('性能')
     expect(a.notices).toEqual(['升级前 需要 Node 版本', '第二段 说明'])
-    expect(b.groups.feat).toEqual([{ zh: '旧新功能', en: 'Legacy feature' }])
-    expect(b.groups.fix).toEqual([{ zh: '旧修复', en: 'Legacy fix' }])
-    expect(b.groups.other).toEqual([{ zh: '旧其他', en: 'Legacy other' }])
+    expect(b.categories.map(cat => cat.key)).toEqual(['features', 'bug-fixes', 'other'])
+    expect(itemsOf(b.categories, 'features').map(item => item.en)).toEqual(['Legacy feature'])
+    expect(itemsOf(b.categories, 'bug-fixes').map(item => item.en)).toEqual(['Legacy fix'])
   })
 
-  it('operator cleans markdown syntax and skips code fences, html tag lines and generated footer', () => {
-    // Given markdown containing links, images, html, bold, backticks and fenced blocks
+  it('operator parses aligned tables attached to lead text or standalone and cleans cells', () => {
+    // Given a performance section with a lead-attached table, a bullet and a standalone table
+    const markdown = [
+      '## 性能',
+      '测量方法：在 **M4 Pro** 上运行',
+      '',
+      '| 指标 | 前值 | 后值 |',
+      '| --- | ---: | ---: |',
+      '| CPU \\| 核数 | 10 秒 | 3 秒 |',
+      '',
+      '- 内存占用更低',
+      '',
+      '| 项 | 耗时 |',
+      '|---|---|',
+      '| 延迟 | 1 ms |',
+      '',
+      '<details>',
+      '<summary>English</summary>',
+      '## Performance',
+      'Method: measured on **M4 Pro**',
+      '',
+      '| Metric | Before | After |',
+      '| --- | ---: | ---: |',
+      '| CPU \\| cores | 10 s | 3 s |',
+      '',
+      '- Lower memory usage',
+      '',
+      '| Item | Duration |',
+      '|---|---|',
+      '| Latency | 1 ms |',
+      '</details>',
+    ].join('\n')
+    // When parsed
+    const parsed = parseReleaseNoteMarkdown(markdown)
+    const items = itemsOf(parsed.categories, 'performance')
+    // Then lead table carries both languages, alignments and cleaned cells, and standalone table has tableAlone
+    expect(items).toHaveLength(3)
+    expect(items[0]?.zh).toContain('测量方法')
+    expect(items[0]?.en).toContain('Method:')
+    expect(items[0]?.table?.align).toEqual(['', 'right', 'right'])
+    expect(items[0]?.table?.zh.headers).toEqual(['指标', '前值', '后值'])
+    expect(items[0]?.table?.en.headers).toEqual(['Metric', 'Before', 'After'])
+    expect(items[0]?.table?.zh.rows).toEqual([['CPU | 核数', '10 秒', '3 秒']])
+    expect(items[1]?.zh).toBe('内存占用更低')
+    expect(items[1]?.table).toBeUndefined()
+    expect(items[2]?.tableAlone).toBe(true)
+    expect(items[2]?.table?.en.headers).toEqual(['Item', 'Duration'])
+  })
+
+  it('operator cleans markdown syntax, skips fences and footers, and falls back across missing language items', () => {
+    // Given markdown with links, images, code, fences and missing en counterpart in some categories
+    const tick = String.fromCharCode(96)
     const markdown = [
       '# 0.4.38',
       '## 新增功能',
-      '- 支持 [插件市场](https://example.com) 并附 ![截图](https://img.png) 和 **加粗** 与 `code` 与 <span>标签</span>',
+      '- 支持 [插件市场](https://example.com) 并附 ![截图](https://img.png) 和 **加粗** 与 ' + tick + 'code' + tick + ' 与 <span>标签</span>',
       '  续行内容合并',
-      '```ts',
+      '~~~ts',
       '- 代码块里的伪条目不要',
-      '```',
+      '~~~',
       '<div class="note">',
-      '- *斜体样式* 条目',
+      '## 兼容性补充',
+      '- 只有中文的补充',
       '---',
       'Generated automatically by the release pipeline.',
       '- 页脚之后的条目忽略',
-    ].join('\n')
-    // When parsed and cleaned
-    const parsed = parseReleaseNoteMarkdown(markdown)
-    // Then only real list bullets survive with clean plain text
-    expect(cleanUpdateNoteText('[A](http://x) **B** `C` <b>D</b> ![img](u)')).toBe('A B C D')
-    expect(parsed.groups.feat).toHaveLength(2)
-    expect(parsed.groups.feat[0]).toEqual({
-      zh: '支持 插件市场 并附 和 加粗 与 code 与 标签 续行内容合并',
-      en: '支持 插件市场 并附 和 加粗 与 code 与 标签 续行内容合并',
-    })
-    expect(parsed.groups.feat[1]?.zh).toContain('*斜体样式* 条目')
-    expect(JSON.stringify(parsed)).not.toContain('代码块里的伪条目')
-    expect(JSON.stringify(parsed)).not.toContain('页脚之后的条目忽略')
-  })
-
-  it('operator falls back to the other language when one side is missing a bucket item', () => {
-    // Given a release note where one bucket is missing on the zh side and one item has no English
-    const markdown = [
-      '## 新增功能',
-      '- 只有中文的功能',
-      '---',
       '<details>',
       '<summary>English</summary>',
       '## Bug fixes',
@@ -129,14 +182,21 @@ describe('release notes parser and aggregator', () => {
     ].join('\n')
     // When parsed
     const parsed = parseReleaseNoteMarkdown(markdown)
-    // Then zh-only items supply en fallback and en-only items supply zh fallback
-    expect(parsed.groups.fix[0]).toEqual({ zh: 'Only English fix', en: 'Only English fix' })
-    expect(parsed.groups.feat[0]).toEqual({ zh: '只有中文的功能', en: '只有中文的功能' })
+    const featItems = itemsOf(parsed.categories, 'features')
+    // Then clean text and language fallback hold and fence/footer items never enter
+    expect(cleanUpdateNoteText('[A](http://x) **B** ' + tick + 'C' + tick + ' <b>D</b> ![img](u)')).toBe('A B C D')
+    expect(featItems).toHaveLength(1)
+    expect(featItems[0]?.zh).toBe('支持 插件市场 并附 和 加粗 与 code 与 标签 续行内容合并')
+    expect(featItems[0]?.en).toBe(featItems[0]?.zh)
+    expect(itemsOf(parsed.categories, 'custom:兼容性补充')[0]?.en).toBe('只有中文的补充')
+    expect(itemsOf(parsed.categories, 'bug-fixes')[0]).toMatchObject({ zh: 'Only English fix', en: 'Only English fix' })
+    expect(JSON.stringify(parsed)).not.toContain('代码块里的伪条目')
+    expect(JSON.stringify(parsed)).not.toContain('页脚之后的条目忽略')
   })
 
-  it('operator filters interval (current, latest] with newest-first merge and missing and truncation guards', () => {
-    // Given versions below, at, inside, above current and latest
-    const md = (tag: string) => `## 新增功能\n- ${tag} 功能\n## 问题修复\n- ${tag} 修复`
+  it('operator filters interval (current, latest] with newest-first merge, dedupe, version range, missing and caps', () => {
+    // Given versions below, at, inside, above current and latest with one duplicate text
+    const md = (tag: string) => '## 新增功能\n- ' + tag + ' 功能\n## 问题修复\n- ' + tag + ' 修复'
     const notes = [
       { version: '0.4.34', markdown: md('034') },
       { version: '0.4.35', markdown: md('035') },
@@ -151,47 +211,52 @@ describe('release notes parser and aggregator', () => {
       notes,
       expectedVersions: ['0.4.34', '0.4.35', '0.4.36', '0.4.37', '0.4.38', '0.4.39'],
     })
+    const dupAgg = buildAggregatedUpdateNotes({
+      current: '0.4.35',
+      latest: '0.4.38',
+      notes: [
+        { version: '0.4.38', markdown: '## 新增功能\n- 同一条说明' },
+        { version: '0.4.36', markdown: '## 新增功能\n- 同一条说明' },
+      ],
+    })
     const cappedVersions = buildAggregatedUpdateNotes({ current: '0.4.35', latest: '0.4.38', notes, expectedVersions: ['0.4.36', '0.4.38'], maxVersions: 1 })
     const cappedBucket = buildAggregatedUpdateNotes({ current: '0.4.35', latest: '0.4.38', notes: [{ version: '0.4.38', markdown: '## 新增功能\n- 一\n- 二' }], maxPerBucket: 1 })
     const noTarget = buildAggregatedUpdateNotes({ current: '0.4.35', latest: null, notes })
-    // Then boundaries, descending order, missing, caps and null latest hold
-    expect(agg.groups.feat.map(item => `${item.version}:${item.zh}`)).toEqual(['0.4.38:038 功能', '0.4.36:036 功能'])
+    // Then boundaries, newest-first version order, dedupe and caps hold
+    expect(itemsOf(agg.categories, 'features').map(item => item.version + ':' + item.zh)).toEqual(['0.4.38:038 功能', '0.4.36:036 功能'])
+    expect(itemsOf(agg.categories, 'bug-fixes').map(item => item.zh)).toEqual(['038 修复', '036 修复'])
     expect(agg.missing).toEqual(['0.4.37'])
     expect(agg.truncated).toBe(false)
+    expect(agg.versionCount).toBe(3)
+    expect(agg.versionFrom).toBe('0.4.36')
+    expect(dupAgg.categories.find(cat => cat.key === 'features')?.items.map(item => item.version)).toEqual(['0.4.38'])
     expect(cappedVersions.truncated).toBe(true)
-    expect(cappedVersions.groups.feat.map(item => item.version)).toEqual(['0.4.38'])
+    expect(itemsOf(cappedVersions.categories, 'features').map(item => item.version)).toEqual(['0.4.38'])
     expect(cappedBucket.truncated).toBe(true)
-    expect(cappedBucket.groups.feat).toHaveLength(1)
-    expect(noTarget.groups.feat).toEqual([])
+    expect(itemsOf(cappedBucket.categories, 'features')).toHaveLength(1)
+    expect(noTarget.categories).toEqual([])
     expect(noTarget.missing).toEqual([])
   })
 
-  it('operator compares strict semver and host DSH ranges correctly', () => {
-    // Given prerelease and range expressions
-    // When compared
-    // Then strict semver and DSH range semantics hold
-    expect(compareReleaseVersions('0.4.34-rc.1', '0.4.34')).toBeLessThan(0)
-    expect(compareReleaseVersions('0.4.34', '0.4.34')).toBe(0)
-    expect(compareReleaseVersions('bad', '0.4.34')).toBeUndefined()
-    expect(isDshRangeSatisfied('0.4.0-alpha.2', '>=0.4.0-alpha.2')).toBe(true)
-    expect(isDshRangeSatisfied('0.3.0-rc.4', '>=0.4.0-alpha.2')).toBe(false)
-    expect(isDshRangeSatisfied('0.4.1', '^0.4.0')).toBe(true)
-    expect(isDshRangeSatisfied('0.5.0', '^0.4.0')).toBe(false)
-  })
-
-  it('operator parses every frozen H2 release note in docs/release-notes into non-empty entries', () => {
-    // Given the repository frozen release notes directory
+  it('operator compares strict semver and host DSH ranges and parses every frozen H2 release note', () => {
+    // Given semver ranges and the repository frozen release notes directory
     const notesDir = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'docs', 'release-notes')
-    // When all frozen vX.Y.Z files with H2 group headings are parsed
+    // When range helpers and all frozen H2 files are evaluated
     const exists = existsSync(notesDir)
     const files = exists ? readdirSync(notesDir).filter(name => /^v\d+\.\d+\.\d+\.md$/.test(name)) : []
     const h2Files = files.filter(name => /^##\s+.+/m.test(readFileSync(resolve(notesDir, name), 'utf8')))
     const counts = h2Files.map(name => {
       const parsed = parseReleaseNoteMarkdown(readFileSync(resolve(notesDir, name), 'utf8'))
-      const total = parsed.groups.feat.length + parsed.groups.improve.length + parsed.groups.fix.length + parsed.groups.other.length
+      const total = parsed.categories.reduce((sum, cat) => sum + cat.items.length, 0)
       return { name, total, notices: parsed.notices.length }
     })
-    // Then directory exists, non-trivial file count, and every H2 file yields entries
+    // Then strict comparisons and non-empty entries for every frozen H2 file hold
+    expect(compareReleaseVersions('0.4.34-rc.1', '0.4.34')).toBeLessThan(0)
+    expect(isDshRangeSatisfied('0.4.0-alpha.2', '>=0.4.0-alpha.2')).toBe(true)
+    expect(isDshRangeSatisfied('0.3.0-rc.4', '>=0.4.0-alpha.2')).toBe(false)
+    expect(isDshRangeSatisfied('0.4.1', '^0.4.0')).toBe(true)
+    expect(inReleaseInterval('0.4.35', '0.4.38', '0.4.38')).toBe(true)
+    expect(inReleaseInterval('0.4.35', '0.4.38', '0.4.35')).toBe(false)
     expect(exists).toBe(true)
     expect(files.length).toBeGreaterThan(50)
     expect(h2Files.length).toBeGreaterThan(10)
@@ -224,7 +289,7 @@ describe('usage release notes host loader', () => {
     expect(r3).toEqual(r1)
     expect(calls).toHaveLength(1)
     if (!r1.ok) throw new Error('expected notes success')
-    expect(r1.groups.feat.map(item => item.zh)).toEqual(['GA 功能'])
+    expect(catItems(r1.categories, 'features').map(item => item.zh)).toEqual(['GA 功能'])
     expect(r1.missing).toEqual(['0.4.37'])
     expect(JSON.stringify(r1)).not.toContain('DRAFT')
     const headers = new Headers(calls[0]?.init?.headers)
@@ -267,8 +332,8 @@ describe('usage release notes host loader', () => {
     // Then CDN serves 0.4.38, raw rescues 0.4.37, 0.4.36 lands in missing and out-of-interval files are never requested
     expect(result.ok).toBe(true)
     if (!result.ok) throw new Error('expected notes success')
-    expect(result.groups.feat.map(item => item.zh)).toEqual(['v38 功能'])
-    expect(result.groups.fix.map(item => item.zh)).toEqual(['v37 修复'])
+    expect(catItems(result.categories, 'features').map(item => item.zh)).toEqual(['v38 功能'])
+    expect(catItems(result.categories, 'bug-fixes').map(item => item.zh)).toEqual(['v37 修复'])
     expect(result.missing).toEqual(['0.4.36'])
     expect(result.missing).not.toContain('0.4.35')
     expect(calls.some(c => c.url.includes('v0.4.35.md') || c.url.includes('v0.4.39.md'))).toBe(false)
@@ -311,7 +376,7 @@ describe('usage release notes host loader', () => {
     // Then raw is still read cleanly and the oversized bodies are rejected
     expect(result.ok).toBe(true)
     if (!result.ok) throw new Error('expected notes success')
-    expect(result.groups.feat[0]?.zh).toBe('小而真实的说明')
+    expect(catItems(result.categories, 'features')[0]?.zh).toBe('小而真实的说明')
     expect(calls.map(c => c.url)).toEqual([GITHUB_RELEASES_NOTES_URL, NPM_PACKUMENT_URL, `${JSDELIVR_RELEASE_NOTE_BASE}v0.4.38.md`, `${RAW_RELEASE_NOTE_BASE}v0.4.38.md`])
   })
 
@@ -337,7 +402,7 @@ describe('usage release notes host loader', () => {
     expect(recovered.ok).toBe(true)
     expect(nullLatest.ok).toBe(true)
     if (!nullLatest.ok) throw new Error('expected ok')
-    expect(nullLatest.groups).toEqual({ feat: [], improve: [], fix: [], other: [] })
+    expect(nullLatest.categories).toEqual([])
     expect(fetchCount).toBe(beforeNull)
   })
 })

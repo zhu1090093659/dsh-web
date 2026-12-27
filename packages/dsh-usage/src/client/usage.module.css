@@ -2135,9 +2135,9 @@
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  width: min(560px, 100%);
+  width: min(880px, 100%);
   max-width: 100%;
-  max-height: 80vh;
+  max-height: min(84vh, 820px);
   margin: 0;
   padding: 0;
   border: 1px solid var(--dsw-alias-border-l2);
@@ -2152,17 +2152,36 @@
 .updateDialogHeader {
   flex: none;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  padding: 14px 16px 10px;
+  padding: 16px 20px 14px;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+}
+
+.updateHeaderText {
+  min-width: 0;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 10px;
+  row-gap: 2px;
 }
 
 .updateDialogTitle {
   margin: 0;
-  font-size: 15px;
-  line-height: 22px;
+  font-size: 16px;
+  line-height: 23px;
   font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.updateDialogSubtitle {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
   overflow-wrap: anywhere;
 }
 
@@ -2192,8 +2211,117 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 4px 16px 12px;
+  padding: 14px 20px 16px;
   overflow-y: auto;
+}
+
+.updateSplitBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 196px minmax(0, 1fr);
+  overflow: hidden;
+}
+
+.updateNav {
+  min-height: 0;
+  padding: 10px 8px;
+  border-right: 1px solid var(--dsw-alias-border-l2);
+  background: color-mix(in srgb, currentColor 2%, transparent);
+  overflow-y: auto;
+}
+
+.updateNavGroup {
+  display: flex;
+  flex-direction: column;
+  margin-top: 2px;
+}
+
+.updateNavSubList {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 1px 0 4px;
+}
+
+.updateNavButton,
+.updateNavSubButton {
+  appearance: none;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 19px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.updateNavSubButton {
+  justify-content: flex-start;
+  padding: 4px 10px 4px 22px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.updateNavButton:hover,
+.updateNavSubButton:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.updateNavButton[aria-pressed="true"],
+.updateNavSubButton[aria-pressed="true"] {
+  background: color-mix(in srgb, currentColor 11%, transparent);
+  color: var(--dsw-alias-label-primary);
+  font-weight: 600;
+}
+
+.updateNavButton > span:first-child,
+.updateNavSubButton {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.updateNavCount {
+  flex: none;
+  margin-left: auto;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.updateNavButton:focus-visible,
+.updateNavSubButton:focus-visible {
+  outline: 2px solid var(--dsw-alias-label-primary);
+  outline-offset: -2px;
+}
+
+.updateNotesPane {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 20px 16px;
+  overflow-y: auto;
+}
+
+.updateSpanSummary {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .updateDialogFooter {
@@ -2315,13 +2443,42 @@
 .updateGroup {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .updateGroupTitle {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
   margin: 0;
+  font-size: 14px;
+  line-height: 21px;
+  font-weight: 600;
+}
+
+.updateGroupCount {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.updateTopicList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.updateTopicBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.updateTopicTitle {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
   font-size: 13px;
-  line-height: 20px;
+  line-height: 19px;
   font-weight: 600;
 }
 
@@ -2333,9 +2490,13 @@
 
 .updateItem {
   margin: 0 0 6px;
-  font-size: 12px;
-  line-height: 19px;
+  font-size: 13px;
+  line-height: 20px;
   overflow-wrap: anywhere;
+}
+
+.updateItemText {
+  color: var(--dsw-alias-label-primary);
 }
 
 .updateItem:last-child {
@@ -2343,15 +2504,70 @@
 }
 
 .updateVersionTag {
-  display: inline-block;
-  margin-right: 6px;
-  padding: 0 5px;
-  border-radius: 4px;
-  background: color-mix(in srgb, currentColor 8%, transparent);
+  display: inline;
+  margin-left: 8px;
+  margin-right: 0;
+  padding: 0;
   color: var(--dsw-alias-label-tertiary);
   font-size: 11px;
-  line-height: 16px;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.updateTableWrap {
+  max-width: 100%;
+  margin: 6px 0 4px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+.updateTable {
+  border-collapse: collapse;
+  font-size: 12px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+.updateTable th,
+.updateTable td {
+  padding: 4px 10px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+}
+
+.updateTable th:first-child,
+.updateTable td:first-child {
+  min-width: 7em;
+  padding-left: 0;
+}
+
+.updateTable th:last-child,
+.updateTable td:last-child {
+  padding-right: 0;
+}
+
+.updateTableOnlyItem {
+  margin: 0 0 6px;
+  list-style: none;
+}
+
+.updatePin {
+  display: none;
+}
+
+.updatePinKind {
+  font-weight: 600;
+}
+
+.updatePinArea {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+
+.updatePinArea::before {
+  content: ' › ';
+  margin: 0 4px;
 }
 
 .updateMeta,
@@ -2406,6 +2622,48 @@
   overflow-wrap: anywhere;
 }
 
+@media (max-width: 680px) {
+  .updateSplitBody {
+    display: block;
+    overflow-y: auto;
+  }
+
+  .updateNav {
+    display: none;
+  }
+
+  .updateNotesPane {
+    overflow: visible;
+    padding: 0 14px 14px;
+  }
+
+  .updatePin {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    margin: 0 -14px 10px;
+    padding: 9px 14px 8px;
+    border-bottom: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-2);
+    font-size: 12px;
+    line-height: 18px;
+  }
+
+  .updatePinArea {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .updateSpanSummary {
+    margin-top: 8px;
+  }
+}
+
 @media (max-width: 480px) {
   .updateOverlay {
     padding: 10px;
@@ -2413,15 +2671,16 @@
 
   .updateDialog {
     width: 100%;
+    max-height: 90vh;
     border-radius: 12px;
   }
 
   .updateDialogHeader {
-    padding: 12px 12px 8px;
+    padding: 12px 12px 10px;
   }
 
   .updateDialogBody {
-    padding: 4px 12px 10px;
+    padding: 12px;
   }
 
   .updateDialogFooter {

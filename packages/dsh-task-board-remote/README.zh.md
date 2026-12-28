@@ -9,6 +9,7 @@
 - **三个方法。** `board.snapshot` 逐字转发宿主快照；`board.options` 给出宿主模型目录以及看板的实时 meta；`board.apply` 把一个动作交给宿主自己的 `apply`。
 - **一个主题。** `board.changed` 告诉声明了该能力的已配对手机「有变更」，载荷只有 revision。
 - **判定归宿主。** 运行中锁、高权限绑定的人工确认门、子任务深度、调度次数预算，全部留在原处。拒绝就是宿主自己那句话，以 `board-refused` 穿过。
+- **模型与思考档位钉住。** `board.options` 同时在 `verification.catalog`（protocol-v1 §12.3，Whale 客户端读取处）和顶层 `catalog` 发布模型目录，并附 `meta`（此方法返回的 `verification` 只含 `catalog`，`meta` 只含宿主快照中实际已设置的 `sessionDefaultPermission`、`cardDefaults`、`maxSubtaskDepth` 键）。`update` patch 省略 `reasoningEffort` 时保留卡片已存档位；传 `reasoningEffort: ""` 或 `null` 清除档位；`model: ""` 或 `null` 清除模型钉住但不清除已存档位。卡片显式钉住的模型被 `session/selectModel` 拒绝时，本次执行在 Prompt 入队前失败（执行记录带 `errorCode: "model-selection-failed"`，通过 `board.changed` / 后续快照异步观察到，而不是首次 `run`/`rerun` 应答同步回 `board-refused`）；只有未钉住模型的卡片才允许回退到会话或宿主默认模型。
 - **退化而不是失败。** 该行不声明任何注入服务：宿主没有桥、或没有看板时照常启动，只失去这一面。
 - **桥里没有业务词。** 方法名、载荷、主题与错误码都在本包里；桥只负责分派与投递它拿到的东西。
 
@@ -24,7 +25,7 @@
 | 方法 | 请求 `p` | 响应 `r` |
 | --- | --- | --- |
 | `board.snapshot` | `{}` 或 `{since}` | `{mode:"reset", token, snapshot, revision, tasks}`——宿主快照逐字转发外加增量键——或 `{mode:"delta", token, revision, changed, removed}` |
-| `board.options` | `{}` | `{catalog, meta:{sessionDefaultPermission?, cardDefaults?, maxSubtaskDepth?}}` |
+| `board.options` | `{}` | `{catalog, verification:{catalog}, meta:{sessionDefaultPermission?, cardDefaults?, maxSubtaskDepth?}}` |
 | `board.apply` | `{requestId, action, optimisticId?}` | `{snapshot, revision, requestId, optimisticId?, rowId?}` |
 
 客户端在 `hello` 的 `cap` 数组里声明 `board.v1`。未声明时三个方法回 `unknown-method`——方法对它而言不属于协议——主题也永不到达它。

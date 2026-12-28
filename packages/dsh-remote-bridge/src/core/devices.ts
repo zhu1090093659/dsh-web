@@ -4,6 +4,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { chmod, mkdir, open, readFile, rename } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { base64UrlEncode, constantTimeEqualText, fingerprintOfSpki, isP256Spki, randomBase64Url, tokenHash } from './crypto.ts'
+import { storedPushPreferencesOf, type PushPreferences } from './push-prefs.ts'
 
 export const DEVICE_TOKEN_BYTES = 32
 export const DEVICE_ID_BYTES = 12
@@ -30,6 +31,8 @@ export interface PushRegistration {
   // The relay token authorizes delivery for this device fingerprint when the host has no local APNs key.
   readonly relayToken?: string
   readonly registeredAt: number
+  // Absent or "ios" is the legacy APNs registration; "android" carries an opaque FCM token (§40).
+  readonly platform?: 'ios' | 'android'
 }
 
 // Store the opaque grant with its device row; the bridge forwards it without learning the account identity.
@@ -41,6 +44,7 @@ export interface RelayGrant {
 export interface PushTargetView {
   readonly deviceId: string
   readonly push: PushRegistration
+  readonly pushPrefs?: PushPreferences
 }
 
 export interface DeviceRecord {
@@ -51,6 +55,7 @@ export interface DeviceRecord {
   readonly lastSeenAt: number
   readonly push?: PushRegistration
   readonly relay?: RelayGrant
+  readonly pushPrefs?: PushPreferences
 }
 
 interface StoredDevice extends DeviceRecord {
@@ -78,9 +83,15 @@ function pushOf(value: unknown, log: (message: string) => void): PushRegistratio
   }
   const row = value as Record<string, unknown>
   const environment = row.environment
+  const platform = row.platform
+  if (platform !== undefined && platform !== 'ios' && platform !== 'android') {
+    log('a device row carries an unreadable push platform; ignoring it and keeping the row')
+    return undefined
+  }
   if (typeof row.deviceToken !== 'string' || row.deviceToken === ''
     || typeof row.bundle !== 'string' || row.bundle === ''
-    || (environment !== 'sandbox' && environment !== 'production')) {
+    || (environment !== 'sandbox' && environment !== 'production')
+    || (platform === 'android' && environment !== 'production')) {
     log('a device row carries an unreadable push block; ignoring it and keeping the row')
     return undefined
   }
@@ -108,6 +119,7 @@ function pushOf(value: unknown, log: (message: string) => void): PushRegistratio
     ...(liveActivityTokens === undefined ? {} : { liveActivityTokens }),
     ...(typeof row.relayToken === 'string' && row.relayToken !== '' ? { relayToken: row.relayToken } : {}),
     registeredAt: typeof row.registeredAt === 'number' ? row.registeredAt : 0,
+    ...(platform === 'android' ? { platform: 'android' as const } : {}),
   }
 }
 
@@ -278,6 +290,26 @@ export class DeviceRoster {
     })
   }
 
+  setPushPrefs(deviceId: string, preferences: PushPreferences): Promise<boolean> {
+    return this.#enqueue(async () => {
+      await this.#syncExternalRemovals()
+      for (const [hash, row] of this.#devices) {
+        if (row.deviceId !== deviceId) continue
+        this.#devices.set(hash, { ...row, pushPrefs: preferences })
+        await this.#persist()
+        return true
+      }
+      return false
+    })
+  }
+
+  pushPrefsOf(deviceId: string): PushPreferences | undefined {
+    for (const row of this.#devices.values()) {
+      if (row.deviceId === deviceId) return row.pushPrefs
+    }
+    return undefined
+  }
+
   // Replace the registration wholesale so token rotation cannot leave a retired token reachable.
 
 
@@ -413,7 +445,7 @@ export class DeviceRoster {
     const targets: PushTargetView[] = []
     for (const row of this.#devices.values()) {
       if (row.push === undefined) continue
-      targets.push({ deviceId: row.deviceId, push: row.push })
+      targets.push({ deviceId: row.deviceId, push: row.push, ...(row.pushPrefs === undefined ? {} : { pushPrefs: row.pushPrefs }) })
     }
     return targets
   }
@@ -545,16 +577,19 @@ export class DeviceRoster {
 
 
 
-      const { push: raw, relay: rawRelay, ...rest } = row as StoredDevice & {
+      const { push: raw, relay: rawRelay, pushPrefs: rawPushPrefs, ...rest } = row as StoredDevice & {
         readonly push?: unknown
         readonly relay?: unknown
+        readonly pushPrefs?: unknown
       }
       const push = pushOf(raw, this.#log)
       const relay = relayOf(rawRelay, this.#log)
+      const pushPrefs = storedPushPreferencesOf(rawPushPrefs)
       this.#devices.set(row.tokenHash, {
         ...rest,
         ...(push === undefined ? {} : { push }),
         ...(relay === undefined ? {} : { relay }),
+        ...(pushPrefs === undefined ? {} : { pushPrefs }),
       })
     }
     this.#hasPersisted = true

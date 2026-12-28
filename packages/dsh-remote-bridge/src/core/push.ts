@@ -1,6 +1,10 @@
 
 
+import { questionPushCategory, shouldDeliverPushTo, type PushPreferences } from './push-prefs.ts'
+
 export type PushEvent = 'turn-end' | 'turn-error' | 'question' | 'approval'
+export type { PushPreferences } from './push-prefs.ts'
+export type PushPlatform = 'ios' | 'android'
 
 export type PushRoute = 'direct' | 'relay' | 'off'
 
@@ -19,6 +23,8 @@ export interface PushAddress {
   readonly bundle: string
   readonly locale?: string
   readonly relayToken?: string
+  readonly platform?: PushPlatform
+  readonly pushPrefs?: PushPreferences
 }
 
 export interface PushNotification {
@@ -30,6 +36,9 @@ export interface PushNotification {
   readonly s: string
   readonly st: PushEvent
   readonly url: string
+  readonly hostTag?: string
+  readonly approvalId?: string
+  readonly questionKey?: string
 }
 
 export interface PushSendResult {
@@ -63,9 +72,37 @@ export interface PushSender {
   send(target: PushAddress, notification: PushNotification): Promise<PushSendResult>
 }
 
+export interface PlatformPushSenderOptions {
+  readonly apns?: PushSender
+  readonly fcm?: PushSender
+  readonly relay?: PushSender
+}
+
+/** Routes each device by its own registration platform so an Android token never reaches APNs and vice versa. */
+export class PlatformPushSender implements PushSender {
+  readonly #options: PlatformPushSenderOptions
+
+  constructor(options: PlatformPushSenderOptions) {
+    this.#options = options
+  }
+
+  async send(target: PushAddress, notification: PushNotification): Promise<PushSendResult> {
+    if (target.platform === 'android') {
+      if (this.#options.fcm !== undefined) return await this.#options.fcm.send(target, notification)
+      if (this.#options.relay !== undefined) return await this.#options.relay.send(target, notification)
+      return { ok: false, reason: 'no FCM or relay push route is configured for this device' }
+    }
+    if (this.#options.apns !== undefined) return await this.#options.apns.send(target, notification)
+    if (this.#options.relay !== undefined) return await this.#options.relay.send(target, notification)
+    return { ok: false, reason: 'no APNs or relay push route is configured for this device' }
+  }
+}
+
 export interface PushSignalMeta {
   readonly eventSeq?: number
   readonly turn?: number
+  readonly approvalId?: string
+  readonly questionKey?: string
 }
 
 export function pushSignalKey(sessionId: string, meta?: PushSignalMeta): string | undefined {
@@ -88,18 +125,36 @@ export interface PushNotifierOptions {
   readonly startedAt?: number
   readonly startupQuietMs?: number
   readonly isViewed?: (sessionId: string) => boolean
+  readonly hostTag?: string
+  readonly timeZone?: string
+  readonly preferenceOf?: (target: PushAddress) => PushPreferences | undefined
+  readonly retire?: (target: PushAddress, failure: PushDeliveryFailure) => void
 }
 
-export function buildPushNotification(event: PushEvent, sessionId: string): PushNotification {
+export interface PushPayloadExtras {
+  readonly hostTag?: string
+  readonly approvalId?: string
+  readonly questionKey?: string
+}
+
+export function buildPushNotification(event: PushEvent, sessionId: string, extras: PushPayloadExtras = {}): PushNotification {
+  const category = event === 'approval'
+    ? PUSH_APPROVAL_CATEGORY
+    : event === 'question' && extras.questionKey !== undefined && extras.questionKey !== ''
+      ? questionPushCategory(extras.questionKey)
+      : undefined
   return {
     aps: {
       alert: { title: PUSH_ALERT_TITLE },
       sound: 'default',
-      ...(event === 'approval' ? { category: PUSH_APPROVAL_CATEGORY } : {}),
+      ...(category === undefined ? {} : { category }),
     },
     s: sessionId,
     st: event,
     url: `${PUSH_DEEP_LINK_PREFIX}${sessionId}`,
+    ...(extras.hostTag === undefined || extras.hostTag === '' ? {} : { hostTag: extras.hostTag }),
+    ...(extras.approvalId === undefined || extras.approvalId === '' ? {} : { approvalId: extras.approvalId }),
+    ...(extras.questionKey === undefined || extras.questionKey === '' ? {} : { questionKey: extras.questionKey }),
   }
 }
 
@@ -234,11 +289,17 @@ export class PushNotifier {
 
 
 
-    const targets = perToken(this.#options.targets())
-    if (targets.length === 0) return
+    const candidates = perToken(this.#options.targets())
+    if (candidates.length === 0) return
     const now = this.#now()
+    const targets = candidates.filter(target => this.#allowsTarget(target, event, sessionId, now))
+    if (targets.length === 0) return
     if (!this.#admit(event, sessionId, now, meta)) return
-    const notification = buildPushNotification(event, sessionId)
+    const notification = buildPushNotification(event, sessionId, {
+      ...(meta?.approvalId === undefined ? {} : { approvalId: meta.approvalId }),
+      ...(meta?.questionKey === undefined ? {} : { questionKey: meta.questionKey }),
+      ...(this.#options.hostTag === undefined ? {} : { hostTag: this.#options.hostTag }),
+    })
     const failures: PushDeliveryFailure[] = []
     let delivered = 0
     let pending = targets.length
@@ -264,6 +325,18 @@ export class PushNotifier {
             return
           }
           this.#log(`push ${event} for ${sessionId} was not delivered (${result.status ?? '-'} ${result.reason ?? 'no reason'})`)
+          if (this.#options.retire !== undefined) {
+            try {
+              this.#options.retire(target, {
+                deviceToken: target.deviceToken,
+                ...(result.status === undefined ? {} : { status: result.status }),
+                ...(result.reason === undefined ? {} : { reason: result.reason }),
+                ...(result.dead === true ? { dead: true } : {}),
+              })
+            } catch (error) {
+              this.#log(`push retire hook failed: ${String(error)}`)
+            }
+          }
           settleOne({
             deviceToken: target.deviceToken,
             ...(result.status === undefined ? {} : { status: result.status }),
@@ -278,6 +351,14 @@ export class PushNotifier {
     }
   }
 
+
+  #allowsTarget(target: PushAddress, event: PushEvent, sessionId: string, now: number): boolean {
+    const prefs = this.#options.preferenceOf === undefined
+      ? target.pushPrefs
+      : this.#options.preferenceOf(target) ?? target.pushPrefs
+    if (prefs === undefined) return true
+    return shouldDeliverPushTo(event, sessionId, prefs, now, this.#options.timeZone) === undefined
+  }
 
   #admit(event: PushEvent, sessionId: string, now: number, meta?: PushSignalMeta): boolean {
     const dedupeMs = this.#options.dedupeMs ?? PUSH_DEDUPE_MS

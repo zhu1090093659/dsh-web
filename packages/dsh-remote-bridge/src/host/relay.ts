@@ -16,6 +16,10 @@ export function relayUrlFromEnv(env: NodeJS.ProcessEnv = process.env): string {
 export interface RelayNotificationRequest {
   readonly event: PushNotification['st']
   readonly sessionId: string
+  readonly hostTag?: string
+  readonly approvalId?: string
+  readonly questionKey?: string
+  readonly category?: string
 }
 
 export interface RelayLiveActivityRequest {
@@ -31,6 +35,10 @@ export function buildRelayNotification(notification: PushNotification): RelayNot
   return {
     event: notification.st,
     sessionId: notification.s,
+    ...(notification.hostTag === undefined || notification.hostTag === '' ? {} : { hostTag: notification.hostTag }),
+    ...(notification.approvalId === undefined || notification.approvalId === '' ? {} : { approvalId: notification.approvalId }),
+    ...(notification.questionKey === undefined || notification.questionKey === '' ? {} : { questionKey: notification.questionKey }),
+    ...(notification.aps.category === undefined || notification.aps.category === '' ? {} : { category: notification.aps.category }),
   }
 }
 

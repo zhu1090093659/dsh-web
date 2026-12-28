@@ -11,6 +11,10 @@ export interface GatewayInvokeRequest {
   // The bridge attaches its in-process peer; no client frame field can choose it.
   readonly peer: GatewayPeer
   readonly signal?: AbortSignal
+  /** Client uplink items delivered to a duplex Remote stream through `invocation.uplink()`. */
+  readonly uplink?: AsyncIterable<unknown>
+  /** Carrier frame byte budget advertised to the Remote method (e.g. terminal snapshot inputWindow). */
+  readonly uplinkWindow?: { readonly maxBytes: number; readonly frameOverheadBytes: number }
 }
 
 export interface BridgeGateway {
@@ -76,6 +80,39 @@ export const WIRE_TABLE: readonly WireRow[] = [
   { namespace: 'userQuestions', method: 'attachWait', wire: { names: ['agentId', 'callId'] } },
   { namespace: 'pluginInventory', method: 'list', wire: 'none' },
   { namespace: 'pluginManager', method: 'listPlugins', wire: 'none' },
+  { namespace: 'session', method: 'state', wire: 'request' },
+  { namespace: 'session', method: 'updateQueue', wire: 'request' },
+  { namespace: 'session', method: 'resumeQueue', wire: 'request' },
+  { namespace: 'session', method: 'searchStream', wire: 'request' },
+  { namespace: 'job', method: 'follow', wire: 'request' },
+  { namespace: 'job', method: 'kill', wire: 'request' },
+  { namespace: 'subagents', method: 'prompt', wire: 'request' },
+  { namespace: 'subagents', method: 'interruptByUser', wire: { names: ['childSessionId'] } },
+  { namespace: 'subagents', method: 'selectModelByUser', wire: 'request' },
+  { namespace: 'schedule', method: 'deliveryLimits', wire: 'none' },
+  { namespace: 'schedule', method: 'catalog', wire: 'none' },
+  { namespace: 'schedule', method: 'list', wire: 'request' },
+  { namespace: 'schedule', method: 'view', wire: 'request' },
+  { namespace: 'schedule', method: 'history', wire: 'request' },
+  { namespace: 'schedule', method: 'create', wire: 'request' },
+  { namespace: 'schedule', method: 'run', wire: 'request' },
+  { namespace: 'schedule', method: 'deleteInactive', wire: 'none' },
+  { namespace: 'schedule', method: 'edit', wire: 'request' },
+  { namespace: 'fileReferences', method: 'list', wire: { names: ['agentId', 'query'] } },
+  { namespace: 'fileUploads', method: 'upload', wire: { names: ['agentId', 'request'] } },
+  { namespace: 'workspaceFiles', method: 'list', wire: { names: ['workspaceFileScopeId', 'location'] } },
+  { namespace: 'workspaceFiles', method: 'stat', wire: { names: ['workspaceFileScopeId', 'location'] } },
+  { namespace: 'workspaceFiles', method: 'read', wire: { names: ['workspaceFileScopeId', 'location', 'range'] } },
+  { namespace: 'workspaceFiles', method: 'readBytes', wire: { names: ['workspaceFileScopeId', 'location', 'options'] } },
+  { namespace: 'workspaceFiles', method: 'search', wire: { names: ['workspaceFileScopeId', 'location', 'request'] } },
+  { namespace: 'terminal', method: 'list', wire: { names: ['sessionId'] } },
+  { namespace: 'terminal', method: 'shells', wire: { names: ['agentId'] } },
+  { namespace: 'terminal', method: 'create', wire: { names: ['agentId', 'request'] } },
+  { namespace: 'terminal', method: 'attach', wire: { names: ['agentId', 'id'] } },
+  { namespace: 'terminal', method: 'close', wire: { names: ['agentId', 'id'] } },
+  { namespace: 'terminal', method: 'rename', wire: { names: ['agentId', 'id', 'title'] } },
+  { namespace: 'terminal', method: 'handBack', wire: { names: ['agentId', 'id', 'confirmed'] } },
+  { namespace: 'terminal', method: 'environment', wire: { names: ['agentId'] } },
 ]
 
 const WIRE_INDEX = new Map<string, Map<string, WireRow>>()

@@ -188,7 +188,9 @@ async function optionsAnswer(board: BoardFace | undefined): Promise<BoardMethodR
     const value = read.snapshot[key]
     if (value !== undefined) meta[key] = value
   }
-  return carried({ catalog: document.catalog, meta })
+  // Whale clients read board.options.verification.catalog per protocol-v1 §12.3;
+  // keep top-level catalog for callers that already read it directly.
+  return carried({ catalog: document.catalog, verification: { catalog: document.catalog }, meta })
 }
 
 function actionRowIdOf(action: Readonly<Record<string, unknown>>): string | undefined {

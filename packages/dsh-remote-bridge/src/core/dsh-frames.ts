@@ -5,6 +5,12 @@ export interface UserMessageAttachment {
   readonly name?: string
 }
 
+export interface UserMessageFileAttachment {
+  readonly attachmentId: string
+  readonly name?: string
+  readonly bytes?: number
+}
+
 export interface MessageUsage {
   readonly inputTokens: number
   readonly outputTokens: number
@@ -28,7 +34,7 @@ export type SessionDelta =
   | { readonly kind: 'tool-call'; readonly callId: string; readonly name: string; readonly argumentsDelta: string }
   | { readonly kind: 'tool-result'; readonly callId: string; readonly output: string; readonly isError: boolean }
   | { readonly kind: 'turn-end'; readonly reason: string }
-  | { readonly kind: 'user-message'; readonly text: string; readonly messageId?: string; readonly optimisticId?: string; readonly attachments?: readonly UserMessageAttachment[]; readonly actor?: MessageActor }
+  | { readonly kind: 'user-message'; readonly text: string; readonly messageId?: string; readonly optimisticId?: string; readonly attachments?: readonly UserMessageAttachment[]; readonly files?: readonly UserMessageFileAttachment[]; readonly actor?: MessageActor }
   | { readonly kind: 'subagent'; readonly childId: string; readonly label?: string; readonly mode?: string; readonly callId?: string }
   | { readonly kind: 'usage'; readonly usage: MessageUsage; readonly turn?: number; readonly step?: number }
 
@@ -349,6 +355,7 @@ function userMessageDelta(data: unknown, messages: MessageIndex): SessionDelta |
     messages.remember(messageId)
   }
   const attachments = imageAttachmentsOf(data.content)
+  const files = fileAttachmentsOf(data.content)
   const actor = actorOf(data)
   const optimisticId = textField(data.source, 'rpcId')
   return {
@@ -357,6 +364,7 @@ function userMessageDelta(data: unknown, messages: MessageIndex): SessionDelta |
     ...(messageId === undefined ? {} : { messageId }),
     ...(optimisticId === undefined ? {} : { optimisticId }),
     ...(attachments.length === 0 ? {} : { attachments }),
+    ...(files.length === 0 ? {} : { files }),
     ...(actor === undefined ? {} : { actor }),
   }
 }
@@ -375,6 +383,22 @@ function imageAttachmentsOf(content: unknown): UserMessageAttachment[] {
     attachments.push({ attachmentId, mediaType, ...(name === undefined || name === '' ? {} : { name }) })
   }
   return attachments
+}
+
+function fileAttachmentsOf(content: unknown): UserMessageFileAttachment[] {
+  if (!Array.isArray(content)) return []
+  const files: UserMessageFileAttachment[] = []
+  for (const block of content) {
+    if (!isRecord(block) || block.type !== 'file') continue
+    const ref = block.attachment
+    if (!isRecord(ref)) continue
+    const attachmentId = stringField(ref, 'attachmentId')
+    if (attachmentId === undefined || attachmentId === '') continue
+    const name = stringField(ref, 'name')
+    const bytes = typeof ref.bytes === 'number' && Number.isFinite(ref.bytes) ? ref.bytes : undefined
+    files.push({ attachmentId, ...(name === undefined || name === '' ? {} : { name }), ...(bytes === undefined ? {} : { bytes }) })
+  }
+  return files
 }
 
 function usageDelta(data: unknown): SessionDelta | undefined {
@@ -412,10 +436,26 @@ function numberOf(value: unknown): number | undefined {
 export function turnsOfRecords(records: readonly unknown[]): SnapshotTurn[] {
   const turns: SnapshotTurn[] = []
   const spawns = new SpawnCallIndex(spawnCallEvidence(records))
+  // Log pages are normally contiguous; sorting stably by seq and dropping duplicate seqs keeps
+  // entries monotonic inside each turn and prevents duplicate rows in since/reset merges.
+  const ordered: Array<{ readonly record: unknown; readonly index: number; readonly seq: number | undefined }> = records.map((record, index) => ({
+    record,
+    index,
+    seq: snapshotEntryOf(record)?.seq,
+  }))
+  ordered.sort((left, right) => {
+    if (left.seq === undefined && right.seq === undefined) return left.index - right.index
+    if (left.seq === undefined) return 1
+    if (right.seq === undefined) return -1
+    return left.seq - right.seq || left.index - right.index
+  })
+  const seenSeq = new Set<number>()
   let current: { seq: number; time: number; endSeq: number; endTime: number; reason: string; entries: SnapshotEntry[] } | undefined
-  for (const record of records) {
-    const projected = snapshotEntryOf(record)
+  for (const item of ordered) {
+    const projected = snapshotEntryOf(item.record)
     if (projected === undefined) continue
+    if (seenSeq.has(projected.seq)) continue
+    seenSeq.add(projected.seq)
     spawns.observe(projected.type, projected.data)
     const entry = projected.type === 'subagent/catalog' ? catalogEntryWithCall(projected, spawns) : projected
     if (entry.type === 'turn/start' && current !== undefined && current.endSeq === 0) {
@@ -423,7 +463,8 @@ export function turnsOfRecords(records: readonly unknown[]): SnapshotTurn[] {
       current = undefined
     }
     if (current === undefined) {
-      current = { seq: entry.type === 'turn/start' ? entry.seq : 0, time: entry.time, endSeq: 0, endTime: 0, reason: '', entries: [] }
+      // A window cut mid-turn carries no turn/start at its head: anchor seq to its first real entry rather than 0.
+      current = { seq: entry.seq, time: entry.time, endSeq: 0, endTime: 0, reason: '', entries: [] }
     }
     current.entries.push(entry)
     if (entry.type === 'turn/end') {
@@ -469,9 +510,13 @@ export function pageTurns(
   measure: (turns: readonly SnapshotTurn[], nextBefore: number | undefined, hasMore: boolean) => number,
 ): SnapshotPage {
   const flat: { readonly turn: SnapshotTurn; readonly entry: SnapshotEntry }[] = []
+  const seenSeq = new Set<number>()
   for (const turn of turns) {
     for (const entry of turn.entries) {
-      if (before === undefined || entry.seq < before) flat.push({ turn, entry })
+      if (before !== undefined && entry.seq >= before) continue
+      if (seenSeq.has(entry.seq)) continue
+      seenSeq.add(entry.seq)
+      flat.push({ turn, entry })
     }
   }
   if (flat.length === 0) return { turns: [], hasMore: false }
@@ -517,9 +562,12 @@ export function oldestEntrySeq(turns: readonly SnapshotTurn[]): number | undefin
 
 export function turnsAbove(turns: readonly SnapshotTurn[], watermark: number): SnapshotTurn[] {
   const kept: { readonly turn: SnapshotTurn; readonly entry: SnapshotEntry }[] = []
+  const seenSeq = new Set<number>()
   for (const turn of turns) {
     for (const entry of turn.entries) {
-      if (entry.seq > watermark) kept.push({ turn, entry })
+      if (entry.seq <= watermark || seenSeq.has(entry.seq)) continue
+      seenSeq.add(entry.seq)
+      kept.push({ turn, entry })
     }
   }
   return groupEntries(kept)

@@ -46,9 +46,9 @@ describe('DSH Remote wire argument layout', () => {
     const zeroArgument = WIRE_TABLE.filter(row => row.wire === 'none').map(row => `${row.namespace}/${row.method}`)
     // When the zero-argument rows are collected
     const inventory = WIRE_TABLE.filter(row => row.wire === 'none').length
-    // Then exactly the four zero-parameter endpoints are marked, and the rest carry named arguments
-    expect(zeroArgument).toEqual(['models/catalog', 'agentPresets/list', 'pluginInventory/list', 'pluginManager/listPlugins'])
-    expect(WIRE_TABLE.length - inventory).toBe(20)
+    // Then exactly the zero-parameter endpoints are marked, and the rest carry named arguments
+    expect(zeroArgument).toEqual(['models/catalog', 'agentPresets/list', 'pluginInventory/list', 'pluginManager/listPlugins', 'schedule/deliveryLimits', 'schedule/catalog', 'schedule/deleteInactive'])
+    expect(WIRE_TABLE.length - inventory).toBe(50)
   })
 
   it('user answers a continued question and every declared parameter travels as its own key', () => {

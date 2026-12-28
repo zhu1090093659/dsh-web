@@ -9,6 +9,7 @@ English | [中文](README.zh.md)
 - **Three methods.** `board.snapshot` forwards the Host snapshot verbatim, `board.options` serves the Host model catalog plus the board's live meta, and `board.apply` hands one action to the Host's own `apply`.
 - **One topic.** `board.changed` tells the paired phones that declared the capability that something moved; it carries the revision alone.
 - **The Host decides.** Every gate — the running-task lock, the permission confirmation, the subtask depth, the schedule budget — stays where it is. A refusal is the Host's own sentence, carried as `board-refused`.
+- **Model and effort pins.** `board.options` publishes the catalog at both `verification.catalog` (protocol-v1 §12.3, read by Whale) and top-level `catalog`, plus `meta` (its `verification` contains only `catalog`, and `meta` includes only keys set in the host snapshot among `sessionDefaultPermission`, `cardDefaults` and `maxSubtaskDepth`). In an `update` patch, omitting `reasoningEffort` keeps the card's stored effort; `reasoningEffort: ""` or `null` clears it, and `model: ""` or `null` clears the model pin without clearing the stored effort. A run whose explicitly pinned model is refused by `session/selectModel` fails before any prompt is queued (`errorCode: "model-selection-failed"` on the execution, observed asynchronously via `board.changed` / subsequent snapshots rather than a synchronous `board-refused` on the initial `run`/`rerun` reply); only a card with no model pin may fall back to the session or Host default model.
 - **Degrades instead of failing.** The row declares no injected service: a Host with no bridge, or with no task board, keeps starting and loses exactly this surface.
 - **No vocabulary in the bridge.** The method names, payloads, topic and refusal codes live in this package; the bridge dispatches and fans out what it is handed.
 
@@ -24,7 +25,7 @@ Neither is a hard dependency. With either one absent the row registers nothing, 
 | method | request `p` | response `r` |
 | --- | --- | --- |
 | `board.snapshot` | `{}` or `{since}` | `{mode:"reset", token, snapshot, revision, tasks}` — the Host snapshot verbatim plus the incremental keys — or `{mode:"delta", token, revision, changed, removed}` |
-| `board.options` | `{}` | `{catalog, meta:{sessionDefaultPermission?, cardDefaults?, maxSubtaskDepth?}}` |
+| `board.options` | `{}` | `{catalog, verification:{catalog}, meta:{sessionDefaultPermission?, cardDefaults?, maxSubtaskDepth?}}` |
 | `board.apply` | `{requestId, action, optimisticId?}` | `{snapshot, revision, requestId, optimisticId?, rowId?}` |
 
 A client declares `board.v1` in `hello`'s `cap` array. Without it the three methods answer `unknown-method` — the method is not part of that client's protocol — and the topic never reaches it.

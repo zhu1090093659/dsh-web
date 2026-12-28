@@ -1,5 +1,6 @@
 
 import type { IncomingMessage } from 'node:http'
+import { hostname } from 'node:os'
 import { join } from 'node:path'
 import type { Duplex } from 'node:stream'
 import type { Context } from '@deepseek-ai/cordis'
@@ -19,7 +20,8 @@ import { BridgeHub } from './core/hub.ts'
 import { createOwnerPeer } from './core/owner-peer.ts'
 import { PairingService, createAeadSecretLookup } from './core/pairing.ts'
 import { LiveActivityNotifier } from './core/liveactivity.ts'
-import { PUSH_STARTUP_QUIET_MS, PushNotifier, type PushRoute } from './core/push.ts'
+import { PUSH_STARTUP_QUIET_MS, PlatformPushSender, PushNotifier, type PushRoute } from './core/push.ts'
+import { FcmSender, fcmConfigFromEnv } from './host/fcm.ts'
 import { SessionFocusTracker } from './host/session-focus.ts'
 import { QuestionClaims } from './core/questions.ts'
 import { UiCards } from './core/ui.ts'
@@ -368,6 +370,52 @@ function permissionFaces(ctx: Context) {
 function jobFaces(ctx: Context) {
   return {
     jobs: ctx.get('jobs') as JobRegistryFace | undefined,
+  }
+}
+
+export const HOST_TAG_ENV = 'DSH_REMOTE_BRIDGE_HOST_TAG'
+
+export function bridgeHostTag(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const configured = env[HOST_TAG_ENV]?.trim()
+  if (configured !== undefined && configured !== '') return configured.slice(0, 128)
+  try {
+    const name = hostname().trim()
+    return name === '' ? undefined : name.slice(0, 128)
+  } catch {
+    return undefined
+  }
+}
+
+function headerLineageOf(header: Record<string, unknown>): { readonly parentSessionId?: string; readonly origin?: string } {
+  const origin = typeof header.origin === 'string' ? header.origin : undefined
+  const parentSessionId = origin === 'subagent' && typeof header.parentSession === 'string' && header.parentSession !== ''
+    ? header.parentSession
+    : undefined
+  return { ...(origin === undefined ? {} : { origin }), ...(parentSessionId === undefined ? {} : { parentSessionId }) }
+}
+
+/** Resolves a session's durable parent from live session headers or cold sessionPersistence.stat headers (real host services). */
+export function sessionLineageOf(ctx: Context): (sessionId: string) => Promise<{ readonly parentSessionId?: string; readonly origin?: string } | undefined> {
+  return async (sessionId: string) => {
+    const liveStore = optionalService<{ get?(id: string): { header?: Record<string, unknown> } | undefined }>(ctx, 'sessions')
+    const liveHeader = liveStore?.get?.(sessionId)?.header
+    if (liveHeader !== undefined) return headerLineageOf(liveHeader)
+    const persistence = optionalService<{ stat?(id: string, options?: { signal?: AbortSignal }): Promise<{ header?: Record<string, unknown> } | undefined> }>(ctx, 'sessionPersistence')
+    if (typeof persistence?.stat !== 'function') return undefined
+    const stored = await persistence.stat(sessionId, { signal: AbortSignal.timeout(5_000) })
+    return stored?.header === undefined ? undefined : headerLineageOf(stored.header)
+  }
+}
+
+/** Non-invoking endpoint mount check against the host Typert local descriptor registry; defaults to probing via RPC. */
+export function endpointMounted(ctx: Context, endpoint: string): boolean {
+  try {
+    const typert = (ctx as unknown as { typert?: { local?: { get?: (key: string) => unknown } } }).typert
+    const getter = typert?.local?.get
+    if (typeof getter !== 'function') return true
+    return getter.call(typert?.local, endpoint) !== undefined
+  } catch {
+    return true
   }
 }
 
@@ -1080,8 +1128,16 @@ function applyImpl(ctx: Context, config?: unknown): void {
 
 
 
-  const relaySender = apnsSender === undefined ? new RelaySender({ url: relayUrl }) : undefined
-  const pushSender = apnsSender ?? relaySender
+  // Relay is constructed unconditionally (no I/O until called) so Android can ride the relay even when APNs is configured.
+  const relaySender = new RelaySender({ url: relayUrl })
+  const fcmConfig = fcmConfigFromEnv()
+  const fcmSender = fcmConfig === undefined ? undefined : new FcmSender({ config: fcmConfig, log })
+  const liveActivitySender = apnsSender ?? relaySender
+  const pushSender = new PlatformPushSender({
+    ...(apnsSender === undefined ? {} : { apns: apnsSender }),
+    ...(fcmSender === undefined ? {} : { fcm: fcmSender }),
+    relay: relaySender,
+  })
   const pushMode: PushRoute = apnsSender === undefined ? 'relay' : 'direct'
   const relayArmed = (): boolean => roster.relayTargets().length > 0
 
@@ -1089,7 +1145,10 @@ function applyImpl(ctx: Context, config?: unknown): void {
 
 
 
-  const pushTargets = () => (apnsSender === undefined ? roster.relayTargets() : roster.pushTargets())
+  const pushTargets = () => roster.pushTargets().filter(({ push: registration }) => {
+    if (registration.platform === 'android') return fcmSender !== undefined || (registration.relayToken !== undefined && registration.relayToken !== '')
+    return apnsSender !== undefined || (registration.relayToken !== undefined && registration.relayToken !== '')
+  })
 
 
 
@@ -1099,21 +1158,32 @@ function applyImpl(ctx: Context, config?: unknown): void {
     return route === 'relay' ? { route, relayUrl } : { route }
   }
   const pushStartedAt = Date.now()
+  const hostTag = bridgeHostTag()
   const sessionFocus = new SessionFocusTracker(ctx, log)
   const push = new PushNotifier({
     startedAt: pushStartedAt,
     startupQuietMs: PUSH_STARTUP_QUIET_MS,
     isViewed: (sessionId: string) => sessionFocus.isViewed(sessionId),
-    targets: () => pushTargets().map(({ push: registration }) => ({
+    targets: () => pushTargets().map(({ push: registration, pushPrefs }) => ({
       deviceToken: registration.deviceToken,
       environment: registration.environment,
       bundle: registration.bundle,
+      platform: registration.platform === 'android' ? 'android' : 'ios',
+      ...(pushPrefs === undefined ? {} : { pushPrefs }),
       ...(registration.locale === undefined ? {} : { locale: registration.locale }),
       ...(registration.relayToken === undefined ? {} : { relayToken: registration.relayToken }),
     })),
-    ...(pushSender === undefined ? {} : { sender: pushSender }),
+    sender: pushSender,
     mode: pushMode,
-    ...(relaySender === undefined ? {} : { available: relayArmed }),
+    available: () => pushTargets().length > 0,
+    hostTag,
+    timeZone: localTimeZone(),
+    retire: (target, failure) => {
+      if (target.platform !== 'android' || failure.dead !== true) return
+      void roster.removePush(target.deviceToken)
+        .then(dropped => { if (dropped) watchers.sync() })
+        .catch(() => undefined)
+    },
     now: () => Date.now(),
     log,
   })
@@ -1132,8 +1202,8 @@ function applyImpl(ctx: Context, config?: unknown): void {
       bundle: registration.bundle,
       ...(registration.relayToken === undefined ? {} : { relayToken: registration.relayToken }),
     }))),
-    ...(pushSender === undefined ? {} : { sender: pushSender }),
-    ...(relaySender === undefined ? {} : { available: relayArmed }),
+    sender: liveActivitySender,
+    ...(apnsSender !== undefined ? {} : { available: relayArmed }),
     now: () => Date.now(),
     log,
     retire: async (activityId, token) => {
@@ -1270,6 +1340,12 @@ function applyImpl(ctx: Context, config?: unknown): void {
     liveActivity,
     turnEndQuiet,
     onPushRegistered: () => { watchers.sync() },
+    lineageOf: sessionLineageOf(ctx),
+    ops: {
+      ...(hostTag === undefined ? {} : { hostTag }),
+      hasEndpoint: (endpoint: string) => endpointMounted(ctx, endpoint),
+      pushMode,
+    },
     ...(relayFace === undefined ? {} : { relay: relayFace }),
     onDeviceEnrolled: () => { wakeRelay() },
     now: () => Date.now(),
@@ -1679,6 +1755,7 @@ function applyImpl(ctx: Context, config?: unknown): void {
 
   ctx.on('session/event', (session, event) => { usage.record(session.id, event) })
   ctx.on('approval/request', (request, next) => hub.approve(request, next))
+  ;(ctx as unknown as { on: (name: string, listener: () => void) => void }).on('schedule/changed', () => { hub.noteScheduleChanged() })
 
 
 

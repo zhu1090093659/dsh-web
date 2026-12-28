@@ -6,7 +6,7 @@ import { DEFAULT_SESSION_POLL_SECONDS, normalizeSessionPollSeconds, sessionPollM
 import { newestSettledSessionId, reusableSessionId } from './core/session-reuse.ts'
 import { LaunchAdmissionQueue, type QueuedLaunch } from './host/launch-admission.ts'
 import { HostTaskLedger, type OpenedRun, type OpenExecutionReference } from './host-ledger.ts'
-import { HostExecutionRunner, SessionLaunchError, type GatewayPeer, type SessionCommandDispatcher, type SessionSummary, type TaskBoardWorkspaceRegistry } from './host-runner.ts'
+import { HostExecutionRunner, SessionLaunchError, findModelSelectionError, type GatewayPeer, type SessionCommandDispatcher, type SessionSummary, type TaskBoardWorkspaceRegistry } from './host-runner.ts'
 import { DEFAULT_PARENT_DISPATCH_PRESET, resolveParentDispatchPreset } from './core/subtask.ts'
 import { workspaceOwningSession } from './core/workspace-target.ts'
 import { PowerInhibitor } from './power-inhibitor.ts'
@@ -701,7 +701,16 @@ export class TaskBoardHostService {
       if (schedule !== undefined && attached === undefined && launchedSession === undefined) {
         this.refundUnstartedSchedule(opened.task.id)
       }
-      this.settleAndNotify(opened.task.id, opened.execution.id, 'failed', error instanceof Error ? error.message : String(error))
+      const modelFailure = findModelSelectionError(error)
+      this.settleAndNotify(
+        opened.task.id,
+        opened.execution.id,
+        'failed',
+        error instanceof Error ? error.message : String(error),
+        undefined,
+        false,
+        modelFailure?.code,
+      )
     }
   }
 
@@ -941,10 +950,10 @@ export class TaskBoardHostService {
   }
 
   /** Counts unreadable idle-session history and fails the execution after the bounded streak. */
-  private settleAndNotify(taskId: string, executionId: string, outcome: ExecutionOutcome, error?: string, summary?: ExecutionSummary, automaticChat = false): void {
+  private settleAndNotify(taskId: string, executionId: string, outcome: ExecutionOutcome, error?: string, summary?: ExecutionSummary, automaticChat = false, errorCode?: string): void {
     const before = this.ledger.getTask(taskId)
     if (before?.executions.find(entry => entry.id === executionId)?.endedAt !== undefined) {
-      this.ledger.settle(taskId, executionId, outcome, error, summary)
+      this.ledger.settle(taskId, executionId, outcome, error, summary, errorCode)
       return
     }
     // Compare the whole board because one settlement can also write inherited descendant verdicts.
@@ -965,7 +974,7 @@ export class TaskBoardHostService {
       })
       return
     }
-    this.ledger.settle(taskId, executionId, outcome, error, summary)
+    this.ledger.settle(taskId, executionId, outcome, error, summary, errorCode)
     this.emitStatusChanges(statuses)
     this.extensions.emitExecutionSettled({
       taskId,

@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-28-subagent-reconnect-and-board-model-defects.md: c8251f536f27c2ffbda1af7d6c7f896eb43ff5fd
+2026-12-28-subagent-reconnect-and-board-model-defects.zh.md: 77a22c9bbb3f9b6c7116f58a640cd5c799359a3a

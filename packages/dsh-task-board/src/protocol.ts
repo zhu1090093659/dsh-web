@@ -258,6 +258,7 @@ function importedTask(value: unknown): TaskRecord | undefined {
       endedAt: execution.endedAt,
       result: execution.result,
       error: execution.error,
+      ...(execution.errorCode === undefined ? {} : { errorCode: execution.errorCode }),
       ...(execution.initiatedBy === undefined ? {} : { initiatedBy: execution.initiatedBy }),
       ...(execution.external === true ? { external: true } : {}),
       ...(execution.frozenAt === undefined ? {} : { frozenAt: execution.frozenAt }),
@@ -337,8 +338,11 @@ function updatePatch(value: unknown): boolean {
   if (patch === undefined || !exactKeys(patch, ['title', 'description', 'prompt', 'workspaceId', 'mode', 'permission', 'freeze', 'handover', 'model', 'reasoningEffort', 'reuseSession', 'tags', 'attachments', 'attach'])) return false
   if (patch.attach !== undefined && normalizeStagedIds(patch.attach) === undefined) return false
   if (patch.reuseSession !== undefined && patch.reuseSession !== null && typeof patch.reuseSession !== 'boolean') return false
-  for (const key of ['title', 'description', 'prompt', 'workspaceId', 'mode', 'model', 'reasoningEffort'] as const) {
+  for (const key of ['title', 'description', 'prompt'] as const) {
     if (!optionalString(patch[key])) return false
+  }
+  for (const key of ['workspaceId', 'mode', 'model', 'reasoningEffort'] as const) {
+    if (patch[key] !== null && !optionalString(patch[key])) return false
   }
   if (patch.permission !== undefined && !isTaskPermission(patch.permission)) return false
   if (patch.tags !== undefined && patch.tags !== null && !isTaskTagList(patch.tags)) return false

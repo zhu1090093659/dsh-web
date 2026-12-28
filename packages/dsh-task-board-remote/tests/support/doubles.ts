@@ -26,6 +26,7 @@ export class FakeBoard implements BoardFace {
     sessionDefaultPermission: 'read-only',
     maxSubtaskDepth: 1,
   }
+  catalog: Record<string, unknown> = { groups: [] }
 
   tasks: readonly Record<string, unknown>[] = [{ id: 't-1', title: 'Plan the trip' }]
 
@@ -56,7 +57,7 @@ export class FakeBoard implements BoardFace {
 
   async modelCatalogOptions(): Promise<unknown> {
     if (this.optionsError !== undefined) throw this.optionsError
-    return { catalog: { groups: [] } }
+    return { catalog: this.catalog }
   }
 
   changed(): void {

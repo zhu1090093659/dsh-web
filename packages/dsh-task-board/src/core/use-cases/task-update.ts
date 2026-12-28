@@ -3,7 +3,11 @@ import { normalizeAttachments, type TaskAttachment } from '../attachment.ts'
 import type { FreezeSnapshot } from '../freeze-snapshot.ts'
 import type { TaskHandoverInput } from '../handover.ts'
 
-export type TaskUpdatePatch = Partial<Pick<TaskRecord, 'title' | 'description' | 'prompt' | 'workspaceId' | 'mode' | 'permission' | 'model' | 'reasoningEffort' | 'reuseSession'>> & {
+export type TaskUpdatePatch = Partial<Pick<TaskRecord, 'title' | 'description' | 'prompt' | 'permission' | 'reuseSession'>> & {
+  workspaceId?: string | null
+  mode?: string | null
+  model?: string | null
+  reasoningEffort?: string | null
   freeze?: FreezeSnapshot & { redacted?: boolean } | null
   handover?: TaskHandoverInput | null
   tags?: TaskTag[] | null
@@ -41,7 +45,17 @@ export function applyUpdateTask(
 ): readonly TaskRecord[] {
   return tasks.map(task => {
     if (task.id !== id) return task
-    const { freeze: freezePatch, handover: handoverPatch, tags: tagsPatch, attachments: attachmentsPatch, ...rest } = patch
+    const {
+      freeze: freezePatch,
+      handover: handoverPatch,
+      tags: tagsPatch,
+      attachments: attachmentsPatch,
+      workspaceId: _workspaceId,
+      mode: _mode,
+      model: _model,
+      reasoningEffort: _reasoningEffort,
+      ...rest
+    } = patch
     const workspaceId = 'workspaceId' in patch ? normalizeTargetId(patch.workspaceId) : undefined
     const mode = 'mode' in patch ? normalizeTargetId(patch.mode) : undefined
     const permission = 'permission' in patch ? normalizePermission(task.permission, patch.permission) : undefined

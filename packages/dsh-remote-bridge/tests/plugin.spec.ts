@@ -146,6 +146,8 @@ describe('the mounted plugin', () => {
     expect(host.routes[0]?.kind).toBe('exact')
     expect(host.listeners.has('approval/request')).toBe(true)
     expect(host.listeners.has('user-questions/request')).toBe(true)
+    expect(host.listeners.has('schedule/changed')).toBe(true)
+    expect(typeof host.listeners.get('schedule/changed')).toBe('function')
   })
 
   it('user upgrading on the mounted route has the greeting answered over the socket', async () => {
@@ -159,7 +161,7 @@ describe('the mounted plugin', () => {
     await settle()
     // Then the answer came back out of the socket, as an unpaired connection
     expect(serverFrames(pair.serverBytes())).toEqual([
-      { t: 'res', id: 1, ok: true, r: { proto: 1, minor: 22, server: 'dsh-remote-bridge', capabilities: ['session.snapshot.trim.v1', 'session.snapshot.page.v1', 'questions.v1', 'questions.list.v1', 'subagent.thread.v1', 'jobs.v1', 'agents.v1', 'delta.v1', 'session.list.omit-archived.v1', 'session.deep-history.v1', 'frame.deflate.v1', 'session.list.compact.v1', 'session.snapshot.since.v1', 'session.fork.v1', 'commands.v1', 'workspace.v1', 'session.admin.v1', 'squads.v1', 'push.v1', 'usage.v1', 'usage.stats.v1', 'ui.v1', 'ui.list.v1', 'session.attachment.path.v1'], resume: 'snapshot', auth: 'unpaired' } },
+      { t: 'res', id: 1, ok: true, r: { proto: 1, minor: 23, server: 'dsh-remote-bridge', capabilities: ['session.snapshot.trim.v1', 'session.snapshot.page.v1', 'questions.v1', 'questions.list.v1', 'subagent.thread.v1', 'jobs.v1', 'agents.v1', 'delta.v1', 'session.list.omit-archived.v1', 'session.deep-history.v1', 'frame.deflate.v1', 'session.list.compact.v1', 'session.snapshot.since.v1', 'session.fork.v1', 'commands.v1', 'workspace.v1', 'session.admin.v1', 'squads.v1', 'push.v1', 'usage.v1', 'usage.stats.v1', 'ui.v1', 'ui.list.v1', 'session.attachment.path.v1', 'approvals.query.v1', 'push.prefs.v1', 'push.fcm.v1', 'host.ops.v1', 'jobs.output.v1', 'jobs.kill.v1', 'schedule.v1', 'queue.v1', 'queue.edit.v1', 'search.v1', 'session.file-references.v1', 'prompt.file.v1', 'files.read.v1', 'diagnostics.v1', 'terminal.v1'], resume: 'snapshot', auth: 'unpaired' } },
     ])
   })
 

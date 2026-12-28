@@ -1,6 +1,6 @@
 
 import { Context } from '@deepseek-ai/cordis'
-import { BridgeConnection, type BridgeConnectionOptions, type BridgeTransport, type ConnectionAuth } from '../../src/core/connection.ts'
+import { BridgeConnection, type BridgeConnectionOptions, type BridgeTransport, type ConnectionAuth, type ConnectionOpsOptions } from '../../src/core/connection.ts'
 import { ApprovalRegistry } from '../../src/core/approvals.ts'
 import { DeviceRoster } from '../../src/core/devices.ts'
 import { RemoteBridgeRegistry } from '../../src/core/extension.ts'
@@ -33,6 +33,8 @@ export interface RecordedCall {
   /** The bridge owner peer must cross; a client-supplied peer must never replace it. */
   readonly peer: GatewayPeer
   readonly signal: AbortSignal | undefined
+  readonly uplink: AsyncIterable<unknown> | undefined
+  readonly uplinkWindow: { readonly maxBytes: number; readonly frameOverheadBytes: number } | undefined
 }
 
 export class RecordingTransport implements BridgeTransport {
@@ -88,13 +90,13 @@ export class FakeGateway implements BridgeGateway {
   }
 
   invoke(request: GatewayInvokeRequest): Promise<unknown> {
-    const call: RecordedCall = { namespace: request.namespace, method: request.method, args: request.args, peer: request.peer, signal: request.signal }
+    const call: RecordedCall = { namespace: request.namespace, method: request.method, args: request.args, peer: request.peer, signal: request.signal, uplink: request.uplink, uplinkWindow: request.uplinkWindow }
     this.invocations.push(call)
     return this.handler(call)
   }
 
   stream(request: GatewayInvokeRequest): Promise<AsyncIterable<unknown>> {
-    const call: RecordedCall = { namespace: request.namespace, method: request.method, args: request.args, peer: request.peer, signal: request.signal }
+    const call: RecordedCall = { namespace: request.namespace, method: request.method, args: request.args, peer: request.peer, signal: request.signal, uplink: request.uplink, uplinkWindow: request.uplinkWindow }
     this.streamRequests.push(call)
     return Promise.resolve(this.follow(call))
   }
@@ -244,6 +246,10 @@ export interface HarnessOptions {
   readonly turnEndQuiet?: TurnEndQuietGate
   readonly onPushRegistered?: () => void
   readonly relay?: RelayTierFace
+  readonly ops?: ConnectionOpsOptions
+  readonly onDeviceRevoked?: (deviceId: string) => void
+  readonly lineageOf?: BridgeConnectionOptions['lineageOf']
+  readonly now?: () => number
 }
 
 /**
@@ -336,7 +342,10 @@ export function makeConnection(options: HarnessOptions = {}): ConnectionHarness 
     ...(options.turnEndQuiet === undefined ? {} : { turnEndQuiet: options.turnEndQuiet }),
     ...(options.onPushRegistered === undefined ? {} : { onPushRegistered: options.onPushRegistered }),
     ...(options.relay === undefined ? {} : { relay: options.relay }),
-    now: () => Date.now(),
+    ...(options.ops === undefined ? {} : { ops: options.ops }),
+    ...(options.onDeviceRevoked === undefined ? {} : { onDeviceRevoked: options.onDeviceRevoked }),
+    ...(options.lineageOf === undefined ? {} : { lineageOf: options.lineageOf }),
+    now: options.now ?? (() => Date.now()),
     clientTimeZone: () => 'Asia/Shanghai',
     log: (message: string) => { logs.push(message) },
     ...(options.heartbeatMs === undefined ? {} : { heartbeatMs: options.heartbeatMs }),
@@ -442,6 +451,9 @@ export function makeBareHub(options: HarnessOptions = {}): BareHubHarness {
     ...(options.turnEndQuiet === undefined ? {} : { turnEndQuiet: options.turnEndQuiet }),
     ...(options.onPushRegistered === undefined ? {} : { onPushRegistered: options.onPushRegistered }),
     ...(options.relay === undefined ? {} : { relay: options.relay }),
+    ...(options.ops === undefined ? {} : { ops: options.ops }),
+    ...(options.onDeviceRevoked === undefined ? {} : { onDeviceRevoked: options.onDeviceRevoked }),
+    ...(options.lineageOf === undefined ? {} : { lineageOf: options.lineageOf }),
     now: () => Date.now(),
     clientTimeZone: () => undefined,
     log: (message: string) => { logs.push(message) },

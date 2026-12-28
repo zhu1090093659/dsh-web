@@ -134,10 +134,41 @@ describe('board.options', () => {
       ok: true,
       r: {
         catalog: { groups: [] },
+        verification: { catalog: { groups: [] } },
         meta: {
           sessionDefaultPermission: 'read-only',
           maxSubtaskDepth: 1,
         },
+      },
+    })
+  })
+
+  it('user asks for options and receives the model catalog at verification.catalog for Whale clients', async () => {
+    // Given a board with a default route, reasoning efforts, and new-card defaults
+    const board = new FakeBoard()
+    const catalog = {
+      default: { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'low' },
+      groups: [{
+        id: 'deepseek',
+        name: 'DeepSeek',
+        models: [{ id: 'deepseek-chat', reasoning: { efforts: [{ id: 'low' }, { id: 'high' }], defaultEffort: 'low' } }],
+      }],
+    }
+    board.catalog = catalog
+    const meta = { ...board.meta, cardDefaults: { model: 'deepseek/deepseek-chat', reasoningEffort: 'low' } }
+    Object.assign(board, { meta })
+    const methods = methodsOf(() => board)
+
+    // When the phone asks for the options
+    const answer = await methods[METHOD_BOARD_OPTIONS]({}, CALL)
+
+    // Then both protocol-v1 verification.catalog and legacy top-level catalog carry it, with meta intact
+    expect(answer).toEqual({
+      ok: true,
+      r: {
+        catalog,
+        verification: { catalog },
+        meta,
       },
     })
   })

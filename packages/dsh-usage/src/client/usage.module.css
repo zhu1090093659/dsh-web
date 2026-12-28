@@ -689,6 +689,7 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
+  flex: 1 1 auto;
   font-size: 12px;
   opacity: 0.75;
   white-space: nowrap;
@@ -699,8 +700,16 @@
   flex: none;
 }
 
+.footTitleText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 
 .footValue {
+  flex: none;
   margin-right: 26px;
   font-size: 15px;
   font-weight: 600;

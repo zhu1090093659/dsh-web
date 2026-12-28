@@ -123,6 +123,8 @@ describe('encrypted SSH store', () => {
     // Then the message names the required service and preserves the platform cause
     expect(failure.message).toContain('system keychain read failed: DBus session unavailable')
     expect(failure.message).toContain('Linux Secret Service for stored credentials')
+    expect(failure.message).toContain('DSH_SSH_MASTER_KEY_FALLBACK=file')
+    expect(failure.cause).toBe(platformError)
   })
 
   it('user without a keychain can read legacy host metadata without migrating plaintext', () => {

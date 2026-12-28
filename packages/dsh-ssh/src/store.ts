@@ -1,4 +1,4 @@
-/** Atomically persist host entries in `$DSH_HOME/dsh-ssh.json` with every secret encrypted by the system-keychain vault. */
+/** Atomically persist host entries in `$DSH_HOME/dsh-ssh.json` with every secret encrypted by the selected master-key vault. */
 
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -6,7 +6,7 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { dshHome } from './dsh-home.ts'
 import type { HostPayload, ImportResult, ImportSkipBlock, ImportSkipReason, SshHostEntry, SshHostSummary, SshKeyEntry, SshKeyPayload, SshKeySummary, SshPanelHostSummary } from './protocol.ts'
-import { isSecretEnvelope, KeyringSecretVault, type SecretEnvelope, type SecretVault } from './secret-vault.ts'
+import { isSecretEnvelope, KeyringSecretVault, resolveSecretKeyStore, type SecretEnvelope, type SecretVault } from './secret-vault.ts'
 import { readSshConfigBlocks } from './ssh-config.ts'
 
 
@@ -228,7 +228,7 @@ export class HostStore {
 
 
 
-  constructor(path?: string, sshConfigOverride?: string, vault: SecretVault = new KeyringSecretVault()) {
+  constructor(path?: string, sshConfigOverride?: string, vault: SecretVault = new KeyringSecretVault(resolveSecretKeyStore())) {
     this.path = resolve(path ?? storePath())
     this.sshConfigOverride = sshConfigOverride
     this.vault = vault

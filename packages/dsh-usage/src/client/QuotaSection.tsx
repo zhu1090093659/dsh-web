@@ -33,7 +33,7 @@ function fillToneClass(percent: number | undefined): string {
 
 function balanceSource(provider: ProviderSnapshotView): string | undefined {
   if (provider.balance === undefined) return undefined
-  return provider.provider === 'deepseek-account' ? t('usage.quota.balanceSource.account') : t('usage.quota.balanceSource.api')
+  return provider.provider === 'deepseek-account' || provider.credential === 'oauth' ? t('usage.quota.balanceSource.account') : t('usage.quota.balanceSource.api')
 }
 
 function Chevron(props: { open: boolean }): ReactNode {

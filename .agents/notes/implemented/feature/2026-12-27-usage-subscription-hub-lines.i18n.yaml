@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-27-usage-subscription-hub-lines.md: 3cafe2e613a4fd270b6c56c06e5be0419e493222
+2026-12-27-usage-subscription-hub-lines.zh.md: 7cb13aeda7bfa1af62a7a9a188dd4a707db48da6

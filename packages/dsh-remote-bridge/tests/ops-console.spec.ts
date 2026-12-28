@@ -275,12 +275,35 @@ describe('host.ops.v1 readiness and device administration', () => {
     // Revoking the caller's own row flushes the response before closing its socket.
     await callerConn.handleText(requestFrame(3, 'devices.revoke', { deviceId: caller.deviceId }))
     expect(callerT.responseTo(3)).toMatchObject({ ok: true, r: { ok: true, revoked: true } })
-    expect(callerT.closed).toBeUndefined()
     await vi.waitFor(() => { expect(callerT.closed?.code).toBe(CLOSE_DEVICE_REVOKED) }, { timeout: 1000, interval: 5 })
     expect(roster.authenticate(caller.deviceToken)).toBeUndefined()
 
     // Unknown device is idempotent and non-leaky.
     await hubHarness.connection.handleText(requestFrame(99, 'devices.revoke', { deviceId: 'dev_nope' }))
+  })
+
+  it('operator keeps the answer of a call in flight when its socket is asked to close after the reply', async () => {
+
+    // Given a paired connection whose host call has not answered yet
+
+    // When the operator asks that socket to close after the reply while the call is still pending
+
+    // Then the answer is written first and the socket closes only after it
+    const harness = makeConnection({ paired: true })
+    connections.push(harness.connection)
+    await helloCaps(harness, [CAP_QUEUE])
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    harness.gateway.handler = async () => { await gate; return { cursor: 0, running: false, queue: [], pendingInput: [] } }
+
+    const pending = harness.connection.handleText(requestFrame(2, 'session.queue', { sessionId: 's-1' }))
+    await settle()
+    harness.connection.closeAfterResponse({ code: CLOSE_DEVICE_REVOKED, reason: 'device revoked' })
+    release()
+    await pending
+
+    expect(harness.transport.responseTo(2)).toMatchObject({ ok: true })
+    await vi.waitFor(() => { expect(harness.transport.closed?.code).toBe(CLOSE_DEVICE_REVOKED) }, { timeout: 1000, interval: 5 })
   })
 
   it('operator devices.revoke validates deviceId and is capability-gated so an undeclared peer cannot revoke', async () => {

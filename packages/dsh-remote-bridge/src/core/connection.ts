@@ -142,6 +142,8 @@ import { CLOSE_LIVENESS_TIMEOUT } from './ws-frames.ts'
 
 export const IDLE_PING_MS = 20_000
 export const LIVENESS_TIMEOUT_MS = 10_000
+/** Flush window between writing a requested close's answer and closing the socket. */
+export const CLOSE_AFTER_RESPONSE_MS = 25
 export const SNAPSHOT_OPEN_TIMEOUT_MS = 10_000
 export const SNAPSHOT_MAX_MESSAGES = 200
 export const HISTORY_PAGE_BYTES = 512 * 1024
@@ -709,6 +711,9 @@ export class BridgeConnection {
   #liveness: NodeJS.Timeout | undefined
   #lastSendAt = 0
   #disposed = false
+  #activeRequests = 0
+  #closeAfterResponse: { readonly close: { readonly code: number; readonly reason: string }; readonly onClose: (() => void) | undefined } | undefined
+  #closeAfterResponseTimer: NodeJS.Timeout | undefined
 
   constructor(options: BridgeConnectionOptions, transport: BridgeTransport, auth?: ConnectionAuth) {
     this.#options = options
@@ -822,6 +827,7 @@ export class BridgeConnection {
       this.#deltaHolds.set(holdSession, hold)
     }
     let answeredLastSeq: number | undefined
+    this.#activeRequests += 1
     try {
       const answer = await this.#dispatch(frame)
       if (answer.ok) {
@@ -832,7 +838,9 @@ export class BridgeConnection {
       this.#options.log(`${frame.m} failed unexpectedly: ${failureText(error)}`)
       this.#send(errorFrame(frame.id, CODE_INTERNAL, failureText(error)))
     } finally {
+      this.#activeRequests -= 1
       if (holdSession !== undefined) this.#releaseDeltaHold(holdSession, answeredLastSeq)
+      if (this.#activeRequests === 0) this.#armCloseAfterResponse()
     }
   }
 
@@ -853,6 +861,13 @@ export class BridgeConnection {
   dispose(close?: { readonly code: number; readonly reason: string }): void {
     if (this.#disposed) return
     this.#disposed = true
+    if (this.#closeAfterResponseTimer !== undefined) {
+      clearTimeout(this.#closeAfterResponseTimer)
+      this.#closeAfterResponseTimer = undefined
+    }
+    const pendingClose = this.#closeAfterResponse
+    this.#closeAfterResponse = undefined
+    pendingClose?.onClose?.()
     this.#clearLivenessDeadline()
     if (this.#heartbeat !== undefined) {
       clearInterval(this.#heartbeat)
@@ -875,6 +890,36 @@ export class BridgeConnection {
 
 
     this.#transport.close(close?.code ?? 1001, close?.reason ?? 'the bridge is going away')
+  }
+
+
+  /**
+   * Close this socket only after the answer of the request in flight has been written.
+   * A fixed timer would race the answer and could drop it, leaving the phone with a
+   * close and no reply for a write it must confirm (self-revoke).
+   */
+  closeAfterResponse(close: { readonly code: number; readonly reason: string }, onClose?: () => void): void {
+    if (this.#disposed) {
+      onClose?.()
+      return
+    }
+    this.#closeAfterResponse = { close, onClose }
+    if (this.#activeRequests === 0) this.#armCloseAfterResponse()
+  }
+
+
+  #armCloseAfterResponse(): void {
+    if (this.#closeAfterResponse === undefined || this.#closeAfterResponseTimer !== undefined) return
+    const timer = setTimeout(() => {
+      this.#closeAfterResponseTimer = undefined
+      const pending = this.#closeAfterResponse
+      this.#closeAfterResponse = undefined
+      if (pending === undefined) return
+      pending.onClose?.()
+      this.dispose(pending.close)
+    }, CLOSE_AFTER_RESPONSE_MS)
+    timer.unref?.()
+    this.#closeAfterResponseTimer = timer
   }
 
 

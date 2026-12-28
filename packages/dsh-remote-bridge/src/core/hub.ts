@@ -20,7 +20,6 @@ export interface ApprovalRequestLike {
 }
 
 export const CLOSE_DEVICE_REVOKED = 1008
-export const CLOSE_AFTER_RESPONSE_MS = 25
 export const SCHEDULE_HINT_COALESCE_MS = 100
 
 type PanelGateway = BridgeConnectionOptions['gateway'] & { readonly hasLiveClient?: () => boolean }
@@ -166,11 +165,9 @@ export class BridgeHub {
       closed += 1
     }
     if (self !== undefined && this.#connections.has(self)) {
-      const timer = setTimeout(() => {
-        if (!this.#connections.delete(self)) return
-        self.dispose({ code: CLOSE_DEVICE_REVOKED, reason: 'device revoked' })
-      }, CLOSE_AFTER_RESPONSE_MS)
-      timer.unref?.()
+      // The caller's own answer must reach the phone before the socket closes, so the close
+      // waits for the written reply instead of a fixed timer that could outrun it.
+      self.closeAfterResponse({ code: CLOSE_DEVICE_REVOKED, reason: 'device revoked' }, () => { this.#connections.delete(self) })
       closed += 1
     }
     return closed

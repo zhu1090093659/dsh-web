@@ -53,7 +53,7 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', () => {
   }
 })
 
-import { COMMUNITY_INVITE_URL, PairPanel, type PairCopyState, type PairPanelState } from '../src/client/PairPanel.tsx'
+import { ANDROID_DOWNLOAD_URL, COMMUNITY_INVITE_URL, PairPanel, type PairCopyState, type PairPanelState } from '../src/client/PairPanel.tsx'
 import type { PairOriginSource } from '../src/core/pair-address.ts'
 import { en, zh, type RemoteBridgeKey } from '../src/client/locales.ts'
 
@@ -356,7 +356,7 @@ describe('protocol v1 pairing panel', () => {
     expect(unreachable.container.querySelector('[data-dsh-part="notice"]')?.getAttribute('role')).toBe('alert')
   })
 
-  it('operator reads the beta framing of the iOS app from the head help hint', () => {
+  it('operator reads both supported phone platforms and the beta framing from the head help hint', () => {
     // Given a panel holding a live code
     const panel = mount(liveCode(null, null))
 
@@ -364,10 +364,13 @@ describe('protocol v1 pairing panel', () => {
     const head = panel.container.querySelector('header') as HTMLElement
 
     // Then the title stays inline and the beta framing opens from the head hint
-    expect(screen.getByText('iOS App 配对')).toBeInstanceOf(HTMLElement)
+    expect(screen.getByText('手机 App 配对')).toBeInstanceOf(HTMLElement)
     expect(head.textContent).not.toContain(zh['subtitle'])
     fireEvent.click(within(head).getByRole('button', { name: `? ${zh['title']}` }))
-    expect(screen.getByRole('tooltip').textContent).toContain(zh['subtitle'])
+    const help = screen.getByRole('tooltip').textContent ?? ''
+    expect(help).toContain(zh['subtitle'])
+    expect(help).toContain('iOS')
+    expect(help).toContain('Android')
   })
 
   it('operator keeps the missing-origin warning inline while title help is open', () => {
@@ -384,7 +387,7 @@ describe('protocol v1 pairing panel', () => {
     expect(screen.getByRole('tooltip').textContent).not.toContain('没有找到公网地址')
   })
 
-  it('operator in every state is offered the same community invite as a real link', () => {
+  it('operator in every state can download the Android app and join the iOS beta community', () => {
     // Given the five states the panel can hold: a read in flight, a live code,
     const states: PairPanelState[] = [
       { kind: 'reading' },
@@ -393,16 +396,23 @@ describe('protocol v1 pairing panel', () => {
       { kind: 'failed', status: 500 },
       { kind: 'unreachable' },
     ]
+    expect(ANDROID_DOWNLOAD_URL).toBe('https://github.com/zhu1090093659/whale/releases')
     expect(COMMUNITY_INVITE_URL).toBe('https://discord.gg/JdKTTdpUH')
     for (const state of states) {
       // When each renders
       const panel = mount(state)
+      const android = within(panel.container).getByRole('link', { name: zh['android.download'] })
       const invite = within(panel.container).getByRole('link', { name: zh['community.invite'] })
-      // Then the invitation is on screen in all of them, the sentence itself is
+      // Then the download and invitation are on screen in all of them as real links
+      expect(android.textContent).toBe(zh['android.download'])
+      expect(android.getAttribute('href')).toBe(ANDROID_DOWNLOAD_URL)
+      expect(android.getAttribute('target')).toBe('_blank')
+      expect(android.getAttribute('rel')).toBe('noopener noreferrer')
       expect(invite.textContent).toBe(zh['community.invite'])
       expect(invite.getAttribute('href')).toBe(COMMUNITY_INVITE_URL)
       expect(invite.getAttribute('target')).toBe('_blank')
       expect(invite.getAttribute('rel')).toBe('noopener noreferrer')
+      expect(android.nextElementSibling).toBe(invite)
       expect(invite.parentElement?.lastElementChild).toBe(invite)
       cleanup()
     }

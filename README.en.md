@@ -138,7 +138,7 @@ Live Browser View (`dsh-client-ui-browser-view`) opens from the session’s righ
 - **Isolated contexts and real browser takeover**: Each session gets an independent disposable Chromium context with separate cookies and storage. Setting `realBrowserEnabled` lets it attach over loopback CDP to Chrome or Edge launched by the user with a separate data directory, reusing existing sessions without reading or copying the cookie database.
 - **Automation tools and evidence**: Sixteen `browser_*` tools cover navigation, clicks, typing, snapshot diffs, find, wait, evaluate, console and network details, and lossless clipped screenshots. Screenshots attach directly to the conversation as evidence; out-of-range clips or attachment budget overruns fail explicitly.
 
-### Mobile App Remote Access (iOS Protocol v1 Remote Control & Sync)
+### Mobile App Remote Access (Native iOS / Android Clients & Protocol v1)
 
 After installing `dsh-remote-bridge`, the native mobile app connects over a WebSocket speaking protocol v1 on the exact path `/ios/v1`. On the desktop, open the pairing card under **Settings → Remote Connection** or the pairing button at the bottom of the sidebar; see the [remote bridge documentation](packages/dsh-remote-bridge/README.md).
 
@@ -147,7 +147,7 @@ After installing `dsh-remote-bridge`, the native mobile app connects over a WebS
 - **Synced board and interactive pages**: The Task Board exposes `board.v1` through the bridge extension seam so the phone reads and writes the same host ledger. `ui_present` delivers a self-contained interactive page and returns the user’s first action as the tool result.
 - **Pairing and network boundary**: Pairing codes are issued only on loopback. Each QR code contains a single-use, 30-second bootstrap token exchanged through a P-256 challenge-response for a revocable device token. The public relay is on by default; Cloudflare Tunnel and LAN forwarding are optional, and every public entry admits only `/ios/v1`.
 
-[The iOS app is in beta; join Discord to follow it](https://discord.gg/JdKTTdpUH).
+[Download the Android APK from Whale GitHub Releases](https://github.com/zhu1090093659/whale/releases); [the iOS app is in beta—join Discord for updates](https://discord.gg/JdKTTdpUH).
 
 ### SSH Remote Ops (Multi-Device Projects, Native Session Mirroring & Cluster Ops)
 

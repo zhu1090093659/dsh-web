@@ -245,7 +245,11 @@
   transition: box-shadow 120ms ease, border-color 120ms ease, transform 120ms ease;
 }
 
-.card > :not(.cardOpen) {
+.card > .cardTitleRow,
+.card > .cardTags,
+.card > .cardExcerpt,
+.card > .cardMeta,
+.card > .cardStatus {
   grid-column: 2;
   min-width: 0;
   position: relative;

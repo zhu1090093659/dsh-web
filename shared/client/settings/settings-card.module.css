@@ -398,7 +398,7 @@
     height 240ms cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
-.segmentGroup > * {
+.segmentGroup > .segment {
   position: relative;
   z-index: 1;
 }

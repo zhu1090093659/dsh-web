@@ -6,7 +6,7 @@
 }
 .cardFallback {
   width: 100%;
-  max-width: var(--dsh-chat-content-width, 760px);
+  max-width: min(100%, var(--dsh-chat-content-width, 760px));
   border: 1px solid var(--dsw-alias-state-warn-secondary, var(--dsw-alias-border-secondary));
   border-radius: var(--dsw-radius-xl, 16px);
   background: var(--dsw-specific-input-major, var(--dsw-alias-bg-primary));

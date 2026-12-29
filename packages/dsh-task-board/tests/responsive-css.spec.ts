@@ -262,7 +262,15 @@ describe('task board columns and cards share the panel visual contract', () => {
     expect(card).toContain('column-gap: var(--dsh-tb-card-inset)')
     expect(card).toContain('align-content: start')
     expect(stripe).toContain('width: var(--dsh-tb-card-stripe)')
-    expect(block('.card > :not(.cardOpen)')).toContain('grid-column: 2')
+    const trackSelector = [
+      '.card > .cardTitleRow',
+      '.card > .cardTags',
+      '.card > .cardExcerpt',
+      '.card > .cardMeta',
+      '.card > .cardStatus',
+    ].join(',\n')
+    expect(block(trackSelector)).toContain('grid-column: 2')
+    expect(css).not.toContain('.card > :not(.cardOpen)')
     expect(block('.card[data-compact]')).not.toMatch(/(?:^|\s)gap:/)
   })
 

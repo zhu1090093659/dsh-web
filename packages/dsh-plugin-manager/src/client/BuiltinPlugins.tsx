@@ -556,6 +556,7 @@ function PresetWorkspace({ state, presets, t, resolveText }: PresetWorkspaceProp
       className={css.presetWorkspace}
       data-dsh-part="preset-group"
       data-builtin-state={state.kind}
+      data-has-layout={state.kind === 'ready' && selectedPreset !== undefined ? 'true' : undefined}
       data-selected-preset={selectedPreset?.id}
       aria-busy={state.kind === 'loading'}
     >

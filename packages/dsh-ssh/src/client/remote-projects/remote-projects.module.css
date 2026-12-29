@@ -956,7 +956,15 @@
   gap: 16px;
 }
 
-.timelineInner > * {
+.timelineInner > .errorBanner,
+.timelineInner > .loadMoreWrap,
+.timelineInner > .emptyHero,
+.timelineInner > .userRow,
+.timelineInner > .contextRow,
+.timelineInner > .msgCompaction,
+.timelineInner > .turnNotice,
+.timelineInner > .msgAssistant,
+.timelineInner > .runningStrip {
   --dsh-chat-content-width: initial;
   --dsh-composer-card-max-width: initial;
 }

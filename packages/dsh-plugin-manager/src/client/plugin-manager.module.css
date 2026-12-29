@@ -977,13 +977,13 @@
 
 /* Match the official My Plugins workspace: the mode rail docks to the main pane's left edge, while the selected composition is centered in the remaining column. Unnamed container queries are intentional: CSS Modules would localize a named query away from the host's plugin-page container. */
 @container (min-width: 760px) {
-  .builtinGroup:has(.builtinBody) {
+  .builtinGroup[data-builtin-state] {
     --builtin-dock-width: calc(100cqw + 2 * var(--plugin-page-inset, 0px));
     width: var(--builtin-dock-width);
     margin: -20px calc((100% - var(--builtin-dock-width)) / 2) 0;
   }
 
-  .presetWorkspace:has(.presetLayout) {
+  .presetWorkspace[data-has-layout] {
     --preset-dock-width: calc(100cqw + 2 * var(--plugin-page-inset, 0px));
     width: var(--preset-dock-width);
     margin: -20px calc((100% - var(--preset-dock-width)) / 2) 0;

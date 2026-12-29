@@ -62,15 +62,31 @@ describe('shared fiber lifecycle helpers', () => {
         task: () => Promise.reject(Object.assign(new Error('inactive'), { code: 'INACTIVE_EFFECT' })),
       },
     }
+    const notLiveCtx = {
+      fiber: {
+        task: () => Promise.reject(Object.assign(new Error('not live'), { code: 'NOT_LIVE' })),
+      },
+    }
+    const disposedErrCtx = {
+      fiber: {
+        task: () => Promise.reject(Object.assign(new Error('disposed'), { code: 'DISPOSED' })),
+      },
+    }
+    const notLiveFlagCtx = { fiber: { isLive: false, task: liveCtx.fiber.task } }
+    const disposedFlagCtx = { fiber: { isDisposed: true, task: liveCtx.fiber.task } }
 
     // When signals are combined and tasks run under each fiber state
     const tracked = await runAsFiberTask(liveCtx, async () => 'done')
     const plain = await runAsFiberTask({}, async () => 'fallback')
     const skippedAborted = await tryRunAsFiberTask({ fiber: { signal: aborted.signal, task: liveCtx.fiber.task } }, async () => 'nope')
     const skippedInactive = await tryRunAsFiberTask(inactiveCtx, async () => 'nope')
+    const skippedNotLive = await tryRunAsFiberTask(notLiveCtx, async () => 'nope')
+    const skippedDisposedErr = await tryRunAsFiberTask(disposedErrCtx, async () => 'nope')
+    const skippedNotLiveFlag = await tryRunAsFiberTask(notLiveFlagCtx, async () => 'nope')
+    const skippedDisposedFlag = await tryRunAsFiberTask(disposedFlagCtx, async () => 'nope')
 
     // Then abort propagates, live work is tracked, and inactive fibers return undefined
-    expect([combined?.aborted, tracked, plain, calls, skippedAborted, skippedInactive]).toEqual([true, 'done', 'fallback', 1, undefined, undefined])
+    expect([combined?.aborted, tracked, plain, calls, skippedAborted, skippedInactive, skippedNotLive, skippedDisposedErr, skippedNotLiveFlag, skippedDisposedFlag]).toEqual([true, 'done', 'fallback', 1, undefined, undefined, undefined, undefined, undefined, undefined])
     await expect(tryRunAsFiberTask(liveCtx, async () => { throw new Error('real fault') })).rejects.toThrow('real fault')
   })
 })

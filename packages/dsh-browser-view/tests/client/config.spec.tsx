@@ -95,9 +95,10 @@ it('operator types an idle window in the row form and the commit writes a whole 
     expect(mounted.container.textContent?.includes(zh['config.realBrowserEnabled.hint'])).toBe(false)
     expect(mounted.container.textContent?.includes(zh['config.cdpEndpoint.hint'])).toBe(false)
     expect(mounted.container.textContent?.includes(zh['config.idleCloseDays.hint'])).toBe(false)
+    expect(mounted.container.textContent?.includes(zh['config.exposeDebugTools.hint'])).toBe(false)
 
     const helpButtons = Array.from(mounted.container.querySelectorAll('[data-help-hint]')) as HTMLButtonElement[]
-    expect(helpButtons).toHaveLength(3)
+    expect(helpButtons).toHaveLength(4)
 
     actOn(() => { helpButtons[0]?.click() })
     expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(zh['config.realBrowserEnabled.hint'])
@@ -111,6 +112,11 @@ it('operator types an idle window in the row form and the commit writes a whole 
     actOn(() => { helpButtons[2]?.click() })
     expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(zh['config.idleCloseDays.hint'])
     actOn(() => { helpButtons[2]?.click() })
+    expect(document.querySelector('[role="tooltip"]')).toBeNull()
+
+    actOn(() => { helpButtons[3]?.click() })
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(zh['config.exposeDebugTools.hint'])
+    actOn(() => { helpButtons[3]?.click() })
     expect(document.querySelector('[role="tooltip"]')).toBeNull()
 
     const switchInput = mounted.container.querySelector('input[role="switch"]') as HTMLInputElement

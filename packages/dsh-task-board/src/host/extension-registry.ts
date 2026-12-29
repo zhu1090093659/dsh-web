@@ -85,7 +85,9 @@ const DEFAULT_LOGGER: TaskBoardExtensionLogger = {
 }
 
 function isInactiveContext(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'INACTIVE_EFFECT'
+  if (typeof error !== 'object' || error === null) return false
+  const code = (error as { code?: unknown }).code
+  return code === 'INACTIVE_EFFECT' || code === 'NOT_LIVE' || code === 'DISPOSED'
 }
 
 function emptySubscriptions(): Record<keyof TaskBoardEventFace, Set<RegistryEventCallback>> {

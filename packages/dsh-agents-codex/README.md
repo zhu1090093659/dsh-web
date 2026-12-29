@@ -12,6 +12,7 @@ A host-only cordis bundle for DeepSeek Harness that registers the Codex CLI adap
 - Reads the one-shot fallback JSONL event stream: `thread.started` supplies `thread_id` as the session id, the last `item.completed` event whose item type is `agent_message` becomes the run text, and `turn.failed` or `error` events fail the run with `event.message` or `event.error.message`. Non-JSON lines are ignored.
 - Fails the one-shot fallback with `the Codex event stream ended without an agent message` when a stream carries no agent message.
 - Applies the profile `command`, `model`, `reasoningEffort`, `cliProfile`, `args`, `env`, `cwd`, `transport`, `sshHost`, `permissions` and `timeoutMs` through dsh-agents; the adapter never mutates the profile and ignores `settings`, `settingsPath`, `appDataDir`, `agent`, `sessionMode` and `authMethod`.
+- Division with the official on-demand package (`@deepseek-ai/dsh-subagent-codex`): local unattended one-shot delegations without custom overrides can bridge directly to the official provider (whose default permission mode is `never`). This adapter remains responsible for persistent multi-turn app-server sessions, SSH transport, `manual` approval prompts, and per-call overrides.
 
 ## Install
 

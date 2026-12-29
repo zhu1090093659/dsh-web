@@ -23,30 +23,27 @@ function captureResponse(): { res: ServerResponse; body: () => string; status: (
   return { res, body: () => text, status: () => status }
 }
 
-function modeHandler(official: () => Promise<boolean>, desktop = false) {
+function modeHandler(desktop = false) {
   const facts = { profileName: 'web', profileDir: '', patchPath: '', packageJsonPath: '', desktop } as ProfileFacts
   const gateway = {} as CliGateway
-  const routes = makeGatewayRoutes({ facts, gateway, cliAvailable: () => true, officialChannels: official })
+  const routes = makeGatewayRoutes({ facts, gateway, cliAvailable: () => true })
   return routes.find(route => route.path === '/api/plugin-manager/mode')!.handler
 }
 
 describe('/mode route', () => {
-  it('reports the official-channel verdict', async () => {
-    const { res, body, status } = captureResponse()
-    await modeHandler(async () => true)(loopbackGet(), res)
-    expect(status()).toBe(200)
-    expect(JSON.parse(body())).toEqual({ official: true })
-  })
+  it('operator receives the gateway verdict without probing retired RPC channels', async () => {
+    // Given a web or desktop runtime after retiring legacy /plugin-installer detection
+    const web = captureResponse()
+    const desktop = captureResponse()
 
-  it('reports the gateway verdict on the npm web runtime', async () => {
-    const { res, body } = captureResponse()
-    await modeHandler(async () => false)(loopbackGet(), res)
-    expect(JSON.parse(body())).toEqual({ official: false })
-  })
+    // When /mode is queried
+    await modeHandler(false)(loopbackGet(), web.res)
+    await modeHandler(true)(loopbackGet(), desktop.res)
 
-  it('defers to the browser capability probe on desktop runtimes', async () => {
-    const { res, body } = captureResponse()
-    await modeHandler(async () => false, true)(loopbackGet(), res)
-    expect(JSON.parse(body())).toEqual({ official: null })
+    // Then both answer 200 with { official: false }
+    expect(web.status()).toBe(200)
+    expect(JSON.parse(web.body())).toEqual({ official: false })
+    expect(desktop.status()).toBe(200)
+    expect(JSON.parse(desktop.body())).toEqual({ official: false })
   })
 })

@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { composedEntryIdsOf, detectOfficialChannels, dshSpawnCommand, findDshBinary, hostBundleDir, unsafeSpecReason, windowsCmdShimArgs, withPrependedPath } from '../src/host/gateway.ts'
+import { composedEntryIdsOf, dshSpawnCommand, findDshBinary, hostBundleDir, unsafeSpecReason, windowsCmdShimArgs, withPrependedPath } from '../src/host/gateway.ts'
 import { sourceKindOf } from '../src/host/state.ts'
 
 describe('findDshBinary', () => {
@@ -360,34 +360,6 @@ describe('composedEntryIdsOf', () => {
       'ui-schedule',
     ]))
     expect(ids?.has('data-not-entry')).toBe(false)
-  })
-})
-
-describe('detectOfficialChannels', () => {
-  const fakeSpawn = (output: string, code = 0) => () => ({
-    stdout: { on: (event: string, handler: (chunk: Buffer) => void) => { if (event === 'data') handler(Buffer.from(output)) } },
-    stderr: { on: () => {} },
-    on: (event: string, handler: (chunk?: number | null) => void) => { if (event === 'close') setTimeout(() => handler(code), 0) },
-  })
-
-  it('reports official channels when the dump carries the installer entry id', async () => {
-    const probe = fakeSpawn('entries:\n  - id: plugin-installer\n    name: installer\n  - id: plugin-control\n    name: control')
-    await expect(detectOfficialChannels('/usr/bin/dsh', 'web', {}, probe as never)).resolves.toBe(true)
-  })
-
-  it('ignores the installer mark in prose or config values (no false positive)', async () => {
-    const probe = fakeSpawn('composed entries include plugin-installer routes\n  - id: dsh-base\n    note: plugin-installer mention')
-    await expect(detectOfficialChannels('/usr/bin/dsh', 'web', {}, probe as never)).resolves.toBe(false)
-  })
-
-  it('reports no official channels on the npm web dump', async () => {
-    const probe = fakeSpawn('composed entries: dsh-base, dsh-web-app')
-    await expect(detectOfficialChannels('/usr/bin/dsh', 'web', {}, probe as never)).resolves.toBe(false)
-  })
-
-  it('treats a failed dump as no official channels', async () => {
-    const probe = fakeSpawn('boot failed', 1)
-    await expect(detectOfficialChannels('/usr/bin/dsh', 'web', {}, probe as never)).resolves.toBe(false)
   })
 })
 

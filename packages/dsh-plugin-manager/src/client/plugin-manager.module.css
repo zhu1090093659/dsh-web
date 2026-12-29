@@ -201,7 +201,7 @@
   height: 32px;
   padding: 0 9px;
   border: 1px solid var(--dsw-alias-border-l3);
-  border-radius: var(--dsw-radius-md, 8px);
+  border-radius: var(--dsw-radius-md, 9px);
   color: var(--dsw-alias-label-primary);
   background: none;
   font: inherit;

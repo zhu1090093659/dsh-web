@@ -187,7 +187,7 @@
   font-size: 11px;
   line-height: 18px;
   padding: 2px 7px;
-  border-radius: var(--dsw-radius-sm, 4px);
+  border-radius: var(--dsw-radius-sm, 6px);
 }
 .runtimeRefresh:hover:not(:disabled) {
   color: var(--dsw-alias-label-primary);

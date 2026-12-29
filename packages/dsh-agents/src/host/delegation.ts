@@ -3,6 +3,7 @@ import type { Agent, AgentOptions } from '@deepseek-ai/dsh-agent'
 import type { SubagentProvider } from '@deepseek-ai/dsh-subagent'
 import { AgentsError, isAgentsError } from '../core/errors.ts'
 import { parseModelPin } from '../core/model-pin.ts'
+import { resolveOfficialSubagentBridge } from '../core/official-subagent-bridge.ts'
 import {
   FIRST_MESSAGE_MAX_LENGTH,
   HARNESS_PROMPT_MAX_LENGTH,
@@ -45,6 +46,7 @@ export interface DelegationRuntimeOptions {
   readonly view: () => { readonly teams: readonly TeamDefinition[] }
   readonly harness?: () => HarnessHostFace | undefined
   readonly harnessStarter?: () => HarnessDelegateStarter | undefined
+  readonly hasOwnAdapter?: (adapterId: string) => boolean
   readonly subagents: () => DelegationSubagentsFace | undefined
   readonly resolvePreset?: (preset: string) => Promise<string | undefined>
   /** Bind a Host-started DSH teammate session to its member for the rest of its host-process lifetime. */
@@ -100,7 +102,7 @@ export class AgentsDelegationRuntime {
     }
     const profile = target.kind === 'harness' ? target.profile : this.profileFor(target.member, harness)
     const member = target.kind === 'member' ? target.member : undefined
-    return await this.startHarness(profile, member, task, description, name, context)
+    return await this.startHarness(profile, member, task, description, name, request.executionMode, context)
   }
 
   private profileFor(member: MemberDefinition, harness: HarnessHostFace | undefined): HarnessProfile {
@@ -198,6 +200,7 @@ export class AgentsDelegationRuntime {
     task: string,
     description: string | undefined,
     name: string | undefined,
+    executionMode: 'session' | 'one-shot' | undefined,
     context: DelegationContext,
   ): Promise<DelegateStartResult> {
     const harness = this.options.harness?.()
@@ -205,17 +208,48 @@ export class AgentsDelegationRuntime {
     const stored = harness.get(profile.id)
     if (stored === undefined) throw new AgentsError('harness-not-found', 'no harness profile has the id "' + profile.id + '"')
     if (!stored.enabled) throw new AgentsError('harness-disabled', 'the harness profile "' + stored.name + '" is disabled')
-    const adapter = harness.adapterLabel(stored.adapter)
-    if (adapter === undefined) {
-      throw new AgentsError('harness-adapter-unavailable', 'no harness adapter "' + stored.adapter + '" is registered for profile "' + stored.name + '"')
-    }
     const prompt = delegatePromptText(member?.brief, task)
     if (prompt.length > HARNESS_PROMPT_MAX_LENGTH) {
       throw new AgentsError('invalid-request', 'the harness prompt is ' + String(prompt.length) + ' characters and the cap is ' + String(HARNESS_PROMPT_MAX_LENGTH))
     }
+    const label = description ?? member?.name ?? stored.name
+    const subagents = this.options.subagents()
+    const hasOwnAdapter = this.options.hasOwnAdapter !== undefined
+      ? this.options.hasOwnAdapter(stored.adapter)
+      : harness.adapterLabel(stored.adapter) !== undefined
+    const bridge = resolveOfficialSubagentBridge({
+      profile: stored,
+      ...(executionMode === undefined ? {} : { executionMode }),
+      hasOwnAdapter,
+      hasProvider: providerName => subagents?.getProvider?.(providerName) !== undefined,
+      overrides: {
+        ...(member?.model === undefined ? {} : { model: member.model }),
+        ...(member?.reasoningEffort === undefined ? {} : { reasoningEffort: member.reasoningEffort }),
+      },
+    })
+    if (bridge.useOfficial && bridge.provider !== undefined && subagents !== undefined) {
+      try {
+        const started = await subagents.startActivation({
+          provider: bridge.provider,
+          label,
+          ...(name === undefined ? {} : { name }),
+          prompt: [{ type: 'text', text: prompt }],
+          parent: context.parent,
+          ...(stored.cwd === undefined || stored.cwd.trim() === '' ? {} : { cwd: stored.cwd }),
+          signal: context.signal,
+          delivery: 'parent',
+        })
+        return { name: started.name }
+      } catch (error) {
+        if (isAgentsError(error)) throw error
+        throw new AgentsError('harness-start-failed', 'harness "' + stored.name + '" could not start via official provider "' + bridge.provider + '": ' + describe(error))
+      }
+    }
+    if (!hasOwnAdapter) {
+      throw new AgentsError('harness-adapter-unavailable', 'no harness adapter "' + stored.adapter + '" is registered for profile "' + stored.name + '"')
+    }
     const starter = this.options.harnessStarter?.()
     if (starter === undefined) throw new AgentsError('harness-adapter-unavailable', 'the harness subagent runtime is unavailable')
-    const label = description ?? member?.name ?? stored.name
     try {
       return await starter.startForTool(stored, {
         description: label,

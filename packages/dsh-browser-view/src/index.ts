@@ -94,7 +94,16 @@ export function apply(ctx: Context, config?: RuntimeConfig): void {
   }
 
   const { routes, upgrade } = makeRoutes({ backend: service })
-  const tools = createBrowserTools({ service, saveImage })
+  let toolDisposers: Array<() => void> = []
+  const registerTools = (): void => {
+    for (const dispose of toolDisposers) dispose()
+    const tools = createBrowserTools({
+      service,
+      saveImage,
+      exposeDebugTools: effectiveConfig(config).exposeDebugTools,
+    })
+    toolDisposers = tools.map(tool => ctx.tools.register(tool))
+  }
 
   ctx.effect(() => {
     const disposers = routes.map(route => ctx.webServer.register(route))
@@ -106,17 +115,21 @@ export function apply(ctx: Context, config?: RuntimeConfig): void {
   }, 'browser-view: routes')
 
   ctx.effect(() => {
-    const disposers = tools.map(tool => ctx.tools.register(tool))
+    registerTools()
     return () => {
-      for (const dispose of disposers) dispose()
+      for (const dispose of toolDisposers) dispose()
+      toolDisposers = []
     }
   }, 'browser-view: tools')
 
-  // Volatile edits replace only the browser attachment; the next action lazily uses the new source.
+  // Volatile edits replace only the browser attachment or diagnostic tool set; the next action lazily uses the new source.
   ctx.effect(() => {
     const dispose = ctx.on('loader/volatile-update', paths => {
       if (paths.some(path => path[0] === 'realBrowserEnabled' || path[0] === 'cdpEndpoint')) {
         void service.reconfigure().catch(() => undefined)
+      }
+      if (paths.some(path => path[0] === 'exposeDebugTools')) {
+        registerTools()
       }
     })
     return () => { dispose() }

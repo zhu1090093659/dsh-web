@@ -282,6 +282,7 @@ export function apply(ctx: Context, config?: Config): void {
     view: () => service.promptView(),
     harness: () => harnessService,
     harnessStarter: () => harnessSubagents,
+    hasOwnAdapter: adapterId => adapterRegistry.get(adapterId) !== undefined,
     subagents: () => readService<HarnessSubagentsFace>(ctx, 'subagents', true),
     resolvePreset: preset => resolvePinnedPreset(gateway, preset),
     bindMemberSession: binding => memberSessions.bind(binding),
@@ -354,9 +355,26 @@ export function apply(ctx: Context, config?: Config): void {
         mirror: nativeMirror,
         applyPreset: async (sessionId, presetId) => {
           const agents = readService<{ get?(id: string): { ctx?: unknown } | undefined }>(ctx, 'agents', true)
-          const presets = readService<{ recompose?(agentCtx: unknown, id: string): Promise<unknown> }>(ctx, 'agentPresets', true)
+          const presets = readService<{
+            select?(agent: unknown, id: string): Promise<unknown>
+            recompose?(agentCtx: unknown, id: string): Promise<unknown>
+          }>(ctx, 'agentPresets', true)
           const agent = agents?.get?.(sessionId)
-          if (agent?.ctx !== undefined && typeof presets?.recompose === 'function') await presets.recompose(agent.ctx, presetId)
+          if (agent === undefined) return
+          if (typeof presets?.select === 'function') {
+            try {
+              await presets.select(agent, presetId)
+            } catch (error) {
+              const code = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined
+              if (code === 'agent-preset/locked') {
+                warn(ctx, `[dsh-agents] session ${sessionId} preset is locked; skipped switching to ${presetId}`, error)
+                return
+              }
+              throw error
+            }
+            return
+          }
+          if (agent.ctx !== undefined && typeof presets?.recompose === 'function') await presets.recompose(agent.ctx, presetId)
         },
       })
       const disposeNativeService = tryProvideService(ctx, AGENTS_HARNESS_NATIVE_SERVICE, createAgentsHarnessNativeFace({ harness: harnessService, mirror: nativeMirror }))

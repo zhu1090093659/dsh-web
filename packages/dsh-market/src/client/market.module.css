@@ -232,4 +232,5 @@
 .empty { color: var(--dsw-alias-label-tertiary); font-size: 13px; display: flex; align-items: center; gap: 8px; }
 .retry { font-size: 12px; padding: 3px 10px; }
 .remoteNote { margin: 6px 0 0; font-size: 12px; line-height: 1.4; color: var(--dsw-alias-label-tertiary); }
+.badgeOverlap { border-color: var(--dsw-alias-label-warning, #b06000); color: var(--dsw-alias-label-warning, #b06000); }
 .modalActions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }

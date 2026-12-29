@@ -15,9 +15,7 @@ English | [中文](README.zh.md)
   <em>Daily Token Analytics · Provider API Balance · Subscription Quotas · Peak/Off-Peak Costing · Token Bank</em>
 </p>
 
-A dedicated token usage and cost monitoring plugin for DeepSeek Harness (DSH) Web GUI and official desktop client: multi-provider balances, coding subscription quota tracking, live token accounting ledgers, and a compact quick-glance card above settings in the sidebar.
-
-A dedicated token usage and cost monitoring plugin for DeepSeek Harness (DSH) Web GUI and official desktop client: multi-provider balances, coding subscription quota tracking, live token accounting ledgers, and a compact quick-glance card above settings in the sidebar.
+A dedicated token usage and cost monitoring plugin for DeepSeek Harness (DSH) Web GUI and official desktop client: multi-provider balances, coding subscription quota tracking, live token accounting ledgers, and a compact quick-glance card above settings in the sidebar. Per-session timing, TTFT, and turn-by-turn details are owned by the official UI; this plugin focuses strictly on cross-provider balances, plan windows, global ledger and peak/off-peak pricing, the sidebar glance card, formation budget guards, and family update notes.
 
 ## What it does
 
@@ -42,7 +40,7 @@ The published rule bills a Chinese public holiday entirely off-peak even on a Mo
 
 ## Install
 
-Requires DSH 0.4.0-rc.1 or later: the plugin is developed against the 0.4.0-rc.1 DSH cohort (its settings page is the Host-generated page of the plugin's own Config schema) and its `@deepseek-ai/*` runtime imports are provided by the host itself.
+Requires DSH 0.4.0-rc.2 or later: the plugin is developed against the 0.4.0-rc.2 DSH cohort (its settings page is the Host-generated page of the plugin's own Config schema) and its `@deepseek-ai/*` runtime imports are provided by the host itself.
 
 In your profile (e.g. `~/.dsh/profiles/web`):
 

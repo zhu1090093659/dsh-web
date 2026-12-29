@@ -92,20 +92,6 @@ describe('route writer gate on an application-owned profile', () => {
     expect(JSON.parse(body()).jobId).toMatch(/^job-\d+$/)
   })
 
-  it('operator: gets a removal job from the official manager when no CLI exists', async () => {
-    // Given the same host shape with the package installed
-    const facts = makeProfile(['dsh-free-search'], true)
-    const handler = handlerFor(facts, '/api/plugin-manager/remove', { cli: false, native: true })
-
-    // When the removal request arrives
-    const { res, body, status } = captureResponse()
-    await handler(loopbackPost({ id: 'dsh-free-search' }), res)
-
-    // Then the job is created
-    expect(status()).toBe(200)
-    expect(JSON.parse(body()).jobId).toMatch(/^job-\d+$/)
-  })
-
   it('operator: gets an update job from the official manager when no CLI exists', async () => {
     // Given an installed package with a newer version in the registry
     const facts = makeProfile(['dsh-memoir'], true)

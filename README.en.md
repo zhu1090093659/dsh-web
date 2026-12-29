@@ -59,7 +59,7 @@ Enjoy 99.99% service availability and 24/7 technical support. Track every API ch
 
 dsh-web extends the DeepSeek Harness Web GUI and official desktop client into a modular workbench. In-repository plugins cover agent collaboration, automation, remote access, and engineering productivity; four satellite repositories provide themes, desktop pets, community Agent presets, and the community plugin index, all distributed through the Workshop.
 
-The aggregate package `@linxin666/dsh-web-all` installs the main capabilities in one step, and every module can also be installed independently. The aggregate requires DSH `>= 0.4.0-rc.1`; each standalone package declares its own host range in `package.json` under `dsh.engines.dsh`.
+The aggregate package `@linxin666/dsh-web-all` installs the main capabilities in one step, and every module can also be installed independently. The aggregate requires DSH `>= 0.4.0-rc.2`; each standalone package declares its own host range in `package.json` under `dsh.engines.dsh`.
 
 ![DeepSeek Harness Web GUI workspace powered by dsh-web plugin ecosystem — Task Board, LiangShen Mode, Agent Squads, SSH remote projects, and themes](docs/screenshots/13-hero-main.png)
 
@@ -211,7 +211,7 @@ The [dsh-skins repository](https://github.com/zhu1090093659/dsh-skins) owns skin
 
 ### System Requirements
 
-- DeepSeek Harness installed with a working `dsh web`. The aggregate requires DSH `>= 0.4.0-rc.1`; each standalone plugin declares its own floor in `package.json`.
+- DeepSeek Harness installed with a working `dsh web`. The aggregate requires DSH `>= 0.4.0-rc.2`; each standalone plugin declares its own floor in `package.json`.
 - npm installation needs no local build toolchain. Building from source requires Node.js 24.x (`>= 24.22.3`) or `>= 26.13.1` and pnpm 11. External CLI Harness features require the corresponding CLI to be installed.
 
 ### Get Started in 3 Steps (npm, Recommended)
@@ -340,7 +340,7 @@ dsh-web is engineered and verified across mainstream operating systems, modern b
 | Dimension | Supported Matrix & Specifications |
 | --- | --- |
 | Host Runtime | DeepSeek Harness CLI (`dsh web`) and the official desktop client (DeepSeek Harness Desktop) |
-| DSH Versions | The `dsh-web-all` aggregate requires DSH >= 0.4.0-rc.1; standalone plugins follow their declared `dsh.engines.dsh` ranges (enforced by Plugin Manager during updates) |
+| DSH Versions | The `dsh-web-all` aggregate requires DSH >= 0.4.0-rc.2; standalone plugins follow their declared `dsh.engines.dsh` ranges (enforced by Plugin Manager during updates) |
 | Operating Systems | macOS (Apple Silicon M-series and Intel), Windows 10/11 (including WSL2; `dsh-win-bash` targets Windows x64), and Linux (Ubuntu, Debian, Fedora, Arch, CentOS, etc.) |
 | Browsers & Mobile Devices | Desktop Chrome, Edge, Safari, and Firefox (Live Browser View uses Chromium CDP); native mobile apps (iOS app in closed beta, protocol v1); mobile browser access via official Remote Connection |
 | SSH Remote Prerequisites | Multi-device project aggregation requires POSIX `/bin/sh`, an available `node` runtime (in PATH or common nvm/fnm/volta/Homebrew locations), and JSONL session logs (`session.v*.jsonl` / `.jsonl.zstd`) on remote hosts; remotes using only SQLite storage (`sessions.sqlite`) or Windows OpenSSH hosts are not supported for aggregation |

@@ -134,7 +134,7 @@ export const ru: Record<string, string> = {
   'usage.trend': 'За 30 дней',
   'usage.trend.showAll': 'Все поставщики ({n})',
   'usage.updated': 'Обновлено: {time}',
-  'usage.description': 'Расход, балансы и квоты тарифов по каждому провайдеру.',
+  'usage.description': 'Балансы разных провайдеров, окна тарифов, общий журнал и пиковые тарифы (статистика отдельной сессии доступна в официальном интерфейсе).',
   'usage.config.pollIntervalHint': 'Как часто читать балансы и тарифы.',
   'usage.config.spendCurrencyHint': 'В этой валюте показываются расходы.',
   'usage.config.cnyPerUsdHint': 'Сколько юаней за один доллар США.',

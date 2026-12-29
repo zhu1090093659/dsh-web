@@ -30,6 +30,8 @@ export interface BrowserToolDeps {
    * instead of returning text that pretends to be an image.
    */
   saveImage?: (input: { data: Uint8Array; mediaType: 'image/png' | 'image/jpeg'; name?: string }) => Promise<DurableImageRef>
+  /** When false, skip registering browser_console, browser_network, browser_network_request, and browser_evaluate. */
+  exposeDebugTools?: boolean
 }
 
 function text(value: string): ContentBlock[] {
@@ -762,8 +764,17 @@ title: ${value.title}
     },
   })
 
+  const core = [navigate, click, hover, type, press, scroll, snapshot, find, wait, screenshot, tabs, close]
+  if (deps.exposeDebugTools === false) return core
   return [navigate, click, hover, type, press, scroll, snapshot, find, wait, evaluate, screenshot, consoleTool, networkTool, networkRequest, tabs, close]
 }
+
+export const BROWSER_DEBUG_TOOL_NAMES = [
+  'browser_evaluate',
+  'browser_console',
+  'browser_network',
+  'browser_network_request',
+] as const
 
 export const BROWSER_TOOL_NAMES = [
   'browser_navigate',

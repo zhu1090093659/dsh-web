@@ -1,5 +1,7 @@
 export interface FiberLike {
   readonly signal?: AbortSignal
+  readonly isLive?: boolean
+  readonly isDisposed?: boolean
   task?<T>(callback: () => Promise<T> | T): Promise<T>
 }
 
@@ -42,7 +44,8 @@ export function combineAbortSignals(...signals: ReadonlyArray<AbortSignal | unde
 
 function isInactiveEffectError(error: unknown): boolean {
   if (error === null || typeof error !== 'object') return false
-  return (error as { readonly code?: unknown }).code === 'INACTIVE_EFFECT'
+  const code = (error as { readonly code?: unknown }).code
+  return code === 'INACTIVE_EFFECT' || code === 'NOT_LIVE' || code === 'DISPOSED'
 }
 
 export function runAsFiberTask<T>(ctx: unknown, callback: () => Promise<T>): Promise<T> {
@@ -54,6 +57,7 @@ export function runAsFiberTask<T>(ctx: unknown, callback: () => Promise<T>): Pro
 export async function tryRunAsFiberTask<T>(ctx: unknown, callback: () => Promise<T>): Promise<T | undefined> {
   if (readFiberSignal(ctx)?.aborted === true) return undefined
   const fiber = fiberOf(ctx)
+  if (fiber?.isLive === false || fiber?.isDisposed === true) return undefined
   if (typeof fiber?.task !== 'function') return await callback()
   try {
     return await fiber.task(callback)

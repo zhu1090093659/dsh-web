@@ -3,15 +3,13 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 import { PluginUpdatePatch, type PluginUpdatePatchInjected } from './PluginUpdatePatch.tsx'
-import { AgentPresetsTab, BuiltinPluginsTab } from './BuiltinPlugins.tsx'
+import { BuiltinPluginsTab } from './BuiltinPlugins.tsx'
 import { bridgeRemoteNamespaces } from './native-faces.ts'
 import { mountPluginListToolbar } from './plugin-toolbar-mount.tsx'
 import type { DisplayText } from '../core/builtin.ts'
 import { en, zh, type PluginManagerKey } from './locales.ts'
 import {
   batchUpdateResult,
-  parseFailuresSnapshot,
-  parseInstallStatus,
   parseInstalledPlugin,
   parsePluginList,
   parseRestartMode,
@@ -24,7 +22,6 @@ import {
   type PluginBatchUpdateResult,
   type PluginFailuresSnapshot,
   type PluginUpdateItem,
-  type PluginUpdateOutcome,
   type PluginUpdateResult,
   type RestartMode,
   type RestartPlanWire,
@@ -38,17 +35,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 }
 
 const NS = 'settings.pluginManager'
-const CHANNEL = '/plugin-installer'
-const LIST_ENDPOINT = 'list'
-const INSTALL_ENDPOINT = 'install'
-const UPDATE_ENDPOINT = 'update'
 const UPDATES_ENDPOINT = 'updates'
-const UNINSTALL_ENDPOINT = 'uninstall'
-const SET_ENABLED_ENDPOINT = 'set-enabled'
-const CHECK_UPDATES_ENDPOINT = 'check-updates'
 const RESTART_ENDPOINT = 'restart'
-const STATUS_ENDPOINT = 'status'
-const FAILURES_ENDPOINT = 'failures'
 
 // The GUI uses <base href="./">, so gateway URLs resolve from the entry directory.
 const GATEWAY_PREFIX = 'api/plugin-manager'
@@ -73,55 +61,8 @@ export type PluginManagerFace = PluginUpdatePatchInjected & PluginManagerService
   updateAll: (ids: readonly string[]) => Promise<PluginBatchUpdateResult>
 }
 
-function failureText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
 export function createPluginManagerFace(ctx: ClientContext): PluginManagerFace {
   const connection = ctx.get('connection') as ConnectionHandle
-
-
-  const call = async (endpoint: string, payload: unknown): Promise<unknown> => {
-    const result = await connection.rpc.call(CHANNEL, endpoint, payload)
-    if (!result.ok) {
-      throw new Error(`plugin-installer ${endpoint} failed: ${result.error.code}: ${result.error.message}`)
-    }
-    return result.value
-  }
-  const official = {
-    list: async (): Promise<InstalledPluginItem[]> => parsePluginList(await call(LIST_ENDPOINT, {})),
-    install: async (spec: string): Promise<InstalledPluginItem> => parseInstalledPlugin(await call(INSTALL_ENDPOINT, { spec })),
-    update: async (id: string): Promise<PluginUpdateResult> => ({
-      plugin: parseInstalledPlugin(await call(UPDATE_ENDPOINT, { id })),
-      restartRequired: [],
-    }),
-    uninstall: async (id: string): Promise<InstalledPluginItem[]> => parsePluginList(await call(UNINSTALL_ENDPOINT, { id })),
-    setEnabled: async (id: string, enabled: boolean): Promise<InstalledPluginItem> =>
-      parseInstalledPlugin(await call(SET_ENABLED_ENDPOINT, { id, enabled })),
-    checkUpdates: async (): Promise<PluginUpdateItem[]> => parseUpdateList(await call(CHECK_UPDATES_ENDPOINT, {})),
-    status: async (): Promise<InstallProgressItem> => parseInstallStatus(await call(STATUS_ENDPOINT, {})),
-    failures: async (): Promise<PluginFailuresSnapshot> => parseFailuresSnapshot(await call(FAILURES_ENDPOINT, {})),
-    // The official channel has no batch endpoint, so batch remains a loop over its single writer.
-    updateAll: async (ids: readonly string[]): Promise<PluginBatchUpdateResult> => {
-      const applied: PluginUpdateOutcome[] = []
-      const failed: PluginUpdateOutcome[] = []
-      for (const id of ids) {
-        try {
-          const result = await official.update(id)
-          applied.push({
-            id,
-            phase: 'done',
-            landed: result.plugin.version,
-            ...result.restartRequired.length > 0 ? { restartRequired: true } : {},
-          })
-        } catch (error) {
-          failed.push({ id, phase: 'error', error: failureText(error) })
-        }
-      }
-      return { applied, failed }
-    },
-  }
-
 
   const gatewayJson = async (path: string, init?: RequestInit): Promise<unknown> => {
     const response = await fetch(path, {
@@ -202,58 +143,15 @@ export function createPluginManagerFace(ctx: ClientContext): PluginManagerFace {
         gatewayInflight = false
       }
     },
-    uninstall: async (id: string): Promise<InstalledPluginItem[]> => {
-      gatewayInflight = true
-      try {
-        const started = await gatewayJson(`${GATEWAY_PREFIX}/remove`, {
-          method: 'POST',
-          body: JSON.stringify({ id }),
-        }) as { jobId?: string }
-        if (started.jobId === undefined) throw new Error('plugin-manager: gateway remove returned no job')
-        await waitJob(started.jobId)
-        return gateway.list()
-      } finally {
-        gatewayInflight = false
-      }
-    },
-    setEnabled: async (id: string, enabled: boolean): Promise<InstalledPluginItem> =>
-      parseInstalledPlugin(await gatewayJson(`${GATEWAY_PREFIX}/set-enabled`, {
-        method: 'POST',
-        body: JSON.stringify({ id, enabled }),
-      })),
     checkUpdates: async (): Promise<PluginUpdateItem[]> =>
       parseUpdateList(await gatewayJson(`${GATEWAY_PREFIX}/check-updates`)),
     status: async (): Promise<InstallProgressItem> =>
       gatewayInflight ? { kind: 'install', stage: 'download' } : { kind: 'idle', stage: 'fetch' },
-    failures: async (): Promise<PluginFailuresSnapshot> =>
-      parseFailuresSnapshot(await gatewayJson(`${GATEWAY_PREFIX}/failures`)),
+    failures: async (): Promise<PluginFailuresSnapshot> => ({ items: [], pluginRoot: '', safeMode: false }),
     restartPlan: async (): Promise<RestartPlanWire> =>
       parseRestartPlan(await gatewayJson(`${GATEWAY_PREFIX}/${RESTART_ENDPOINT}`)),
     restart: async (): Promise<RestartMode> =>
       parseRestartMode(await gatewayJson(`${GATEWAY_PREFIX}/${RESTART_ENDPOINT}`, { method: 'POST' })),
-  }
-
-
-  let modePromise: Promise<'official' | 'gateway'> | undefined
-  const ensureMode = (): Promise<'official' | 'gateway'> => {
-    if (modePromise === undefined) {
-      modePromise = (async () => {
-        // Prefer the host verdict; probe directly only when the host cannot answer.
-        try {
-          const mode = await gatewayJson(`${GATEWAY_PREFIX}/mode`) as { official?: boolean | null }
-          if (mode.official === true) return 'official' as const
-          if (mode.official === false) return 'gateway' as const
-        } catch {
-        }
-        try {
-          const result = await connection.rpc.call(CHANNEL, LIST_ENDPOINT, {})
-          return result.ok ? 'official' as const : 'gateway' as const
-        } catch {
-          return 'gateway' as const
-        }
-      })()
-    }
-    return modePromise
   }
 
   const listeners = new Set<() => void>()
@@ -267,41 +165,36 @@ export function createPluginManagerFace(ctx: ClientContext): PluginManagerFace {
     }
   }
 
-
   return {
     isLoopback: connection.isLoopback,
-    list: async () => (await ensureMode()) === 'official' ? official.list() : gateway.list(),
+    list: () => gateway.list(),
     install: async spec => {
-      const item = await ((await ensureMode()) === 'official' ? official.install(spec) : gateway.install(spec))
+      const item = await gateway.install(spec)
       notifyChange()
       return item
     },
     update: async id => {
-      const item = await ((await ensureMode()) === 'official' ? official.update(id) : gateway.update(id))
+      const item = await gateway.update(id)
       notifyChange()
       return item
     },
     updateAll: async ids => {
-      const result = await ((await ensureMode()) === 'official' ? official.updateAll(ids) : gateway.updateAll(ids))
+      const result = await gateway.updateAll(ids)
       // Notify consumers only when at least one batch row landed.
       if (result.applied.length > 0) notifyChange()
       return result
     },
-    uninstall: async id => {
-      const rows = await ((await ensureMode()) === 'official' ? official.uninstall(id) : gateway.uninstall(id))
-      notifyChange()
-      return rows
+    uninstall: async () => {
+      throw new Error('plugin-manager: uninstall is handled by the official Plugins page')
     },
-    setEnabled: async (id, enabled) => {
-      const item = await ((await ensureMode()) === 'official' ? official.setEnabled(id, enabled) : gateway.setEnabled(id, enabled))
-      notifyChange()
-      return item
+    setEnabled: async () => {
+      throw new Error('plugin-manager: setEnabled is handled by the official Plugins page')
     },
-    checkUpdates: async () => (await ensureMode()) === 'official' ? official.checkUpdates() : gateway.checkUpdates(),
+    checkUpdates: () => gateway.checkUpdates(),
     restartPlan: () => gateway.restartPlan(),
     restart: () => gateway.restart(),
-    status: async () => (await ensureMode()) === 'official' ? official.status() : gateway.status(),
-    failures: async () => (await ensureMode()) === 'official' ? official.failures() : gateway.failures(),
+    status: () => gateway.status(),
+    failures: () => gateway.failures(),
     onChange: cb => {
       listeners.add(cb)
       return () => { listeners.delete(cb) }
@@ -372,23 +265,7 @@ export function apply(ctx: ClientContext): void {
     }
   })
 
-  ctx.slots.inject('plugins.tab', () => {
-    try {
-      return ctx.slots.register({
-        name: 'plugins.tab',
-        id: 'agent-presets',
-        order: 30,
-        label: () => ctx.locale.bind(NS)('presetGroup'),
-        locale: NS,
-        inject: () => ({ resolveText: (text: DisplayText) => ctx.locale.resolveText(text) }),
-      }, AgentPresetsTab)
-    } catch (error) {
-      console.warn('plugin-manager: registering the agent presets tab failed', error)
-      return () => {}
-    }
-  })
-
-  // The official page declares this slot at runtime; inject waits for that declaration.
+  // Keep only the ignored-version restore strip alongside the official Versions section.
   ctx.slots.inject('plugins.detail.section', () => {
     try {
       return ctx.slots.register({

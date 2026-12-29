@@ -2,6 +2,7 @@
 
 export const ru: Record<string, string> = {
   'badge.market': 'dsh-market.com',
+  'badge.officialOverlap': 'Есть официальный аналог',
   'cancel': 'Отмена',
   'category.agent': 'Agent',
   'category.integration': 'Интеграция',

@@ -9,8 +9,6 @@ import {
   readChangeResult,
   readRemoteAnswer,
   selectBuiltinEntries,
-  type AgentPreset,
-  type AgentPresetRow,
   type BuiltinCategory,
   type BuiltinRow,
   type BundleFacts,
@@ -30,7 +28,6 @@ export interface BuiltinPluginsInjected {
 export type BuiltinPluginsProps =
   & PropsLocale<'settings.pluginManager'>
   & BuiltinPluginsInjected
-  & { readonly view?: 'plugins' | 'presets' }
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
@@ -53,17 +50,6 @@ export function BuiltinPluginsTab(props: BuiltinPluginsTabProps) {
   return <BuiltinPlugins {...props} remote={remote} />
 }
 
-export type AgentPresetsProps = BuiltinPluginsProps
-
-export function AgentPresets(props: AgentPresetsProps) {
-  return <BuiltinPlugins {...props} view="presets" />
-}
-
-export function AgentPresetsTab(props: BuiltinPluginsTabProps) {
-  const remote = useSyncExternalStore(subscribeRemote, getRemoteSnapshot)
-  return <AgentPresets {...props} remote={remote} />
-}
-
 type GroupState =
   | { readonly kind: 'loading' }
   | { readonly kind: 'unavailable' }
@@ -72,7 +58,6 @@ type GroupState =
     readonly kind: 'ready'
     readonly rows: readonly BuiltinRow[]
     readonly allRows: readonly BuiltinRow[]
-    readonly presets: readonly AgentPreset[]
     readonly bundles: 'confirmed' | 'unconfirmed'
   }
 
@@ -157,28 +142,6 @@ function rowTitle(
   return resolved === '' ? row.moduleName : resolved
 }
 
-function presetRowState(row: AgentPresetRow): 'on' | 'off' | 'conditional' {
-  if (row.enabled === 'conditional') return 'conditional'
-  return row.enabled ? 'on' : 'off'
-}
-
-function presetRowText(row: AgentPresetRow, t: Translate): string {
-  if (row.enabled === 'conditional') {
-    return row.condition === undefined
-      ? t('presetRowConditionalUnnamed')
-      : t('presetRowConditional', { condition: row.condition })
-  }
-  return row.enabled ? t('presetRowOn') : t('presetRowOff')
-}
-
-function presetEnabledCount(preset: AgentPreset): number {
-  return preset.rows.filter(row => row.enabled === true).length
-}
-
-function presetEnabledRatio(preset: AgentPreset): number {
-  return preset.rows.length === 0 ? 0 : Math.round(presetEnabledCount(preset) / preset.rows.length * 100)
-}
-
 // An unread manager row is locked, never assumed writable.
 async function readList<T>(read: () => Promise<unknown>): Promise<T | undefined> {
   try {
@@ -217,7 +180,6 @@ async function readGroup(remote: RemoteSnapshot): Promise<GroupState> {
       rows: selection.rows,
       allRows: selection.allRows,
       bundles: selection.bundles,
-      presets: Array.isArray(inventory.agentPresets) ? inventory.agentPresets : [],
     }
   } catch (error) {
     // Guard the whole read so a malformed snapshot settles instead of leaving the effect pending.
@@ -227,7 +189,7 @@ async function readGroup(remote: RemoteSnapshot): Promise<GroupState> {
 }
 
 export function BuiltinPlugins(props: BuiltinPluginsProps) {
-  const { t, remote, resolveText, view = 'plugins' } = props
+  const { t, remote, resolveText } = props
   const [state, setState] = useState<GroupState>({ kind: 'loading' })
   const [reload, setReload] = useState(0)
   const [pending, setPending] = useState<{ entryId: string; enabled: boolean } | undefined>(undefined)
@@ -255,7 +217,6 @@ export function BuiltinPlugins(props: BuiltinPluginsProps) {
   const ready = state.kind === 'ready' ? state : undefined
   const rows = ready === undefined ? [] : scope === 'all' ? ready.allRows : ready.rows
   const ownedCount = ready === undefined ? 0 : ready.allRows.length - ready.rows.length
-  const presets = ready === undefined ? [] : [...ready.presets].sort((left, right) => Number(right.isDefault) - Number(left.isDefault))
   const normalizedQuery = query.trim().toLowerCase()
   const categoryCounts: Record<BuiltinCategory, number> = {
     all: rows.length, enabled: rows.filter(row => row.enabled).length, disabled: rows.filter(row => !row.enabled).length,
@@ -357,8 +318,6 @@ export function BuiltinPlugins(props: BuiltinPluginsProps) {
       setReload(token => token + 1)
     })()
   }
-
-  if (view === 'presets') return <PresetWorkspace state={state} presets={presets} t={t} resolveText={resolveText} />
 
   return (
     <section
@@ -535,143 +494,6 @@ export function BuiltinPlugins(props: BuiltinPluginsProps) {
         </div>
       )}
       </div>
-    </section>
-  )
-}
-
-interface PresetWorkspaceProps {
-  readonly state: GroupState
-  readonly presets: readonly AgentPreset[]
-  readonly t: BuiltinPluginsProps['t']
-  readonly resolveText: BuiltinPluginsInjected['resolveText']
-}
-
-function PresetWorkspace({ state, presets, t, resolveText }: PresetWorkspaceProps) {
-  const [chosenId, setChosenId] = useState<string | undefined>(undefined)
-  const detailTitleId = useId()
-  const selectedPreset = presets.find(preset => preset.id === chosenId) ?? presets[0]
-
-  return (
-    <section
-      className={css.presetWorkspace}
-      data-dsh-part="preset-group"
-      data-builtin-state={state.kind}
-      data-selected-preset={selectedPreset?.id}
-      aria-busy={state.kind === 'loading'}
-    >
-      {state.kind === 'loading' && <p className={css.hint} role="status">{t('presetReading')}</p>}
-      {state.kind === 'unavailable' && <p className={css.presetEmpty}>{t('presetUnavailable')}</p>}
-      {state.kind === 'failed' && (
-        <p className={css.error} role="alert">{t('presetFailed', { reason: state.code })}</p>
-      )}
-      {state.kind === 'ready' && presets.length === 0 && (
-        <p className={css.presetEmpty} role="status">{t('presetEmpty')}</p>
-      )}
-      {state.kind === 'ready' && selectedPreset !== undefined && (
-        <div className={css.presetLayout}>
-          <aside className={css.presetRail}>
-            <div className={css.presetHeading}>
-              <h3 className={css.presetTitle}>{t('presetGroup')}</h3>
-              <span className={css.builtinCount} data-preset-count={presets.length}>{presets.length}</span>
-            </div>
-            <nav className={css.presetNav} aria-label={t('presetSelect')}>
-              {presets.map(preset => {
-                const active = preset.id === selectedPreset.id
-                const ratio = presetEnabledRatio(preset)
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className={css.presetNavItem}
-                    data-dsh-part="preset"
-                    data-preset-id={preset.id}
-                    data-default={preset.isDefault ? 'yes' : 'no'}
-                    aria-current={active ? 'true' : undefined}
-                    aria-controls={detailTitleId}
-                    onClick={() => { setChosenId(preset.id) }}
-                  >
-                    <span className={css.presetNavTop}>
-                      <span className={css.presetName}>{preset.name ?? preset.id}</span>
-                      {preset.isDefault && <span className={css.presetTag}>{t('presetDefault')}</span>}
-                    </span>
-                    {preset.broken === undefined ? (
-                      <>
-                        <span className={css.presetNavSummary}>
-                          {t('presetSummary', {
-                            total: String(preset.rows.length),
-                            on: String(presetEnabledCount(preset)),
-                          })}
-                        </span>
-                        <span className={css.presetMeter} aria-hidden="true">
-                          <span
-                            className={css.presetMeterFill}
-                            data-preset-ratio={String(ratio)}
-                            style={{ width: `${String(ratio)}%` }}
-                          />
-                        </span>
-                      </>
-                    ) : (
-                      <span className={css.presetNavBroken}>{t('presetBroken', { reason: preset.broken })}</span>
-                    )}
-                  </button>
-                )
-              })}
-            </nav>
-          </aside>
-          <section className={css.presetDetail} aria-labelledby={detailTitleId} data-dsh-part="preset-detail">
-            <header className={css.presetDetailHead}>
-              <div className={css.presetDetailTitleRow}>
-                <h3 id={detailTitleId} className={css.presetDetailTitle}>{selectedPreset.name ?? selectedPreset.id}</h3>
-                {selectedPreset.isDefault && <span className={css.presetTag}>{t('presetDefault')}</span>}
-              </div>
-              {selectedPreset.broken === undefined && (
-                <>
-                  <span className={css.presetDetailSummary}>
-                    {t('presetSummary', {
-                      total: String(selectedPreset.rows.length),
-                      on: String(presetEnabledCount(selectedPreset)),
-                    })}
-                  </span>
-                  <span className={css.presetDetailMeter} aria-hidden="true">
-                    <span
-                      className={css.presetDetailMeterFill}
-                      data-preset-ratio={String(presetEnabledRatio(selectedPreset))}
-                      style={{ width: `${String(presetEnabledRatio(selectedPreset))}%` }}
-                    />
-                  </span>
-                </>
-              )}
-            </header>
-            <div className={css.presetDetailBody}>
-              {selectedPreset.broken === undefined ? (
-                <ul className={css.presetRows}>
-                  {selectedPreset.rows.map((row, index) => {
-                    const title = rowTitle(row, resolveText)
-                    const details = [row.moduleName, row.entryId ?? ''].filter((value, position, values) =>
-                      value !== '' && value !== title && values.indexOf(value) === position)
-                    return (
-                      <li
-                        key={row.entryId ?? `${selectedPreset.id}:${String(index)}`}
-                        className={css.presetRow}
-                        data-dsh-part="preset-row"
-                        data-preset-state={presetRowState(row)}
-                      >
-                        <span className={css.presetRowMain}>
-                          <span className={css.presetRowName}>{title}</span>
-                          {details.length > 0 && <span className={css.presetRowModule}>{details.join(' · ')}</span>}
-                        </span>
-                        <span className={css.presetRowState}>{presetRowText(row, t)}</span>
-                      </li>
-                    )
-                  })}
-                </ul>
-              ) : (
-                <p className={css.presetBroken} role="alert">{t('presetBroken', { reason: selectedPreset.broken })}</p>
-              )}
-            </div>
-          </section>
-        </div>
-      )}
     </section>
   )
 }

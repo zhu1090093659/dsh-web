@@ -52,15 +52,19 @@ function readInlineIcon(pkgDir) {
 const CATEGORY_DECLARATIONS = {
   bundle: { title: { en: 'Bundles', zh: '全家桶与整合包' } },
   ui: { title: { en: 'UI & Interface', zh: '界面与交互' } },
+  agent: { title: { en: 'Agent & Presets', zh: '智能体与预设' } },
   tools: { title: { en: 'Tools & Productivity', zh: '工具与效率' } },
   knowledge: { title: { en: 'Knowledge & Skills', zh: '知识与技能' } },
+  integration: { title: { en: 'Integrations & Remote', zh: '集成与远程' } },
   security: { title: { en: 'Security & Remote', zh: '安全与远程' } },
+  utility: { title: { en: 'Utilities', zh: '实用工具' } },
   other: { title: { en: 'Other', zh: '其他' } },
 }
 
 const LABEL_DECLARATIONS = {
   family: { title: { en: 'dsh-web Family', zh: 'dsh-web 家族' } },
   community: { title: { en: 'Community', zh: '社区插件' } },
+  'official-overlap': { title: { en: 'Official Alternative', zh: '官方已提供同类能力' } },
 }
 
 const SORT_KEY_DECLARATIONS = {
@@ -242,6 +246,8 @@ function buildPluginMarketIndex({ rootDir, communityPlugins = [], generatedDate 
     const itemTs = typeof item.publishTimestamp === 'number' && Number.isInteger(item.publishTimestamp) && item.publishTimestamp >= 0
       ? item.publishTimestamp
       : publishTimestamp
+    const labels = ['community']
+    if (item.officialOverlap !== undefined) labels.push('official-overlap')
     plugins.push({
       name,
       title,
@@ -251,7 +257,7 @@ function buildPluginMarketIndex({ rootDir, communityPlugins = [], generatedDate 
       metadata: {
         category: normalizeCategory(item.category),
         keywords: item.subcategory ? [String(item.subcategory)] : [],
-        labels: ['community'],
+        labels,
         sortKeys: { rank: rank++ },
       },
       versions: [

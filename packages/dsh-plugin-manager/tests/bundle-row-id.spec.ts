@@ -1,5 +1,5 @@
 // Loader ids are global and later-wins: keep this row id unique and its name equal to the package name.
-// Official row-id union: dsh-base + dsh-web-app cordis.patch.yml at DSH 0.4.0-rc.1 (a27af8b2726).
+// Official row-id union: dsh-base + dsh-web-app cordis.patch.yml at DSH 0.4.0-rc.2 (a27af8b2726).
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -33,7 +33,7 @@ const OFFICIAL_ROW_IDS: ReadonlySet<string> = new Set([
   'auxiliary-model-timeline-report', 'auxiliary-model-translation', 'bash-sandbox', 'cli-account', 'client-commands', 'client-hmr',
   'client-ui-action-cards', 'client-ui-creation-recommendations', 'client-ui-plugin-recommendations', 'command-compact', 'command-feedback',
   'command-goal', 'commands', 'compaction-basic', 'config-editor', 'connection',
-  'cordis-client-runner', 'cordis-host-runner', 'creation-recommendations', 'credentials', 'deepseek-account',
+  'cordis-client-runner', 'cordis-host-runner', 'creation-recommendations', 'credentials', 'deepseek-account', 'deepseek-account-notifications',
   'deepseek-auth', 'deepseek-chat-import', 'deepseek-llm-api-extensions', 'deliverable-file-references', 'desktop-product-telemetry',
   'device-hub', 'directory-picker', 'entry-customization', 'file-reference-local', 'file-upload',
   'fs-observation-policy', 'fs-sandbox', 'goal', 'goal-round-driver', 'harness-dev-context',

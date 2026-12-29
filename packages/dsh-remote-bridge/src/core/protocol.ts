@@ -43,12 +43,52 @@ export const METHOD_USAGE_STATS = 'usage.stats'
 export const METHOD_UI_EVENT = 'ui.event'
 export const METHOD_UI_LIST = 'ui.list'
 export const METHOD_RELAY_GRANT = 'relay.grant'
+export const METHOD_APPROVAL_LIST = 'approval.list'
+export const METHOD_PUSH_PREFS = 'push.prefs'
+export const METHOD_HOST_READINESS = 'host.readiness'
+export const METHOD_DEVICES_LIST = 'devices.list'
+export const METHOD_DEVICES_REVOKE = 'devices.revoke'
+export const METHOD_JOBS_OUTPUT = 'jobs.output'
+export const METHOD_JOBS_KILL = 'jobs.kill'
+export const METHOD_SCHEDULE_DELIVERY_LIMITS = 'schedule.deliveryLimits'
+export const METHOD_SCHEDULE_CATALOG = 'schedule.catalog'
+export const METHOD_SCHEDULE_CREATE = 'schedule.create'
+export const METHOD_SCHEDULE_LIST = 'schedule.list'
+export const METHOD_SCHEDULE_VIEW = 'schedule.view'
+export const METHOD_SCHEDULE_HISTORY = 'schedule.history'
+export const METHOD_SCHEDULE_RUN = 'schedule.run'
+export const METHOD_SCHEDULE_DELETE_INACTIVE = 'schedule.deleteInactive'
+export const METHOD_SCHEDULE_EDIT = 'schedule.edit'
+export const METHOD_SESSION_QUEUE = 'session.queue'
+export const METHOD_SESSION_QUEUE_UPDATE = 'session.queue.update'
+export const METHOD_SESSION_QUEUE_RESUME = 'session.queue.resume'
+export const METHOD_SEARCH_GLOBAL = 'search.global'
+export const METHOD_SESSION_FILE_REFERENCES = 'session.fileReferences'
+export const METHOD_SESSION_FILE_STAGE = 'session.fileStage'
+export const METHOD_FILES_LIST = 'files.list'
+export const METHOD_FILES_READ = 'files.read'
+export const METHOD_FILES_STAT = 'files.stat'
+export const METHOD_FILES_READ_BYTES = 'files.readBytes'
+export const METHOD_FILES_SEARCH = 'files.search'
+export const METHOD_DIAGNOSTICS_LINK = 'diagnostics.link'
+export const METHOD_PLUGINS_LIST = 'plugins.list'
+export const METHOD_TERMINAL_LIST = 'terminal.list'
+export const METHOD_TERMINAL_SHELLS = 'terminal.shells'
+export const METHOD_TERMINAL_CREATE = 'terminal.create'
+export const METHOD_TERMINAL_ATTACH = 'terminal.attach'
+export const METHOD_TERMINAL_INPUT = 'terminal.input'
+export const METHOD_TERMINAL_DETACH = 'terminal.detach'
+export const METHOD_TERMINAL_CLOSE = 'terminal.close'
+export const METHOD_TERMINAL_RENAME = 'terminal.rename'
+export const METHOD_TERMINAL_HAND_BACK = 'terminal.handBack'
 
 export const TOPIC_SESSION_DELTA = 'session.delta'
 export const TOPIC_APPROVAL_REQUEST = 'approval.request'
 export const TOPIC_QUESTION_REQUEST = 'question.request'
 export const TOPIC_JOBS_CHANGED = 'jobs.changed'
 export const TOPIC_UI_REQUEST = 'ui.request'
+export const TOPIC_SCHEDULE_CHANGED = 'schedule.changed'
+export const TOPIC_TERMINAL_FRAME = 'terminal.frame'
 
 export const CAP_SESSION_SNAPSHOT_TRIM = 'session.snapshot.trim.v1'
 
@@ -101,6 +141,22 @@ export const CAP_SESSION_ADMIN = 'session.admin.v1'
 
 export const CAP_FRAME_DEFLATE = 'frame.deflate.v1'
 
+export const CAP_APPROVALS_QUERY = 'approvals.query.v1'
+export const CAP_PUSH_PREFS = 'push.prefs.v1'
+export const CAP_PUSH_FCM = 'push.fcm.v1'
+export const CAP_HOST_OPS = 'host.ops.v1'
+export const CAP_JOBS_OUTPUT = 'jobs.output.v1'
+export const CAP_JOBS_KILL = 'jobs.kill.v1'
+export const CAP_SCHEDULE = 'schedule.v1'
+export const CAP_QUEUE = 'queue.v1'
+export const CAP_QUEUE_EDIT = 'queue.edit.v1'
+export const CAP_SEARCH = 'search.v1'
+export const CAP_SESSION_FILE_REFERENCES = 'session.file-references.v1'
+export const CAP_PROMPT_FILE = 'prompt.file.v1'
+export const CAP_FILES_READ = 'files.read.v1'
+export const CAP_DIAGNOSTICS = 'diagnostics.v1'
+export const CAP_TERMINAL = 'terminal.v1'
+
 export const UNPAIRED_METHODS: ReadonlySet<string> = new Set([
   METHOD_HELLO,
   METHOD_PAIR_BEGIN,
@@ -152,6 +208,86 @@ export const KNOWN_METHODS: ReadonlySet<string> = new Set([
   METHOD_UI_EVENT,
   METHOD_UI_LIST,
   METHOD_RELAY_GRANT,
+  METHOD_APPROVAL_LIST,
+  METHOD_PUSH_PREFS,
+  METHOD_HOST_READINESS,
+  METHOD_DEVICES_LIST,
+  METHOD_DEVICES_REVOKE,
+  METHOD_JOBS_OUTPUT,
+  METHOD_JOBS_KILL,
+  METHOD_SCHEDULE_DELIVERY_LIMITS,
+  METHOD_SCHEDULE_CATALOG,
+  METHOD_SCHEDULE_CREATE,
+  METHOD_SCHEDULE_LIST,
+  METHOD_SCHEDULE_VIEW,
+  METHOD_SCHEDULE_HISTORY,
+  METHOD_SCHEDULE_RUN,
+  METHOD_SCHEDULE_DELETE_INACTIVE,
+  METHOD_SCHEDULE_EDIT,
+  METHOD_SESSION_QUEUE,
+  METHOD_SESSION_QUEUE_UPDATE,
+  METHOD_SESSION_QUEUE_RESUME,
+  METHOD_SEARCH_GLOBAL,
+  METHOD_SESSION_FILE_REFERENCES,
+  METHOD_SESSION_FILE_STAGE,
+  METHOD_FILES_LIST,
+  METHOD_FILES_READ,
+  METHOD_FILES_STAT,
+  METHOD_FILES_READ_BYTES,
+  METHOD_FILES_SEARCH,
+  METHOD_DIAGNOSTICS_LINK,
+  METHOD_PLUGINS_LIST,
+  METHOD_TERMINAL_LIST,
+  METHOD_TERMINAL_SHELLS,
+  METHOD_TERMINAL_CREATE,
+  METHOD_TERMINAL_ATTACH,
+  METHOD_TERMINAL_INPUT,
+  METHOD_TERMINAL_DETACH,
+  METHOD_TERMINAL_CLOSE,
+  METHOD_TERMINAL_RENAME,
+  METHOD_TERMINAL_HAND_BACK,
+])
+
+// Methods behind a capability gate: clients that never declared the capability get unknown-method and read no host state.
+export const METHOD_CAPABILITY: ReadonlyMap<string, string> = new Map([
+  [METHOD_APPROVAL_LIST, CAP_APPROVALS_QUERY],
+  [METHOD_PUSH_PREFS, CAP_PUSH_PREFS],
+  [METHOD_HOST_READINESS, CAP_HOST_OPS],
+  [METHOD_DEVICES_LIST, CAP_HOST_OPS],
+  [METHOD_DEVICES_REVOKE, CAP_HOST_OPS],
+  [METHOD_JOBS_OUTPUT, CAP_JOBS_OUTPUT],
+  [METHOD_JOBS_KILL, CAP_JOBS_KILL],
+  [METHOD_SCHEDULE_DELIVERY_LIMITS, CAP_SCHEDULE],
+  [METHOD_SCHEDULE_CATALOG, CAP_SCHEDULE],
+  [METHOD_SCHEDULE_CREATE, CAP_SCHEDULE],
+  [METHOD_SCHEDULE_LIST, CAP_SCHEDULE],
+  [METHOD_SCHEDULE_VIEW, CAP_SCHEDULE],
+  [METHOD_SCHEDULE_HISTORY, CAP_SCHEDULE],
+  [METHOD_SCHEDULE_RUN, CAP_SCHEDULE],
+  [METHOD_SCHEDULE_DELETE_INACTIVE, CAP_SCHEDULE],
+  [METHOD_SCHEDULE_EDIT, CAP_SCHEDULE],
+  [METHOD_SESSION_QUEUE, CAP_QUEUE],
+  [METHOD_SESSION_QUEUE_UPDATE, CAP_QUEUE_EDIT],
+  [METHOD_SESSION_QUEUE_RESUME, CAP_QUEUE_EDIT],
+  [METHOD_SEARCH_GLOBAL, CAP_SEARCH],
+  [METHOD_SESSION_FILE_REFERENCES, CAP_SESSION_FILE_REFERENCES],
+  [METHOD_SESSION_FILE_STAGE, CAP_PROMPT_FILE],
+  [METHOD_FILES_LIST, CAP_FILES_READ],
+  [METHOD_FILES_READ, CAP_FILES_READ],
+  [METHOD_FILES_STAT, CAP_FILES_READ],
+  [METHOD_FILES_READ_BYTES, CAP_FILES_READ],
+  [METHOD_FILES_SEARCH, CAP_FILES_READ],
+  [METHOD_DIAGNOSTICS_LINK, CAP_DIAGNOSTICS],
+  [METHOD_PLUGINS_LIST, CAP_DIAGNOSTICS],
+  [METHOD_TERMINAL_LIST, CAP_TERMINAL],
+  [METHOD_TERMINAL_SHELLS, CAP_TERMINAL],
+  [METHOD_TERMINAL_CREATE, CAP_TERMINAL],
+  [METHOD_TERMINAL_ATTACH, CAP_TERMINAL],
+  [METHOD_TERMINAL_INPUT, CAP_TERMINAL],
+  [METHOD_TERMINAL_DETACH, CAP_TERMINAL],
+  [METHOD_TERMINAL_CLOSE, CAP_TERMINAL],
+  [METHOD_TERMINAL_RENAME, CAP_TERMINAL],
+  [METHOD_TERMINAL_HAND_BACK, CAP_TERMINAL],
 ])
 
 export const CODE_UNPAIRED = 'unpaired'
@@ -179,9 +315,18 @@ export const CODE_SQUADS_UNAVAILABLE = 'squads-unavailable'
 export const CODE_SQUADS_RUN_UNAVAILABLE = 'squads-run-unavailable'
 export const CODE_SNAPSHOT_TOO_LARGE = 'snapshot-too-large'
 export const CODE_INTERNAL = 'internal'
+export const CODE_APPROVAL_LIST_UNAVAILABLE = 'approval-list-unavailable'
+export const CODE_HOST_OPS_UNAVAILABLE = 'host-ops-unavailable'
+export const CODE_SCHEDULE_UNAVAILABLE = 'schedule-unavailable'
+export const CODE_QUEUE_UNAVAILABLE = 'queue-unavailable'
+export const CODE_SEARCH_UNAVAILABLE = 'search-unavailable'
+export const CODE_FILE_REFERENCES_UNAVAILABLE = 'file-references-unavailable'
+export const CODE_FILE_STAGE_UNAVAILABLE = 'file-stage-unavailable'
+export const CODE_FILES_UNAVAILABLE = 'files-unavailable'
+export const CODE_PLUGINS_UNAVAILABLE = 'plugins-unavailable'
 
 export const PROTO = 1
-export const MINOR = 22
+export const MINOR = 23
 
 // Keep built-in capabilities first, append extension capabilities at hello time, and never bump the protocol minor for extension names. Declaration-only capabilities stay out because they add no handshake surface.
 export const SERVED_CAPABILITIES: readonly string[] = [
@@ -209,6 +354,21 @@ export const SERVED_CAPABILITIES: readonly string[] = [
   CAP_UI,
   CAP_UI_LIST,
   CAP_SESSION_ATTACHMENT_PATH,
+  CAP_APPROVALS_QUERY,
+  CAP_PUSH_PREFS,
+  CAP_PUSH_FCM,
+  CAP_HOST_OPS,
+  CAP_JOBS_OUTPUT,
+  CAP_JOBS_KILL,
+  CAP_SCHEDULE,
+  CAP_QUEUE,
+  CAP_QUEUE_EDIT,
+  CAP_SEARCH,
+  CAP_SESSION_FILE_REFERENCES,
+  CAP_PROMPT_FILE,
+  CAP_FILES_READ,
+  CAP_DIAGNOSTICS,
+  CAP_TERMINAL,
 ]
 export const SERVER_ID = 'dsh-remote-bridge'
 

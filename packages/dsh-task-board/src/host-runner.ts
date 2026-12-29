@@ -160,6 +160,43 @@ export class SessionLaunchError extends Error {
   }
 }
 
+export const MODEL_SELECTION_ERROR_CODE = 'model-selection-failed'
+
+export class ModelSelectionError extends Error {
+  readonly code = MODEL_SELECTION_ERROR_CODE
+  readonly sessionId: string
+  readonly provider?: string
+  readonly model: string
+  readonly reasoningEffort?: string
+  readonly explicitModel: boolean
+
+  constructor(route: { sessionId: string; provider?: string; model: string; reasoningEffort?: string; explicitModel: boolean }, cause: unknown) {
+    const label = route.provider === undefined ? route.model : route.provider + '/' + route.model
+    const reason = cause instanceof Error ? cause.message : String(cause)
+    super(
+      `session ${route.sessionId} refused the model selection "${label}"`
+      + (route.reasoningEffort === undefined ? '' : ` with reasoning effort "${route.reasoningEffort}"`)
+      + ': ' + reason,
+      { cause },
+    )
+    this.name = 'ModelSelectionError'
+    this.sessionId = route.sessionId
+    this.provider = route.provider
+    this.model = route.model
+    this.reasoningEffort = route.reasoningEffort
+    this.explicitModel = route.explicitModel
+  }
+}
+
+export function findModelSelectionError(error: unknown): ModelSelectionError | undefined {
+  let current: unknown = error
+  for (let depth = 0; depth < 8 && typeof current === 'object' && current !== null; depth += 1) {
+    if (current instanceof ModelSelectionError) return current
+    current = (current as { cause?: unknown }).cause
+  }
+  return undefined
+}
+
 function escapeProvenanceDelimiter(value: string): string {
   return value.replaceAll('来源声明 开始', '来源声明·开始').replaceAll('来源声明 结束', '来源声明·结束')
 }
@@ -498,24 +535,29 @@ export class HostExecutionRunner {
     return { provider, model: modelId }
   }
 
-  private async sessionRoute(sessionId: ExecutionSessionId, catalog?: ModelCatalogView): Promise<ReasoningRoute | undefined> {
-    let selection: { provider?: unknown; model?: unknown } | null | undefined
+  private async readSessionSelection(sessionId: ExecutionSessionId): Promise<
+    { ok: true; selection: { provider?: unknown; model?: unknown; reasoningEffort?: unknown } | null | undefined }
+    | { ok: false }
+  > {
     try {
       const projections = await this.invoke('session', 'projections', { sessionId }) as
-        | { values?: { modelSelection?: { lastUsed?: { provider?: unknown; model?: unknown } | null; next?: { provider?: unknown; model?: unknown } | null } } }
+        | { values?: { modelSelection?: { lastUsed?: { provider?: unknown; model?: unknown; reasoningEffort?: unknown } | null; next?: { provider?: unknown; model?: unknown; reasoningEffort?: unknown } | null } | null } }
         | null
-      selection = projections?.values?.modelSelection?.next ?? projections?.values?.modelSelection?.lastUsed
+      const modelSelection = projections?.values?.modelSelection
+      const selection = modelSelection === null ? null : (modelSelection?.next ?? modelSelection?.lastUsed)
+      return { ok: true, selection }
     } catch (error) {
       console.warn('[dsh-task-board] session/projections failed while resolving the execution model route', error)
-      return undefined
+      return { ok: false }
     }
+  }
+
+  private static routeOfSelection(selection: { provider?: unknown; model?: unknown } | null | undefined): ReasoningRoute | undefined {
     if (typeof selection?.provider === 'string' && selection.provider !== ''
       && typeof selection.model === 'string' && selection.model !== '') {
       return { provider: selection.provider, model: selection.model }
     }
-    return catalog?.default === undefined
-      ? undefined
-      : { provider: catalog.default.provider, model: catalog.default.model }
+    return undefined
   }
 
   /** Fresh and reused sessions apply the same permission, model, and effort pins before prompting. */
@@ -540,17 +582,39 @@ export class HostExecutionRunner {
     // dropped.
     const attachments = task.attachments ?? []
     const carriesImages = attachments.some(attachment => attachment.kind === 'image')
-    // The route the execution runs at: the card's own pin, or the session's
-    // current selection. It is needed for the effort decision AND for the
-    // image preflight, which must judge the route the run really uses — a
-    // reused session is judged by its CURRENT route, not by the card's pin.
-    const route = pinned ?? (requestedEffort === undefined && !carriesImages ? undefined : await this.sessionRoute(sessionId, catalog))
+    // A pinned model that states no effort still preserves an effort the session
+    // already selected (selectModel treats an omitted effort as a clear). The
+    // projection is never read just to re-apply an explicit model+effort pair.
+    const needsSessionRoute = pinned === undefined && (requestedEffort !== undefined || carriesImages)
+    const needsSelectionForEffort = requestedEffort === undefined && (pinned !== undefined || needsSessionRoute)
+    let route: ReasoningRoute | undefined = pinned
+    let preservedEffort: string | undefined
+    if (needsSessionRoute || needsSelectionForEffort) {
+      const read = await this.readSessionSelection(sessionId)
+      if (read.ok) {
+        const selectionRoute = HostExecutionRunner.routeOfSelection(read.selection)
+        if (pinned === undefined) {
+          route = selectionRoute ?? (catalog?.default === undefined
+            ? undefined
+            : { provider: catalog.default.provider, model: catalog.default.model })
+        }
+        if (requestedEffort === undefined && route !== undefined) {
+          const currentEffort = typeof read.selection?.reasoningEffort === 'string'
+            ? normalizeReasoningEffort(read.selection.reasoningEffort)
+            : undefined
+          if (currentEffort !== undefined) preservedEffort = resolveReasoningEffort(currentEffort, catalog, route).effort
+        }
+      } else if (pinned === undefined) {
+        route = undefined
+      }
+    }
     if (route !== undefined) {
       const routeLabel = `${route.provider === undefined ? '' : route.provider + '/'}${route.model}`
       const decision = resolveReasoningEffort(requestedEffort, catalog, route)
       if (decision.dropped !== undefined) {
         console.warn(`[dsh-task-board] model route ${routeLabel} does not declare reasoning effort "${decision.dropped}"; session ${sessionId} runs at the model default`)
       }
+      const effort = decision.effort ?? preservedEffort
       const declared = declaredRoute(catalog, route)
       const provider = declared?.provider ?? route.provider
       const modelId = declared?.model ?? route.model
@@ -568,11 +632,17 @@ export class HostExecutionRunner {
           sessionId,
           ...(provider === undefined ? {} : { provider }),
           model: modelId,
-          ...(decision.effort === undefined ? {} : { reasoningEffort: decision.effort }),
+          ...(effort === undefined ? {} : { reasoningEffort: effort }),
         })
       } catch (modelError) {
-        if (decision.effort !== undefined) {
-          throw new Error(`session ${sessionId} refused the model selection "${provider === undefined ? modelId : provider + '/' + modelId}" with reasoning effort "${decision.effort}": ` + (modelError instanceof Error ? modelError.message : String(modelError)), { cause: modelError })
+        if (pinned !== undefined || decision.effort !== undefined) {
+          throw new ModelSelectionError({
+            sessionId,
+            ...(provider === undefined ? {} : { provider }),
+            model: modelId,
+            ...(effort === undefined ? {} : { reasoningEffort: effort }),
+            explicitModel: pinned !== undefined,
+          }, modelError)
         }
         console.warn(`[dsh-task-board] failed to select model "${provider === undefined ? modelId : provider + '/' + modelId}" for session ${sessionId}, falling back to default:`, modelError)
       }

@@ -3,8 +3,8 @@ import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import type { ApprovalPrompt, PendingPromptView } from './approvals.ts'
 import type { BridgeConnectionOptions, BridgeTransport, ConnectionAuth } from './connection.ts'
 import { BridgeConnection } from './connection.ts'
-import { CAP_APPROVALS, CAP_QUESTIONS, CAP_UI, TOPIC_APPROVAL_REQUEST, TOPIC_QUESTION_REQUEST, TOPIC_UI_REQUEST } from './protocol.ts'
-import { questionPayload } from './questions.ts'
+import { CAP_APPROVALS, CAP_QUESTIONS, CAP_SCHEDULE, CAP_UI, TOPIC_APPROVAL_REQUEST, TOPIC_QUESTION_REQUEST, TOPIC_SCHEDULE_CHANGED, TOPIC_UI_REQUEST } from './protocol.ts'
+import { questionKey, questionPayload } from './questions.ts'
 import type { ClaimedQuestion, QuestionAnswer, UserQuestionRequestLike } from './questions.ts'
 import { isDeadPushToken, type PushDeliveryReport } from './push.ts'
 import { uiPayload } from './ui.ts'
@@ -14,8 +14,13 @@ export interface ApprovalRequestLike {
   readonly agent: { readonly id: string }
   readonly toolName: string
   readonly displayReason?: { readonly en: string; readonly [locale: string]: string }
+  readonly callId?: string
+  readonly reason?: string
   readonly signal?: AbortSignal
 }
+
+export const CLOSE_DEVICE_REVOKED = 1008
+export const SCHEDULE_HINT_COALESCE_MS = 100
 
 type PanelGateway = BridgeConnectionOptions['gateway'] & { readonly hasLiveClient?: () => boolean }
 
@@ -31,6 +36,9 @@ export interface ApprovalRequestPayload {
   readonly summary: string
   readonly toolName: string
   readonly state?: ApprovalState
+  readonly callId?: string
+  readonly reason?: string
+  readonly createdAt?: number
 }
 
 function approvalPayload(prompt: PendingPromptView, state: ApprovalState = 'open'): ApprovalRequestPayload {
@@ -39,6 +47,9 @@ function approvalPayload(prompt: PendingPromptView, state: ApprovalState = 'open
     id: prompt.id,
     summary: prompt.summary,
     toolName: prompt.toolName,
+    ...(prompt.callId === undefined ? {} : { callId: prompt.callId }),
+    ...(prompt.reason === undefined ? {} : { reason: prompt.reason }),
+    ...(prompt.createdAt === undefined ? {} : { createdAt: prompt.createdAt }),
     ...(state === 'open' ? {} : { state }),
   }
 }
@@ -61,6 +72,7 @@ export class BridgeHub {
   readonly #connections = new Set<BridgeConnection>()
   #questionReleaseTimer: NodeJS.Timeout | undefined
   #uiReleaseTimer: NodeJS.Timeout | undefined
+  #scheduleHintTimer: NodeJS.Timeout | undefined
 
   constructor(options: BridgeHubOptions) {
     this.#options = options
@@ -81,6 +93,10 @@ export class BridgeHub {
           this.replayQuestions(fresh)
           this.replayApprovals(fresh)
           this.replayUi(fresh)
+        },
+        onDeviceRevoked: (revokedId) => {
+          this.closeDevice(revokedId, connection)
+          this.#options.onDeviceRevoked?.(revokedId)
         },
       },
       transport,
@@ -128,6 +144,35 @@ export class BridgeHub {
     }
   }
 
+  /** Coalesced refetch hint for clients declaring schedule.v1, sourced from host schedule/changed commits. */
+  noteScheduleChanged(): void {
+    if (this.#scheduleHintTimer !== undefined) return
+    const timer = setTimeout(() => {
+      this.#scheduleHintTimer = undefined
+      this.broadcastTo(CAP_SCHEDULE, TOPIC_SCHEDULE_CHANGED, { changed: true, at: this.#options.now() })
+    }, SCHEDULE_HINT_COALESCE_MS)
+    timer.unref?.()
+    this.#scheduleHintTimer = timer
+  }
+
+  /** Immediately close every other live socket of a revoked device; close the caller's own after its answer flushes. */
+  closeDevice(deviceId: string, self?: BridgeConnection): number {
+    let closed = 0
+    for (const connection of [...this.#connections]) {
+      if (connection.deviceId !== deviceId || connection === self) continue
+      this.#connections.delete(connection)
+      connection.dispose({ code: CLOSE_DEVICE_REVOKED, reason: 'device revoked' })
+      closed += 1
+    }
+    if (self !== undefined && this.#connections.has(self)) {
+      // The caller's own answer must reach the phone before the socket closes, so the close
+      // waits for the written reply instead of a fixed timer that could outrun it.
+      self.closeAfterResponse({ code: CLOSE_DEVICE_REVOKED, reason: 'device revoked' }, () => { this.#connections.delete(self) })
+      closed += 1
+    }
+    return closed
+  }
+
   replayUi(connection: BridgeConnection): void {
     if (!connection.paired || !connection.declares(CAP_UI)) return
     this.#cancelUiRelease()
@@ -159,13 +204,15 @@ export class BridgeHub {
       sessionId,
       toolName: request.toolName,
       summary: approvalSummary(request),
+      ...(request.callId === undefined ? {} : { callId: request.callId }),
+      ...(request.reason === undefined ? {} : { reason: request.reason }),
       ...(request.signal === undefined ? {} : { signal: request.signal }),
     })
     const delivered = this.broadcast(TOPIC_APPROVAL_REQUEST, approvalPayload(prompt))
     // Withdraw immediately when no client can receive the question.
     if (delivered === 0) this.#options.approvals.abandon([prompt.id])
     else {
-      if (!this.#hasLiveClient()) this.#options.push?.notify('approval', sessionId)
+      if (!this.#hasLiveClient()) this.#options.push?.notify('approval', sessionId, undefined, { approvalId: prompt.id })
       this.#options.liveActivity?.noteApproval(sessionId)
     }
     if (delivered === 0 && !this.#hasLiveClient()) {
@@ -245,7 +292,7 @@ export class BridgeHub {
     // Do not hold a host ask when no client can receive its card.
     if (delivered === 0) this.#options.questions.withdraw([callId])
     else {
-      if (!this.#hasLiveClient()) this.#options.push?.notify('question', sessionId)
+      if (!this.#hasLiveClient()) this.#options.push?.notify('question', sessionId, undefined, { questionKey: questionKey(sessionId, callId) })
       const first = request.questions[0]
       this.#options.liveActivity?.noteQuestion(sessionId, {
         ...(first?.header === undefined ? {} : { header: first.header }),
@@ -286,6 +333,10 @@ export class BridgeHub {
   dispose(): void {
     this.#cancelQuestionRelease()
     this.#cancelUiRelease()
+    if (this.#scheduleHintTimer !== undefined) {
+      clearTimeout(this.#scheduleHintTimer)
+      this.#scheduleHintTimer = undefined
+    }
     for (const connection of [...this.#connections]) {
       this.#connections.delete(connection)
       connection.dispose()
@@ -374,7 +425,7 @@ export class BridgeHub {
     if (!this.#hasLiveClient()) {
 
 
-      this.#options.push?.notify('question', sessionId, (report) => { this.#onQuestionPushed(callId, report) })
+      this.#options.push?.notify('question', sessionId, (report) => { this.#onQuestionPushed(callId, report) }, { questionKey: questionKey(sessionId, callId) })
     }
     return await claim.answer
   }

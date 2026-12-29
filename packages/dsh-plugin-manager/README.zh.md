@@ -19,15 +19,14 @@
 
 ## 功能
 
-- 向官方插件页注入更新区块（该页声明的 `plugins.detail.section` 席位），只渲染在已安装组合包的页面上；当官方详情页已自带原生「版本」区块（`[data-plugin-versions]`，DSH 0.2.3-alpha.2+）时自动退让以避免重复（仅在该包存在本地已忽略更新版本时显示精简的恢复提示条）；设置里不注册本包自己的分区。在 DSH 0.4.0-alpha.1 上 `plugins.detail.section` 仍是接收 `subject` 的详情列表槽，而 `plugins.section.detail` 是按键控的 `ctx.pluginSections` 分组详情槽（参数为 `entryId`，不含 `subject`），因此本区块继续留在 `plugins.detail.section`。
+- 向官方插件页注入精简提示条（该页声明的 `plugins.detail.section` 席位），只渲染在已安装组合包的页面上：单包检查与更新由官方原生「版本」区块（`[data-plugin-versions]`，DSH 0.2.3-alpha.2+）承担，因此本席位仅在该包存在本地已忽略更新版本时显示「恢复更新」提示条；设置里不注册本包自己的分区。在 DSH 0.4.0-alpha.1+ 上 `plugins.detail.section` 仍是接收 `subject` 的详情列表槽，而 `plugins.section.detail` 是按键控的 `ctx.pluginSections` 分组详情槽（参数为 `entryId`，不含 `subject`），因此本提示条继续留在 `plugins.detail.section`。
 - 在官方「插件」页提供列表级工具条。分栏导航布局（DSH 0.3.0-rc.4+）把工具条前置到页面原生的 `[data-plugin-toolbar]` 起始处（官方「刷新」「添加插件」左侧），批量按钮沿用官方控件的 32px 高度、8px 圆角、字号与工具条间距；分组列表布局则插进「已安装」标题（`[data-plugin-group="bundles"]`）内。两种布局都没有为这些批量控件声明专用席位，因此工具条使用独立的 React root，并靠家族共享的 body mutation hub 保持就位；列表级批量工具条不强迁进详情槽。一次点击检查全部已装插件；面板列出有新版本的第三方插件（当前运行时版本不够的行附上其声明的 DSH 最低版本）；「全部更新」用一个 host 任务按顺序应用合格行并显示逐行进度——被拒的行就地写明原因，整批继续跑后面的行；随后「立即重启」使更新生效（见「已知限制」中的重启说明）。官方 `@deepseek-ai/` 包绝不参与批量更新——它们的版本属于 DSH 安装本身。
 - **按版本忽略更新**：列表面板中的每个更新行与组合包详情页查到的更新都提供「忽略此版本」。规则以「插件 id + 提供的版本」保存在当前浏览器，只把这一条从「全部更新」与单包更新中排除；其他插件照常更新，出现更新版本后会重新显示。被忽略的行保留在独立区域，可点「恢复更新」撤销。本地存储不可用或内容损坏时降级为空规则或当前会话内规则，不阻断更新检查。
-- 双通道传输：带官方安装器服务的运行时（DSHCode 与 1.0.4 checkout 版 web）走官方 `/plugin-installer`、`/plugin-control` loopback RPC 通道；npm 发布的官方 web 没有这些通道，本包的 host 半区挂载 loopback 门禁的 HTTP 网关——安装/卸载 spawn 官方 `dsh plugin` CLI（唯一写入器），启停写入 `disabled` 覆盖行。应用自有 profile（打包桌面启动）的安装、更新与卸载走第三种写入器：宿主挂载的官方进程内插件管理器，因为 CLI 完全拒绝写该 profile。
+- 单一网关通道：宿主半区挂载 loopback 门禁的 HTTP 网关，聚焦批量检查更新、单包/批量 npm 更新、安装/列表兼容与四模式重启（`GET /api/plugin-manager/mode` 直接返回 `{ official: false }`，不再探测已退役的 `/plugin-installer` 与 `/plugin-control` RPC 通道）。npm 发布的官方 web 上网关通过官方 `dsh plugin` CLI 写入；应用自有 profile（打包桌面启动）的安装与更新走宿主挂载的官方进程内插件管理器。启停、卸载与失败诊断由官方「插件」页（`remote.pluginManager`）承担，不再挂载 `/remove`、`/failures`、`/set-enabled` 路由。
 - 检测旧聚合包 `@linxin666/dsh-web-ui-all`，把更新动作转换为到 `@linxin666/dsh-web-all` 的事务迁移；网关先移除旧包、安装精确版本的新包、恢复旧聚合包的层顺序，并在 `--dump-config` 通过后才报告成功。
 - 更新前校验 DSH 运行时兼容（issue #754）：更新检查读取最新版本清单声明的 DSH 最低版本（`dsh.engines.dsh`，兼容回退读顶层 `engines.dsh`），按 node-semver 范围求值——用的正是官方启动门禁那一句 `semver.satisfies(host, range, { includePrerelease: true })`，因此 `||` 备选、`^` 与 `~`、空格分隔的多比较器与 x-range 在这里的判定与启动时完全一致——并在更新动作旁显示要求。运行 DSH 确实不满足要求时禁用更新并提示升级 DSH。宿主无法核验要求时（运行版本读不出来，或声明不是 node-semver 能解析的范围）是另一种结论，有独立文案：不预设原因，也绝不把用户推去升级一个从未参与比较的 DSH。两种结论都不放行更新，host 更新路由在两种情况下都会在启动任何 CLI 任务前返回 412。
 - npm 运行时保护下次启动：安装后网关校验依赖真实落盘、拒绝重复入口 id 认领与引用不可解析包的 insert 行，并用 CLI 的 `--dump-config` 做组合预检；冲突或失败的安装会经官方 remove 路径自动回滚，绝不触碰现有插件。
-- 通过官方 `plugins.tab` 槽位在「插件」页的其余视图旁提供「内置插件」入口；标签页外观、切换与语言更新由官方页面负责，标签页内容区渲染插件管理视图。插件采用贴左的只读浏览分类导航（全部、已启用、已停用、会话与上下文、模型与智能体、工具与能力、数据与存储、界面与设置、扩展与运行时、其他），只依据官方行 id 与模块族归类并显示实时数量。右侧保留响应式卡片网格、范围与搜索控件，在剩余宽度内最多展至 1520px，因此高分屏会得到更多列并按视口高度扩容每页数量。分类只筛选本地呈现，不改归属或 Loader 顺序。分组默认只列「没有任何已安装 bundle 的补丁所插入」的 Loader 行，采用减法口径使 profile 补丁 insert 块中的行（例如 Computer Use 的 `computer-use` 与 `computer-use-cua-driver-native`）得以正常呈现；分组标题旁的控件可以展开，展开后在同一列表里追加其余全部 Loader 行，每条已归属行会显示「来自 <bundle 包名>」，说明它同时出现在那个组合包的详情页里。两种范围都可按当前语言标题、模块包名、行 id 或组合包归属搜索，匹配结果每页保留 20 项基线，并在实测列数、卡片高度与视口高度允许时按整行扩容（窗口尺寸变化后回到第 1 页），同时提供上一页/下一页。展开/收起、搜索、清空与翻页只改变已读取集合的本地视图，不重新读取、不写入、不改任何行的启停状态；两种范围下开关行为一致：每行提供启停开关，调用官方 `pluginManager` 远端的 `setPluginEnabled` 写入 profile 补丁层并热应用（带 HMR 的 profile 无需重启）；官方 manager 判定为只读的行（`management-required` / `unaddressable`）显示为禁用开关并标明锁类型，本包不自建白名单；切换被接受后界面重读 Loader 确认状态，失败则按官方 `error.code` 呈现提示。
-- 通过官方 `plugins.tab` 槽位提供独立的只读「Agent 预设」页签。主从工作区左侧列出模式，默认项排在最前，并显示组合行总数、已开启行数和启用比例条；选择一种模式后右侧更新为该组合的插件卡片网格，逐项显示可读名称、模块与行标识，以及已开启、已关闭或含条件表达式的条件启用状态。由于预设行由组合决定，工作区不提供启停开关；无法读取的组合可被选中并显示原因。桌面宽度下工作区占满主区域：模式栏贴靠主区域左缘并以分隔线收边，与官方「我的」插件详情布局一致；右侧所选组合在剩余列内居中显示，最宽 1520px。
+- 通过官方 `plugins.tab` 槽位在「插件」页的其余视图旁提供「内置插件」入口；标签页外观、切换与语言更新由官方页面负责，标签页内容区渲染插件管理视图。插件采用贴左的只读浏览分类导航（全部、已启用、已停用、会话与上下文、模型与智能体、工具与能力、数据与存储、界面与设置、扩展与运行时、其他），只依据官方行 id 与模块族归类并显示实时数量。右侧保留响应式卡片网格、范围与搜索控件，在剩余宽度内最多展至 1520px，因此高分屏会得到更多列并按视口高度扩容每页数量。分类只筛选本地呈现，不改归属或 Loader 顺序。分组默认只列「没有任何已安装 bundle 的补丁所插入」的 Loader 行，采用减法口径使 profile 补丁 insert 块中的行（例如 Computer Use 的 `computer-use` 与 `computer-use-cua-driver-native`）得以正常呈现；分组标题旁的控件可以展开，展开后在同一列表里追加其余全部 Loader 行，每条已归属行会显示「来自 <bundle 包名>」，说明它同时出现在那个组合包的详情页里。两种范围都可按当前语言标题、模块包名、行 id 或组合包归属搜索，匹配结果每页保留 20 项基线，并在实测列数、卡片高度与视口高度允许时按整行扩容（窗口尺寸变化后回到第 1 页），同时提供上一页/下一页。展开/收起、搜索、清空与翻页只改变已读取集合的本地视图，不重新读取、不写入、不改任何行的启停状态；两种范围下开关行为一致：每行提供启停开关，调用官方 `pluginManager` 远端的 `setPluginEnabled` 写入 profile 补丁层并热应用（带 HMR 的 profile 无需重启）；官方 manager 判定为只读的行（`management-required` / `unaddressable`）显示为禁用开关并标明锁类型，本包不自建白名单；切换被接受后界面重读 Loader 确认状态，失败则按官方 `error.code` 呈现提示。（原只读「Agent 预设」页签已移除，相关浏览由官方预设界面承担。）
 
 ## 安装
 
@@ -59,10 +58,10 @@ dsh plugin --profile web add link:$(pwd)/packages/dsh-plugin-manager
 - `isLoopback: boolean` — 本浏览器是否具有使用 host 路由的 loopback 权威。
 - `list(): Promise<InstalledPluginItem[]>` — 读取已装快照。
 - `install(spec): Promise<InstalledPluginItem>` — 从 npm spec 或 git URL 安装一个插件。
-- `uninstall(id): Promise<InstalledPluginItem[]>` — 卸载一个插件。
+- `uninstall(id): Promise<InstalledPluginItem[]>` — 保留于冻结服务契约；调用时拒绝并提示改用官方「插件」页。
 - `status(): Promise<InstallProgressItem>` — 读取当前安装/更新进度。
-- `failures(): Promise<PluginFailuresSnapshot>` — 读取宿主侧记录的插件启动失败环（插件 id、消息、堆栈、安装路径）；无失败环的运行时返回空快照。
-- `setEnabled(id, enabled): Promise<InstalledPluginItem>` — 经当前通道（官方安装器 RPC，或网关写 profile patch 的 `disabled` 行）翻转插件的下次启动启用状态；宿主重启后生效。
+- `failures(): Promise<PluginFailuresSnapshot>` — 保留于冻结服务契约；返回空快照。
+- `setEnabled(id, enabled): Promise<InstalledPluginItem>` — 保留于冻结服务契约；调用时拒绝并提示改用官方「插件」页（`remote.pluginManager.setPluginEnabled`）。
 - `onChange(cb): () => void` — 订阅成功变更；`install()`、`update()`、`uninstall()`、`setEnabled()` 任一成功 resolve 后触发，返回退订函数。
 
 契约事实源在 `src/core/service.ts`（`PluginManagerService`）。服务随插件生命周期提供，插件卸载即消失。服务与更新区块共享同一个 face，因此 `onChange` 订阅者观察到的是同一批变更。
@@ -83,7 +82,7 @@ dsh plugin --profile web add link:$(pwd)/packages/dsh-plugin-manager
 ## 安全模型
 
 - 信任边界是 loopback 门禁：每条网关路由都要求 loopback socket 地址、loopback Host 头与非跨站来源（socket + Host + Origin + `sec-fetch-site` 四重），与官方安装器通道同一权威。远程来源的浏览器没有可达路径；被拒请求返回 HTTP 403 与 `{ ok: false, error: "forbidden: loopback-only" }`。
-- 变更类路由（install / update / remove / set-enabled / restart）不带 token：loopback 权威即本机用户，与官方通道同模型。重启路由是唯一作用在进程层面的路由：它绝不臆造命令行（只重放本进程自身的 `execPath` + argv，并剔除 inspector 开关），对无法确认为终端启动或可证明 systemd 用户服务的宿主拒绝重拉（只认受控的 `systemctl --user restart <unit>`，system scope 与其它受监督启动维持 manual），在打包桌面应用下只在壳声明 `DSH_SHELL_RESTARTS_HOST=1` 时才让本进程退出。因此任何本机进程都能驱动插件安装与卸载，且 npm 安装会执行包的 install 脚本——请将本网关视为「设计上即本机代码执行」，绝不暴露到 loopback 之外。
+- 变更类路由（install / update / updates / restart）不带 token：loopback 权威即本机用户，与官方通道同模型。重启路由是唯一作用在进程层面的路由：它绝不臆造命令行（只重放本进程自身的 `execPath` + argv，并剔除 inspector 开关），对无法确认为终端启动或可证明 systemd 用户服务的宿主拒绝重拉（只认受控的 `systemctl --user restart <unit>`，system scope 与其它受监督启动维持 manual），在打包桌面应用下只在壳声明 `DSH_SHELL_RESTARTS_HOST=1` 时才让本进程退出。因此任何本机进程都能驱动插件安装与卸载，且 npm 安装会执行包的 install 脚本——请将本网关视为「设计上即本机代码执行」，绝不暴露到 loopback 之外。
 - 安装 spec 与包 id 含命令行展开字符或控制字符时一律拒绝。Windows 下，npm shim 会解析为 `node.exe` 加包内 `bin.js`；DSH Desktop 打包 shim 附近没有 npm 布局，因此通过带完整预引用、逐字参数封套的 `cmd.exe /d /s /c` 执行；该命令解释器按绝对路径定位（`ComSpec`，其次 `%SystemRoot%\System32\cmd.exe`）而不再依赖裸名的 PATH 查找，因此 PATH 缺系统目录的宿主仍能执行 shim；若 spawn 仍失败，则该次作业以失败结算并带出原因，绝不带走 dsh 宿主进程。桌面 profile 从打包启动器环境值或持久化的 profile 选择中读取；应用自有 profile 的安装、更新与卸载由 host 半区直接调用宿主挂载的官方 `pluginManager` 服务（与官方插件页经自身 RPC 面驱动的是同一个写入器），其权威同样是 loopback 门禁加用户点击。
 - 变更经同一队列串行，并发任务的 before/after profile 快照绝不交错。安装只有在依赖真实落入 profile 后才判 done（卸载以依赖消失为准），绝不轻信成功退出码。
 - 启停操作会在该变更队列内重新读取最新 profile 清单，并在写入前以 `404` 拒绝过期或未知的包 id，因此卸载后遗留在面板里的旧行不会制造孤儿 `disabled` 覆盖。

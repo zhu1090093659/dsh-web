@@ -9,11 +9,14 @@ import {
   type LiveActivityNotification,
 } from '../src/core/liveactivity.ts'
 import {
+  buildPushNotification,
+  PUSH_APPROVAL_CATEGORY,
   PushNotifier,
   type PushAddress,
   type PushNotification,
   type PushSender,
 } from '../src/core/push.ts'
+import { questionPushCategory } from '../src/core/push-prefs.ts'
 import {
   buildRelayLiveActivity,
   buildRelayNotification,
@@ -168,10 +171,11 @@ describe('relay: which road the channel stands on', () => {
       mode: pushRouteOf(false, true),
       available: () => true,
       now: () => 1_000,
+      hostTag: 'studio-mac',
     })
     push.noteSessions([{ id: 's-1', cwd: '/Users/zcl/code/dsh-web' }])
     // When a question is announced
-    push.notify('question', 's-1')
+    push.notify('question', 's-1', undefined, { questionKey: 's-1/c-1' })
     await settle()
     // Then exactly one request went to the relay's one path
     expect(push.mode).toBe('relay')
@@ -181,8 +185,11 @@ describe('relay: which road the channel stands on', () => {
     expect(centre.requests[0]?.body).toEqual({
       event: 'question',
       sessionId: 's-1',
+      hostTag: 'studio-mac',
+      questionKey: 's-1/c-1',
+      category: questionPushCategory('s-1/c-1'),
     })
-    expect(Object.keys(centre.requests[0]?.body ?? {}).sort()).toEqual(['event', 'sessionId'])
+    expect(Object.keys(centre.requests[0]?.body ?? {}).sort()).toEqual(['category', 'event', 'hostTag', 'questionKey', 'sessionId'])
     const rawBody = JSON.stringify(centre.requests[0]?.body)
     expect(rawBody).not.toContain('重构推送通道')
     expect(rawBody).not.toContain('dsh-web')
@@ -235,11 +242,13 @@ describe('relay: which road the channel stands on', () => {
 })
 
 describe('relay: the bodies the frozen contract names', () => {
-  it('operator reads the notification body and it carries only event kind and session id', () => {
+  it('operator reads the notification body and omits metadata by default while never forwarding title or workspace', () => {
     // Given a notification whose alert title still carried legacy text
     const notification = {
       aps: { alert: { title: '机密标题' }, sound: 'default' as const },
       w: 'secret-workspace',
+      body: 'secret-body',
+      token: 'secret-token',
       s: 's-1',
       st: 'approval' as const,
       url: 'whale://session/s-1',
@@ -249,8 +258,61 @@ describe('relay: the bodies the frozen contract names', () => {
     // Then only the event kind and session id cross to the relay and neither title nor workspace does
     expect(body).toEqual({ event: 'approval', sessionId: 's-1' })
     expect(Object.keys(body).sort()).toEqual(['event', 'sessionId'])
-    expect(JSON.stringify(body)).not.toContain('机密标题')
-    expect(JSON.stringify(body)).not.toContain('secret-workspace')
+    const raw = JSON.stringify(body)
+    expect(raw).not.toContain('机密标题')
+    expect(raw).not.toContain('secret-workspace')
+    expect(raw).not.toContain('secret-body')
+    expect(raw).not.toContain('secret-token')
+    expect(raw).not.toContain('aps')
+  })
+
+  it('operator forwards only whitelisted hostTag, approvalId, questionKey and top-level category from aps.category', () => {
+
+    // Given the host and client fixtures for: operator forwards only whitelisted hostTag, approvalId, questionKey and top-level category from aps.category
+
+    // When the operator performs this scenario
+
+    // Then the asserted protocol and client outcomes are verified
+    const question = buildRelayNotification(buildPushNotification('question', 's-1', {
+      hostTag: 'mac-studio',
+      questionKey: 's-1/c-1',
+    }))
+    expect(question).toEqual({
+      event: 'question',
+      sessionId: 's-1',
+      hostTag: 'mac-studio',
+      questionKey: 's-1/c-1',
+      category: 'dev.dsh.Whale.category.question.ee8dcfd4f2014210',
+    })
+    expect(Object.keys(question).sort()).toEqual(['category', 'event', 'hostTag', 'questionKey', 'sessionId'])
+
+    const approval = buildRelayNotification({
+      ...buildPushNotification('approval', 's-2', { hostTag: 'mac-studio', approvalId: 'ap-9' }),
+      w: 'secret-workspace',
+    } as PushNotification)
+    expect(approval).toEqual({
+      event: 'approval',
+      sessionId: 's-2',
+      hostTag: 'mac-studio',
+      approvalId: 'ap-9',
+      category: PUSH_APPROVAL_CATEGORY,
+    })
+    expect('aps' in approval).toBe(false)
+    expect(JSON.stringify(approval)).not.toContain('secret-workspace')
+    expect(JSON.stringify(approval)).not.toContain('DSH')
+
+    // Server/go drops empty metadata strings itself; bridge omits unset/empty optionals without extra category rules.
+    const omitted = buildRelayNotification({
+      aps: { alert: { title: 'DSH' }, sound: 'default', category: '' },
+      s: 's-3',
+      st: 'turn-end',
+      url: 'whale://session/s-3',
+      hostTag: '',
+      approvalId: '',
+      questionKey: '',
+    })
+    expect(omitted).toEqual({ event: 'turn-end', sessionId: 's-3' })
+    expect(Object.keys(omitted).sort()).toEqual(['event', 'sessionId'])
   })
 
   it('operator reads the card body and the content state crosses verbatim', () => {

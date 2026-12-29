@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { QUESTION_CLAIM_GRACE_MS, type BridgeHub } from '../src/core/hub.ts'
-import { MINOR } from '../src/core/protocol.ts'
+import { MINOR, SERVED_CAPABILITIES } from '../src/core/protocol.ts'
 import { UI_HTML_MAX_BYTES, UI_PAYLOAD_MAX_BYTES } from '../src/core/ui.ts'
 import { createUiPresentTool } from '../src/host/ui-tools.ts'
 import { answerOf, makeBareHub, makeHub, RecordingTransport, requestFrame, settle } from './support/harness.ts'
@@ -76,7 +76,7 @@ describe('interactive reply bridge', () => {
     const hello = answerOf(harness, 1).r as { minor: number; capabilities: string[] }
     expect(hello.minor).toBe(MINOR)
     // New card capabilities append after the frozen set so existing clients keep their ordering.
-    expect(hello.capabilities.slice(-3)).toEqual(['ui.v1', 'ui.list.v1', 'session.attachment.path.v1'])
+    expect(hello.capabilities).toEqual([...SERVED_CAPABILITIES])
   })
 
   it('operator of a phone that declared ui.v1 is handed the whole page and the card stays held', async () => {

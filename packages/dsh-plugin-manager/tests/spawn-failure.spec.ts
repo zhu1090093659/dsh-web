@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   awaitCliExit,
   CliGateway,
-  detectOfficialChannels,
   guardSpawnFailure,
   SPAWN_FAILURE_EXIT_CODE,
   spawnDsh,
@@ -114,16 +113,6 @@ describe('spawn failure settlement', () => {
 
     // Then it is settled with the guard's own failure exit rather than never
     expect(code).toBe(SPAWN_FAILURE_EXIT_CODE)
-    expect(uncaught).toEqual([])
-  })
-
-  it('operator still gets a channel verdict when the probe CLI cannot be spawned', async () => {
-    // Given a boot-dump probe whose CLI does not exist, run through the real spawn
-    // When the official installer channels are detected
-    const official = await detectOfficialChannels(MISSING_BINARY, 'web', {}, spawnDsh)
-
-    // Then the probe degrades to 'no official channels' instead of throwing
-    expect(official).toBe(false)
     expect(uncaught).toEqual([])
   })
 })

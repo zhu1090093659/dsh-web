@@ -117,6 +117,29 @@ describe('task card reasoning effort', () => {
     expect(ledger.state().tasks.map(task => task.id)).toEqual(['task-plain'])
   })
 
+  it('user patching only the model keeps stored effort while null values clear each field independently', () => {
+    // Given a card with both model and effort pins
+    const ledger = new HostTaskLedger(scratch(), () => NOW)
+    createCard(ledger, 'task-pair', { model: 'deepseek/deepseek-reasoner', reasoningEffort: 'high' })
+    const update = (requestId: string, patch: Record<string, unknown>): LedgerState => {
+      const parsed = parseActionEnvelope({ requestId, action: { kind: 'update', taskId: 'task-pair', patch } })
+      if (parsed === undefined) throw new Error('expected the strict update gate to accept ' + JSON.stringify(patch))
+      return ledger.applyRequest(requestId, parsed.action).state
+    }
+
+    // When only model changes, then model clears, then effort clears by null
+    const afterModelOnly = update('u-model', { model: 'deepseek/deepseek-chat' }).tasks[0]
+    const afterModelNull = update('u-model-null', { model: null }).tasks[0]
+    const afterEffortNull = update('u-effort-null', { reasoningEffort: null }).tasks[0]
+
+    expect(afterModelOnly).toMatchObject({ model: 'deepseek/deepseek-chat', reasoningEffort: 'high' })
+    expect(afterModelNull?.model).toBeUndefined()
+    expect(afterModelNull?.reasoningEffort).toBe('high')
+    expect(afterEffortNull?.model).toBeUndefined()
+    expect(afterEffortNull?.reasoningEffort).toBeUndefined()
+    expect(parseActionEnvelope({ requestId: 'u-bad-model', action: { kind: 'update', taskId: 'task-pair', patch: { model: 7 } } })).toBeUndefined()
+  })
+
   it('user running a subtask executes it at the ancestor effort while its own pin wins', () => {
     // Given a root card pinning an effort, one subtask pinning none, and two pinning their own
     const ledger = new HostTaskLedger(scratch(), () => NOW)

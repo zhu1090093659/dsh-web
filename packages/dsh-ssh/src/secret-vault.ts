@@ -1,11 +1,18 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { Entry } from '@napi-rs/keyring'
+import { dshHome } from './dsh-home.ts'
 
 const KEYRING_SERVICE = 'dsh-ssh'
 const KEYRING_ACCOUNT = 'master-key-v1'
 const KEY_BYTES = 32
 const IV_BYTES = 12
 const TAG_BYTES = 16
+const MASTER_KEY_FILE = 'dsh-ssh.master-key'
+const FILE_MASTER_KEY_ERROR = 'dsh-ssh master key file'
+
+export const MASTER_KEY_FALLBACK_ENV = 'DSH_SSH_MASTER_KEY_FALLBACK'
 
 export interface SecretEnvelope {
   version: 1
@@ -50,12 +57,59 @@ function systemSecretKeyStore(): SecretKeyStore {
   }
 }
 
+export function usesFileFallback(): boolean {
+  return process.env[MASTER_KEY_FALLBACK_ENV] === 'file'
+}
+
+function fileMasterKeyFailure(action: string, error: unknown, path: string): Error {
+  const message = error instanceof Error ? error.message : String(error)
+  return new Error(`${FILE_MASTER_KEY_ERROR} ${action} failed for ${path}: ${message}`, { cause: error })
+}
+
+function isFileMasterKeyError(error: unknown): boolean {
+  return error instanceof Error && error.message.startsWith(FILE_MASTER_KEY_ERROR)
+}
+
+export function fileSecretKeyStore(path: string = join(dshHome(), MASTER_KEY_FILE)): SecretKeyStore {
+  return {
+    read: () => {
+      let encoded: string
+      try {
+        encoded = readFileSync(path, 'utf8')
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+        throw fileMasterKeyFailure('read', error, path)
+      }
+      const decoded = Buffer.from(encoded, 'base64')
+      if (decoded.length !== KEY_BYTES || decoded.toString('base64') !== encoded) {
+        throw new Error(`${FILE_MASTER_KEY_ERROR} ${path} does not contain a valid base64 master key`)
+      }
+      return encoded
+    },
+    write: (value) => {
+      const tmp = `${path}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`
+      try {
+        mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+        writeFileSync(tmp, value, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+        renameSync(tmp, path)
+      } catch (error) {
+        try { unlinkSync(tmp) } catch { /* best effort */ }
+        throw fileMasterKeyFailure('write', error, path)
+      }
+    },
+  }
+}
+
+export function resolveSecretKeyStore(systemStore: SecretKeyStore = systemSecretKeyStore()): SecretKeyStore {
+  return usesFileFallback() ? fileSecretKeyStore() : systemStore
+}
+
 export function keyringFailure(action: string, error: unknown, platform: string = process.platform): Error {
   const message = error instanceof Error ? error.message : String(error)
   const hint = platform === 'linux'
-    ? '; dsh-ssh needs the Linux Secret Service for stored credentials (host metadata remains readable)'
+    ? '; dsh-ssh needs the Linux Secret Service for stored credentials; start a Secret Service keyring daemon or explicitly set DSH_SSH_MASTER_KEY_FALLBACK=file for file-backed master key storage (host metadata remains readable)'
     : ''
-  return new Error(`system keychain ${action} failed: ${message}${hint}`)
+  return new Error(`system keychain ${action} failed: ${message}${hint}`, { cause: error })
 }
 
 export class KeyringSecretVault implements SecretVault {
@@ -89,6 +143,7 @@ export class KeyringSecretVault implements SecretVault {
       decipher.setAuthTag(tag)
       return Buffer.concat([decipher.update(Buffer.from(envelope.ciphertext, 'base64')), decipher.final()]).toString('utf8')
     } catch (error) {
+      if (isFileMasterKeyError(error)) throw error
       if (error instanceof Error && error.message.startsWith('system keychain')) throw error
       throw new Error('stored SSH secret cannot be decrypted; re-enter it or restore the system keychain master key', { cause: error })
     }
@@ -100,6 +155,7 @@ export class KeyringSecretVault implements SecretVault {
     try {
       encoded = this.store.read()
     } catch (error) {
+      if (isFileMasterKeyError(error)) throw error
       throw keyringFailure('read', error)
     }
     if (encoded === null) {
@@ -108,6 +164,7 @@ export class KeyringSecretVault implements SecretVault {
       try {
         this.store.write(created.toString('base64'))
       } catch (error) {
+        if (isFileMasterKeyError(error)) throw error
         throw keyringFailure('write', error)
       }
       this.key = created

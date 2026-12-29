@@ -847,6 +847,15 @@
       if (item.subcategory) metaParts.push(SUB_LABEL[item.subcategory] || item.subcategory)
       if (item.author) metaParts.push(item.author)
       info.appendChild(el('div', 'mk-dialog-tagline', metaParts.join(' · ')))
+      if (item.officialOverlap) {
+        var overlapBox = el('div', 'mk-dialog-text')
+        overlapBox.style.marginTop = '8px'
+        overlapBox.style.padding = '8px 10px'
+        overlapBox.style.borderRadius = '8px'
+        overlapBox.style.border = '1px solid rgba(176, 96, 0, 0.35)'
+        overlapBox.textContent = '官方已有同类能力：' + (item.officialOverlap.note || item.officialOverlap.noteEn || (item.officialOverlap.officialPackages || []).join(', '))
+        info.appendChild(overlapBox)
+      }
       if (item.description) info.appendChild(el('div', 'mk-dialog-text', item.description))
       if (item.descriptionEn) {
         var enBlock = el('div', 'mk-dialog-text')

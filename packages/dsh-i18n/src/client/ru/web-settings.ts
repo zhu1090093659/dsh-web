@@ -20,4 +20,6 @@ export const ru: Record<string, string> = {
   'settings.notExposed': 'Эта версия DSH не открывает эту настройку.',
   'settings.readOnly': 'Настройки только для чтения.',
   'settings.saveFailed': 'Не сохранено.',
+  'bundle.settings.heading': 'Настройки веб-плагинов',
+  'bundle.settings.description': 'Управляйте плагинами семейства и параметрами телеметрии на вкладке настроек «Веб-расширения».',
 }

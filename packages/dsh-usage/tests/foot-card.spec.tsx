@@ -754,6 +754,27 @@ describe('UsageFootCard dynamic provider switching', () => {
     expect(container.querySelector('[data-dsh-part="foot-card-balances"]')).toBeNull()
   })
 
+  it('user on a provider with a long name keeps the headline value separate from the name', () => {
+    // Given a non-DeepSeek route whose provider name is wider than the sidebar headline
+    document.documentElement.lang = 'zh'
+    const longName = 'WorkBuddy (CodeBuddy Credit Plan)'
+    const over = overview([], { inputTokens: 3_150_000, calls: 63 })
+    over.current = { provider: 'workbuddy', model: '', source: 'live', displayName: longName }
+    over.usage.today.providers = [
+      { provider: 'workbuddy', totals: { ...emptyTotals(), calls: 63, inputTokens: 3_150_000 }, models: [] },
+    ]
+
+    // When the expanded card renders
+    const { container } = render(<UsageFootCard {...cardProps(over)} />)
+
+    // Then the full name remains in its own truncating span and the value stays outside it
+    const title = screen.getByTitle(longName)
+    expect(title.textContent).toBe(longName)
+    expect(title.querySelector('svg + span')?.textContent).toBe(longName)
+    expect(title.querySelector('svg + span')?.textContent).not.toContain('3.15M tokens')
+    expect(container.querySelector('[data-dsh-part="foot-card"]')?.textContent).toContain('3.15M tokens')
+  })
+
   it('user preferring remaining quota sees remaining Kimi quota percent on the foot card', () => {
     // Given the quota share mode saved as remaining and a collapsed Kimi card
     document.documentElement.lang = 'zh'

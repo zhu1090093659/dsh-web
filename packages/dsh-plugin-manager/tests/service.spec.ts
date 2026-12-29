@@ -1,4 +1,3 @@
-
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
@@ -17,22 +16,10 @@ interface Setup {
   slotOptions: () => Array<{ name: string; id?: string; order?: number }>
   injectedDeps: () => string[][]
   sectionRegistrations: () => string[]
-  rpcCall: ReturnType<typeof vi.fn>
 }
 
 function setup(): Setup {
-  const rpcCall = vi.fn(async (channel: string, endpoint: string) => {
-    if (channel === '/plugin-installer') {
-      if (endpoint === 'install' || endpoint === 'update' || endpoint === 'set-enabled') return { ok: true as const, value: { plugin } }
-      if (endpoint === 'uninstall') return { ok: true as const, value: { plugins: [] } }
-      if (endpoint === 'list') return { ok: true as const, value: { plugins: [plugin] } }
-      if (endpoint === 'status') return { ok: true as const, value: { progress: { kind: 'idle', stage: 'fetch' } } }
-      if (endpoint === 'check-updates') return { ok: true as const, value: { updates: [] } }
-    }
-    return { ok: false as const, error: { code: 'unknown', message: 'unexpected call' } }
-  })
-  const connection = { isLoopback: true, rpc: { call: rpcCall } } as unknown as ConnectionHandle
-
+  const connection = { isLoopback: true, rpc: { call: vi.fn() } } as unknown as ConnectionHandle
   const provided = new Map<string, unknown>()
   let slotName: string | undefined
   const slotNames: string[] = []
@@ -75,14 +62,18 @@ function setup(): Setup {
     slotOptions: () => slotOptions,
     injectedDeps: () => injectedDeps,
     sectionRegistrations: () => sectionRegistrations,
-    rpcCall,
   }
 }
 
 afterEach(() => { vi.unstubAllGlobals() })
 
-function stubOfficialMode(): void {
-  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ official: true }), { status: 200 })))
+function stubGatewayInstall(): void {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.endsWith('/install')) return new Response(JSON.stringify({ jobId: 'job-1' }), { status: 200 })
+    if (url.includes('/status?job=job-1')) return new Response(JSON.stringify({ job: { phase: 'done', plugin } }), { status: 200 })
+    if (url.endsWith('/list')) return new Response(JSON.stringify({ plugins: [plugin] }), { status: 200 })
+    return new Response(JSON.stringify({ error: 'unexpected' }), { status: 500 })
+  }))
 }
 
 describe('pluginManager cordis service', () => {
@@ -102,84 +93,85 @@ describe('pluginManager cordis service', () => {
       onChange: typeof face.onChange,
     }
 
-    // Then the frozen cross-plugin contract is present, the update patch shares
+    // Then the frozen cross-plugin contract is present without the retired agent-presets tab
     expect(shape).toEqual({
       isLoopback: 'boolean', list: 'function', install: 'function', uninstall: 'function',
       status: 'function', failures: 'function', checkUpdates: 'function', onChange: 'function',
     })
     expect(slotFace()).toBe(face)
     expect(slotName()).toBe('plugins.detail.section')
-    expect(slotNames()).toEqual(['plugins.tab', 'plugins.tab', 'plugins.detail.section'])
+    expect(slotNames()).toEqual(['plugins.tab', 'plugins.detail.section'])
   })
 
-  it('user gets the built-in plugins and agent presets tabs without duplicate plugin manager groups', () => {
+  it('user gets only the built-in plugins tab without read-only agent presets or duplicate groups', () => {
     // Given the plugin applies on a host that publishes pluginSections
     const { slotOptions, injectedDeps, sectionRegistrations } = setup()
 
     // When the registered slots and service injections are read back
     const tabs = slotOptions().filter(slot => slot.name === 'plugins.tab').map(({ id, order }) => ({ id, order }))
 
-    // Then only the two official tabs remain, with no custom group section or detail occupant
-    expect(tabs).toEqual([
-      { id: 'builtin-plugins', order: 20 },
-      { id: 'agent-presets', order: 30 },
-    ])
+    // Then only the built-in plugins tab remains
+    expect(tabs).toEqual([{ id: 'builtin-plugins', order: 20 }])
     expect(slotOptions().some(slot => slot.name === 'plugins.section.detail')).toBe(false)
     expect(injectedDeps().some(deps => deps.includes('pluginSections'))).toBe(false)
     expect(sectionRegistrations()).toEqual([])
   })
 
-  it('user mutations notify onChange listeners after a successful install and uninstall', async () => {
-    // Given the official channel is selected and a listener is subscribed
-    stubOfficialMode()
+  it('user mutations notify onChange listeners after a successful gateway install', async () => {
+    // Given a loopback gateway install response and a subscribed listener
+    stubGatewayInstall()
     const { face } = setup()
     const seen: string[] = []
     face.onChange(() => { seen.push('changed') })
 
-    // When an install and then an uninstall succeed
-    // When an install and then an uninstall succeed
+    // When an install succeeds
     await face.install('@scope/p1')
-    await face.uninstall('p1')
 
-    expect(seen).toEqual(['changed', 'changed'])
+    // Then subscribers are notified
+    expect(seen).toEqual(['changed'])
   })
 
-  it('operator list reads the in-process official channel when desktop mode is indeterminate', async () => {
-    // Given the gateway reports an indeterminate mode (desktop runtimes)
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ official: null }), { status: 200 })))
-    const { face, rpcCall } = setup()
+  it('operator delegates uninstall and setEnabled to the official Plugins page', async () => {
+    // Given the retired mutator routes are gone
+    const { face } = setup()
 
-    // When the face lists the installed plugins
-    const listed = await face.list()
-
-    // Then the row came from the official installer channel, not the gateway
-    expect(listed).toEqual([plugin])
-    expect(rpcCall).toHaveBeenCalledWith('/plugin-installer', 'list', {})
+    // When a legacy consumer calls uninstall, setEnabled, or failures
+    await expect(face.uninstall('p1')).rejects.toThrow('official Plugins page')
+    await expect(face.setEnabled('p1', false)).rejects.toThrow('official Plugins page')
+    // Then uninstall/setEnabled reject and failures returns an empty snapshot
+    await expect(face.failures()).resolves.toEqual({ items: [], pluginRoot: '', safeMode: false })
   })
 
   it('user listeners stay independent: a throwing one does not block the rest or a failed mutation', async () => {
     // Given one listener throws and another records
-    stubOfficialMode()
-    const { face, rpcCall } = setup()
+    let fail = true
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('/install')) {
+        return fail
+          ? new Response(JSON.stringify({ error: 'install failed' }), { status: 500 })
+          : new Response(JSON.stringify({ jobId: 'job-1' }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ job: { phase: 'done', plugin } }), { status: 200 })
+    }))
+    const { face } = setup()
     const seen: string[] = []
     face.onChange(() => { throw new Error('consumer listener failure') })
     face.onChange(() => { seen.push('changed') })
 
     // When an install fails and then a later one succeeds
-    // When an install fails and then a later one succeeds
-    rpcCall.mockImplementationOnce(async () => ({ ok: false as const, error: { code: 'boom', message: 'install failed' } }))
     await expect(face.install('@scope/p1')).rejects.toThrow('install failed')
     const afterFailure = [...seen]
+    fail = false
     await face.install('@scope/p1')
 
+    // Then the failure did not notify and the throwing listener did not stop the sibling
     expect(afterFailure).toEqual([])
     expect(seen).toEqual(['changed'])
   })
 
   it('user who unsubscribes stops receiving mutation notifications', async () => {
     // Given a subscribed listener that then unsubscribes
-    // Given a subscribed listener that then unsubscribes
-    stubOfficialMode()
+    stubGatewayInstall()
     const { face } = setup()
     const seen: string[] = []
     const off = face.onChange(() => { seen.push('changed') })
@@ -188,6 +180,7 @@ describe('pluginManager cordis service', () => {
     // When a mutation succeeds afterwards
     await face.install('@scope/p1')
 
+    // Then no notification arrives
     expect(seen).toEqual([])
   })
 })

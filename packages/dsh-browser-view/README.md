@@ -60,13 +60,14 @@ The single-occupant `rightbar` / `rightbar.session` seats are still not touched:
 
 ## Configuration
 
-All three fields are volatile, so the host generates this plugin's settings form from them and a change reaches the running plugin without a restart. They also appear as the **Real browser** card under **Web Extensions -> Web Plugins**, alongside the plugin row's configuration page; both surfaces edit the same values.
+All four fields are volatile, so the host generates this plugin's settings form from them and a change reaches the running plugin without a restart. They also appear as the **Real browser** card under **Web Extensions -> Web Plugins**, alongside the plugin row's configuration page; both surfaces edit the same values.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `realBrowserEnabled` | `false` | Attach to a browser started with remote debugging instead of launching the dedicated Chromium |
 | `cdpEndpoint` | `http://127.0.0.1:9222` | HTTP endpoint of the browser to attach to; a host that is not loopback is refused |
 | `idleCloseDays` | `3` | Days without a browser tool touching a page the plugin opened itself before that page closes; `0` disables the sweep |
+| `exposeDebugTools` | `true` | Register `browser_console`, `browser_network`, `browser_network_request`, and `browser_evaluate`; set to `false` to keep only the 12 core visual browsing and screenshot tools |
 
 Idle close counts tool activity and nothing else: any `browser_*` call that resolves to a page restarts that page's clock, while watching it in the panel does not. The host reads the window every ten minutes, so an edit applies to the next sweep without a restart, and a host with no browser running sweeps nothing. The clock lives in memory only, so restarting the host starts every page's window again. A page adopted from your own browser is never closed by the timer.
 

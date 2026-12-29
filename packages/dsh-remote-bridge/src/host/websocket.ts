@@ -134,17 +134,23 @@ export function serveUpgrade(handoff: UpgradeHandoff): WebSocketCarrier {
   const carrier = new WebSocketCarrier(socket, handoff.aead === undefined ? {} : { aead: handoff.aead })
   let connection: ReturnType<BridgeHub['attach']> | undefined
   let attached = false
+  let listening = false
   let handshakeTimer: ReturnType<typeof setTimeout> | undefined
   const clearHandshakeTimer = (): void => {
     if (handshakeTimer !== undefined) clearTimeout(handshakeTimer)
     handshakeTimer = undefined
+  }
+  const listen = (): void => {
+    if (listening) return
+    listening = true
+    carrier.onMessage(text => { void connection?.handleText(text) })
   }
   const attach = (auth?: ConnectionAuth): void => {
     if (attached || carrier.closed) return
     attached = true
     clearHandshakeTimer()
     connection = hub.attach(carrier, auth)
-    carrier.onMessage(text => { void connection?.handleText(text) })
+    listen()
   }
   carrier.onClose(() => {
     clearHandshakeTimer()
@@ -152,11 +158,22 @@ export function serveUpgrade(handoff: UpgradeHandoff): WebSocketCarrier {
   })
   carrier.handshake(secWebSocketKey)
   if (handoff.resolveAeadAuth !== undefined && handoff.aead !== undefined) {
-    carrier.onAeadReady(() => { attach(handoff.resolveAeadAuth?.()) })
-    handshakeTimer = setTimeout(() => {
-      if (connection === undefined) carrier.close(CLOSE_AEAD_POLICY, 'AEAD handshake timed out')
-    }, handoff.aeadHandshakeTimeoutMs ?? AEAD_HANDSHAKE_TIMEOUT_MS)
-    handshakeTimer.unref()
+    if (handoff.aead.required) {
+      carrier.onAeadReady(() => { attach(handoff.resolveAeadAuth?.()) })
+      handshakeTimer = setTimeout(() => {
+        if (connection === undefined) carrier.close(CLOSE_AEAD_POLICY, 'AEAD handshake timed out')
+      }, handoff.aeadHandshakeTimeoutMs ?? AEAD_HANDSHAKE_TIMEOUT_MS)
+      handshakeTimer.unref()
+    } else {
+      // aead.hi never reaches onMessage; the first plaintext frame binds upgrade auth immediately, while an
+      // AEAD peer attaches on ci confirmation with its key-confirmed rid identity (bootstrap falls back to upgrade auth).
+      carrier.onMessage((text) => {
+        if (!attached) attach(handoff.auth)
+        void connection?.handleText(text)
+      })
+      listening = true
+      carrier.onAeadReady(() => { attach(handoff.resolveAeadAuth?.() ?? handoff.auth) })
+    }
   } else {
     attach(handoff.auth)
   }

@@ -40,7 +40,7 @@ describe('web-ui-settings client registration', () => {
 
     apply(fakeCtx as never)
 
-    expect(injected).toEqual(['settings.section'])
+    expect(injected).toEqual(['settings.section', 'plugins.bundle.settings'])
     expect(injected).not.toContain('plugins.bundle.config')
 
     const section = registered.find((entry) => entry.name === 'settings.section')

@@ -289,7 +289,7 @@ export function hasOpenExecution(task: TaskRecord): boolean {
   return task.executions.some(execution => execution.endedAt === undefined)
 }
 
-export function normalizeTargetId(value: string | undefined): string | undefined {
+export function normalizeTargetId(value: string | null | undefined): string | undefined {
   const trimmed = value?.trim()
   return trimmed === undefined || trimmed === '' ? undefined : trimmed
 }
@@ -419,6 +419,7 @@ export function settleExecution(
   error: string | undefined,
   summary?: ExecutionSummary,
   columnOverride?: TaskStatus,
+  errorCode?: string,
 ): TaskRecord {
   const index = task.executions.findIndex(execution => execution.id === executionId)
   if (index === -1) return task
@@ -432,6 +433,7 @@ export function settleExecution(
     result: outcome,
     error,
     ...(summary === undefined ? {} : { summary }),
+    ...(outcome === 'failed' && errorCode !== undefined ? { errorCode } : {}),
   }
   const executions = [...task.executions]
   executions[index] = settled

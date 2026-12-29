@@ -4,13 +4,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import {
-  AgentPresets,
   BuiltinPlugins,
   adaptiveBuiltinPageSize,
   type BuiltinPluginsProps,
 } from '../src/client/BuiltinPlugins.tsx'
 import { en } from '../src/client/locales.ts'
-import { builtinCategoryOf, type AgentPreset, type DisplayText, type LoaderEntry } from '../src/core/builtin.ts'
+import { builtinCategoryOf, type DisplayText, type LoaderEntry } from '../src/core/builtin.ts'
 import type { InventoryFace, ManagerFace, RemoteSnapshot } from '../src/client/native-faces.ts'
 
 afterEach(() => {
@@ -762,126 +761,6 @@ describe('built-in list search and pagination', () => {
     // Then the default inventory starts from its first page
     await waitFor(() => { expect(listedEntryIds()).toEqual(MANY_ROWS.slice(0, 20).map(row => row.entryId)) })
     expect(pagination().textContent).toContain(t('builtinPageInfo', { page: '1', pages: '2', count: '25' }))
-  })
-})
-
-describe('agent preset compositions', () => {
-  const presets: AgentPreset[] = [
-    {
-      id: 'liangshen',
-      name: 'Muxiang',
-      isDefault: true,
-      rows: [
-        { entryId: 'agent-loop', moduleName: '@deepseek-ai/dsh-agent-loop', enabled: true, fiberPhase: 'active' },
-        { entryId: 'web-search', moduleName: '@deepseek-ai/dsh-web-search', enabled: false, fiberPhase: null },
-        { entryId: null, moduleName: '@deepseek-ai/dsh-schedule', enabled: 'conditional', condition: "process.platform === 'darwin'", fiberPhase: null },
-      ],
-    },
-  ]
-  const alternative: AgentPreset = {
-    id: 'alternative',
-    name: 'Alternative',
-    isDefault: false,
-    rows: [
-      { entryId: 'tool-a', moduleName: '@deepseek-ai/dsh-tool-a', meta: { title: 'Tool A' }, enabled: true, fiberPhase: 'active' },
-      { entryId: 'tool-b', moduleName: '@deepseek-ai/dsh-tool-b', enabled: false, fiberPhase: null },
-    ],
-  }
-
-  async function renderPresets(under: Deployment): Promise<void> {
-    render(<AgentPresets remote={under.remote} resolveText={resolveText} t={t} />)
-    await waitFor(() => {
-      expect(document.querySelector('[data-dsh-part="preset-group"]')?.getAttribute('data-builtin-state')).toBe('ready')
-    })
-  }
-
-  it('user reads the selected preset on the right while the plugin manager stays in its own view', async () => {
-    // Given a composed preset roster
-    const under = deployment({ entries: [COMPUTER_USE], presets })
-
-    // When the preset tab renders
-    await renderPresets(under)
-
-    // Then the default choice is current, its summary and read-only rows appear on the right
-    const group = document.querySelector('[data-dsh-part="preset-group"]')
-    const choice = document.querySelector<HTMLElement>('[data-dsh-part="preset"][data-preset-id="liangshen"]')
-    const detail = document.querySelector('[data-dsh-part="preset-detail"]')
-    expect(choice?.tagName).toBe('BUTTON')
-    expect(choice?.getAttribute('aria-current')).toBe('true')
-    expect(choice?.textContent).toContain('Muxiang')
-    expect(choice?.textContent).toContain('Default')
-    expect(choice?.textContent).toContain('3 rows, 1 on')
-    expect(detail?.textContent).toContain('Muxiang')
-    expect(group?.querySelectorAll('[data-dsh-part="preset-row"]')).toHaveLength(3)
-    expect(group?.querySelector('[role="switch"]')).toBeNull()
-    expect(document.querySelector('[data-dsh-part="builtin-group"]')).toBeNull()
-  })
-
-  it('user sees conditional and disabled rows marked with their actual state', async () => {
-    // Given a row the composition enables behind a condition
-    const under = deployment({ entries: [COMPUTER_USE], presets })
-
-    // When the preset workspace renders
-    await renderPresets(under)
-
-    // Then that row is marked as conditional and names its expression, not a state it does not have
-    const conditional = document.querySelector('[data-preset-state="conditional"]')
-    expect(conditional?.textContent).toContain("Conditional: process.platform === 'darwin'")
-    expect(document.querySelectorAll('[data-preset-state="off"]')).toHaveLength(1)
-  })
-
-  it('user finds the default preset first with an enabled-row ratio indicator', async () => {
-    // Given a roster whose default follows another preset
-    const under = deployment({ entries: [COMPUTER_USE], presets: [alternative, ...presets] })
-
-    // When the workspace renders
-    await renderPresets(under)
-
-    // Then the default leads the left rail and its meter reports the enabled share
-    const cards = [...document.querySelectorAll<HTMLElement>('[data-dsh-part="preset"]')]
-    expect(cards.map(card => card.getAttribute('data-preset-id'))).toEqual(['liangshen', 'alternative'])
-    const meter = cards[0]?.querySelector<HTMLElement>('[data-preset-ratio]')
-    expect(meter?.getAttribute('data-preset-ratio')).toBe('33')
-    expect(meter?.style.width).toBe('33%')
-    expect(document.querySelector('[data-preset-count]')?.textContent).toBe('2')
-  })
-
-  it('user switches the right-hand composition by choosing another preset on the left', async () => {
-    // Given two selectable presets with different row sets
-    const under = deployment({ entries: [COMPUTER_USE], presets: [alternative, ...presets] })
-    await renderPresets(under)
-    expect(document.querySelector('[data-dsh-part="preset-detail"]')?.textContent).toContain('Muxiang')
-
-    // When the person chooses the other preset
-    fireEvent.click(document.querySelector('[data-preset-id="alternative"]') as HTMLElement)
-
-    // Then only that choice is current and the right pane shows its readable plugin titles and modules
-    await waitFor(() => {
-      expect(document.querySelector('[data-dsh-part="preset-detail"]')?.textContent).toContain('Alternative')
-    })
-    const detail = document.querySelector('[data-dsh-part="preset-detail"]')
-    expect(detail?.textContent).toContain('Tool A')
-    expect(detail?.textContent).toContain('@deepseek-ai/dsh-tool-a')
-    expect(detail?.querySelectorAll('[data-dsh-part="preset-row"]')).toHaveLength(2)
-    expect(document.querySelector('[data-preset-id="alternative"]')?.getAttribute('aria-current')).toBe('true')
-    expect(document.querySelector('[data-preset-id="liangshen"]')?.getAttribute('aria-current')).toBeNull()
-  })
-
-  it('user sees why a selected preset composition cannot be read instead of an empty composition', async () => {
-    // Given a preset whose composition is broken
-    const under = deployment({
-      entries: [COMPUTER_USE],
-      presets: [{ id: 'broken', isDefault: false, broken: 'no rows', rows: [] }],
-    })
-
-    // When the workspace renders
-    await renderPresets(under)
-
-    // Then the selected choice is current and its detail pane explains why there are no rows
-    const choice = document.querySelector('[data-preset-id="broken"]')
-    const detail = document.querySelector('[data-dsh-part="preset-detail"]')
-    expect(choice?.getAttribute('aria-current')).toBe('true')
-    expect(detail?.querySelector('[role="alert"]')?.textContent).toContain('This preset composition cannot be read: no rows')
   })
 })
 

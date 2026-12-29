@@ -475,7 +475,8 @@ describe('push channel: the payload carries no session content', () => {
     // Then the notification exists
     expect(sink.sent).toHaveLength(1)
     const notification = sink.sent[0]?.notification as PushNotification
-    expect(Object.keys(notification).sort()).toEqual(['aps', 's', 'st', 'url'])
+    expect(Object.keys(notification).sort()).toEqual(['approvalId', 'aps', 's', 'st', 'url'])
+    expect(typeof notification.approvalId).toBe('string')
     expect(Object.keys(notification.aps.alert).sort()).toEqual(['title'])
     expect('body' in notification.aps.alert).toBe(false)
     expect('w' in notification).toBe(false)
@@ -569,7 +570,7 @@ describe('push channel: the payload carries no session content', () => {
     // Given the handshake a client of this channel reads
     // When it reads the minor and the capability name
     // Then both are the published ones
-    expect(MINOR).toBe(22)
+    expect(MINOR).toBe(23)
     expect(CAP_PUSH).toBe('push.v1')
   })
 

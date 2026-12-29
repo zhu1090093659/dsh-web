@@ -883,6 +883,141 @@ describe('protocol v1 composer parity: model efforts', () => {
     expect(JSON.parse(await readFile(file, 'utf8')).efforts).toEqual([{ provider: 'p-1', model: 'next-model', effort: 'high' }])
     expect(logs.filter(line => line.includes('dropped'))).toHaveLength(0)
   })
+
+  it('operator routes cold subagent setModel and setEffort through subagents/selectModelByUser and saves effort after success', async () => {
+
+    // Given the host and client fixtures for: routes cold subagent setModel and setEffort through subagents/selectModelByUser and saves effort after success
+
+    // When the operator performs this scenario
+
+    // Then the asserted protocol and client outcomes are verified
+    const table = new ModelEffortPreferences({ file })
+    const harness = makeConnection({
+      paired: true,
+      modelEfforts: table,
+      lineageOf: async id => id === 'kid-cold' ? { origin: 'subagent', parentSessionId: 'p-root' } : { origin: undefined },
+    })
+    harness.gateway.handler = async call => {
+      if (call.namespace === 'models' && call.method === 'catalog') return EFFORT_CATALOG
+      if (call.namespace === 'subagents' && call.method === 'selectModelByUser') {
+        const req = (call.args.request ?? {}) as { provider: string; model: string; reasoningEffort?: string }
+        return { selected: { provider: req.provider, model: req.model, ...(req.reasoningEffort === undefined ? {} : { reasoningEffort: req.reasoningEffort }) } }
+      }
+      throw new Error(`unexpected host call ${call.namespace}/${call.method}`)
+    }
+
+    await harness.connection.handleText(requestFrame(81, 'session.setModel', {
+      sessionId: 'kid-cold', provider: 'p-1', model: 'next-model', effort: 'low',
+    }))
+    expect(answerOf(harness, 81).r).toEqual({ ok: true, current: { provider: 'p-1', model: 'next-model', reasoningEffort: 'low' } })
+    expect(harness.gateway.lastArgs('subagents', 'selectModelByUser')).toEqual({
+      request: { childSessionId: 'kid-cold', provider: 'p-1', model: 'next-model', reasoningEffort: 'low' },
+    })
+
+    await harness.connection.handleText(requestFrame(82, 'session.setEffort', {
+      sessionId: 'kid-cold', provider: 'p-1', model: 'next-model', effort: 'high',
+    }))
+    expect(answerOf(harness, 82).r).toEqual({
+      ok: true,
+      saved: { provider: 'p-1', model: 'next-model', effort: 'high' },
+      current: { provider: 'p-1', model: 'next-model', reasoningEffort: 'high' },
+    })
+    expect(table.effortOf('p-1', 'next-model')).toBe('high')
+    expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({
+      version: 1,
+      efforts: [{ provider: 'p-1', model: 'next-model', effort: 'high' }],
+    })
+    expect(harness.gateway.countOf('subagents', 'selectModelByUser')).toBe(2)
+    expect(harness.gateway.countOf('session', 'selectModel')).toBe(0)
+    expect(harness.gateway.countOf('session', 'projections')).toBe(0)
+  })
+
+  it('operator never saves effort preference when subagent setModel or setEffort RPC fails', async () => {
+
+    // Given the host and client fixtures for: never saves effort preference when subagent setModel or setEffort RPC fails
+
+    // When the operator performs this scenario
+
+    // Then the asserted protocol and client outcomes are verified
+    const table = new ModelEffortPreferences({ file })
+    const harness = makeConnection({
+      paired: true,
+      modelEfforts: table,
+      lineageOf: async id => id === 'kid-cold' ? { origin: 'subagent', parentSessionId: 'p-root' } : { origin: undefined },
+    })
+    harness.gateway.handler = async call => {
+      if (call.namespace === 'models' && call.method === 'catalog') return EFFORT_CATALOG
+      if (call.namespace === 'subagents' && call.method === 'selectModelByUser') {
+        throw Object.assign(new Error('subagent model rejected'), { code: 'subagent/model-unavailable' })
+      }
+      throw new Error(`unexpected host call ${call.namespace}/${call.method}`)
+    }
+
+    await harness.connection.handleText(requestFrame(83, 'session.setEffort', {
+      sessionId: 'kid-cold', provider: 'p-1', model: 'next-model', effort: 'high',
+    }))
+    expect(answerOf(harness, 83).e?.code).toBe('subagent/model-unavailable')
+    expect(table.effortOf('p-1', 'next-model')).toBeUndefined()
+    expect(await readFile(file, 'utf8').catch(() => undefined)).toBeUndefined()
+
+    await harness.connection.handleText(requestFrame(84, 'session.setModel', {
+      sessionId: 'kid-cold', provider: 'p-1', model: 'next-model', effort: 'high',
+    }))
+    expect(answerOf(harness, 84).e?.code).toBe('subagent/model-unavailable')
+    expect(harness.gateway.countOf('subagents', 'selectModelByUser')).toBe(2)
+    expect(harness.gateway.countOf('session', 'selectModel')).toBe(0)
+    expect(table.effortOf('p-1', 'next-model')).toBeUndefined()
+  })
+
+  it('operator keeps ordinary sessions on session/selectModel and does not save effort when ordinary setEffort fails', async () => {
+
+    // Given the host and client fixtures for: keeps ordinary sessions on session/selectModel and does not save effort when ordinary setEffort fails
+
+    // When the operator performs this scenario
+
+    // Then the asserted protocol and client outcomes are verified
+    const table = new ModelEffortPreferences({ file })
+    let failSelect = true
+    const harness = makeConnection({
+      paired: true,
+      modelEfforts: table,
+      lineageOf: async () => ({ origin: undefined }),
+    })
+    harness.gateway.handler = async call => {
+      if (call.namespace === 'models' && call.method === 'catalog') return EFFORT_CATALOG
+      if (call.method === 'list') return { items: [{ sessionId: 's-1', title: 'Ordinary' }] }
+      if (call.method === 'projections') return ON_DEFAULT
+      if (call.namespace === 'session' && call.method === 'selectModel') {
+        if (failSelect) throw Object.assign(new Error('model refused'), { code: 'model/rejected' })
+        return { selected: { provider: 'p-1', model: 'default-model', reasoningEffort: 'high' } }
+      }
+      throw new Error(`unexpected host call ${call.namespace}/${call.method}`)
+    }
+
+    await harness.connection.handleText(requestFrame(85, 'session.setEffort', {
+      sessionId: 's-1', provider: 'p-1', model: 'default-model', effort: 'high',
+    }))
+    expect(answerOf(harness, 85).e?.code).toBe('model/rejected')
+    expect(table.effortOf('p-1', 'default-model')).toBeUndefined()
+    expect(await readFile(file, 'utf8').catch(() => undefined)).toBeUndefined()
+
+    failSelect = false
+    await harness.connection.handleText(requestFrame(86, 'session.setEffort', {
+      sessionId: 's-1', provider: 'p-1', model: 'default-model', effort: 'high',
+    }))
+    expect(answerOf(harness, 86).r).toEqual({
+      ok: true,
+      saved: { provider: 'p-1', model: 'default-model', effort: 'high' },
+      current: { provider: 'p-1', model: 'default-model', reasoningEffort: 'high' },
+    })
+    await harness.connection.handleText(requestFrame(87, 'session.setModel', {
+      sessionId: 's-1', provider: 'p-1', model: 'next-model',
+    }))
+    expect(harness.gateway.lastArgs('session', 'selectModel')).toEqual({
+      request: { sessionId: 's-1', provider: 'p-1', model: 'next-model' },
+    })
+    expect(harness.gateway.countOf('subagents', 'selectModelByUser')).toBe(0)
+  })
 })
 
 describe('protocol v1 composer parity: method set', () => {
@@ -910,6 +1045,6 @@ describe('protocol v1 composer parity: method set', () => {
     ])
     expect(KNOWN_METHODS.has(METHOD_APPROVAL_RESOLVE)).toBe(true)
     // Channels may append methods, but none may rename or remove an existing method.
-    expect(KNOWN_METHODS.size).toBe(44)
+    expect(KNOWN_METHODS.size).toBe(82)
   })
 })

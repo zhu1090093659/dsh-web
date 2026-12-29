@@ -2,14 +2,12 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { readJsonBody, withIdentityEncoding, writeJson } from './http.ts'
 import { isLoopbackRequest } from './loopback.ts'
-import { detectOfficialChannels, findDshBinary, spawnDsh, unsafeSpecReason, type CliGateway, type GatewayUpdateEntry } from './gateway.ts'
+import { findDshBinary, spawnDsh, unsafeSpecReason, type CliGateway, type GatewayUpdateEntry } from './gateway.ts'
 import { dshRequirementOf, parseDshVersion } from '../core/version.ts'
 import { evaluateDshCompatibility } from './dsh-compat.ts'
-import { readManifestVersion, readPatchText, readProfileManifest, type ProfileFacts } from './profile.ts'
+import { readManifestVersion, readPatchText, type ProfileFacts } from './profile.ts'
 import { legacyMigrationFor, targetSpecForLegacy } from './legacy-migration.ts'
-import { setRowEnabled, writePatchAtomic } from './rows.ts'
-import { runDetached } from './detached-work.ts'
-import { buildPluginRow, claimedEntryRowsOf, findRowOwner, LOCKED_ENTRY_IDS, snapshotGateway } from './state.ts'
+import { buildPluginRow, snapshotGateway } from './state.ts'
 import { performRestart, planRestart, readSystemdFacts, type RestartFacts, type RestartRuntime } from './restart.ts'
 import { createOutputCapture, type OutputCapture } from './console-output.ts'
 
@@ -40,7 +38,6 @@ export interface GatewayRouteDeps {
   dshVersion?: () => Promise<string | undefined>
   // The install anchor is the primary host-version source because it belongs to the booted runtime.
   installAnchor?: string
-  officialChannels?: () => Promise<boolean>
   restartFacts?: () => RestartFacts
   restartRuntime?: RestartRuntime
 }
@@ -415,25 +412,6 @@ export function makeGatewayRoutes(deps: GatewayRouteDeps): WebRoute[] {
     writeJson(res, 200, gateway.updateAll(entries))
   }
 
-  const removeHandler = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const body = (await readJsonBody(req, { maxBytes: 64 * 1024, objectOnly: true }) ?? {}) as Record<string, unknown>
-    const id = body['id']
-    if (typeof id !== 'string' || id.trim() === '') {
-      writeJson(res, 400, { error: 'plugin-manager: remove needs an id' })
-      return
-    }
-    const unsafeId = unsafeSpecReason(id.trim())
-    if (unsafeId !== undefined) {
-      writeJson(res, 400, { error: unsafeId })
-      return
-    }
-    if (!deps.cliAvailable() && !gateway.usesNativeWriter()) {
-      writeJson(res, 500, { error: 'plugin-manager: dsh CLI not found on PATH' })
-      return
-    }
-    writeJson(res, 200, gateway.remove(id.trim()))
-  }
-
   const statusHandler = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const url = new URL(req.url ?? '/', 'http://localhost')
     const jobId = url.searchParams.get('job')
@@ -449,91 +427,9 @@ export function makeGatewayRoutes(deps: GatewayRouteDeps): WebRoute[] {
     writeJson(res, 200, { job })
   }
 
-  const setEnabledHandler = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const body = (await readJsonBody(req, { maxBytes: 64 * 1024, objectOnly: true }) ?? {}) as Record<string, unknown>
-    const id = body['id']
-    const enabled = body['enabled']
-    if (typeof id !== 'string' || id.trim() === '' || typeof enabled !== 'boolean') {
-      writeJson(res, 400, { error: 'plugin-manager: set-enabled needs an id and a boolean enabled' })
-      return
-    }
-    const target = id.trim()
-    const unsafeTarget = unsafeSpecReason(target)
-    if (unsafeTarget !== undefined) {
-      writeJson(res, 400, { error: unsafeTarget })
-      return
-    }
-    const outcome = await gateway.withMutationLock(async () => {
-      const patchText = await readPatchText(facts.patchPath)
-      // Override rows must use the bundle's claimed entry id and exact inserted name.
-      const manifest = await readProfileManifest(facts.packageJsonPath)
-      let ownerName = target
-      let entries: Array<{ id: string; name: string; baseEnabled: boolean }>
-      if (manifest.dependencies[target] !== undefined) {
-        entries = await claimedEntryRowsOf(facts, target)
-      } else {
-        // A row-level toggle targets one aggregate entry, not the whole dependency.
-        const owner = await findRowOwner(facts, Object.keys(manifest.dependencies), target)
-        if (owner === undefined) {
-          return { error: `plugin-manager: plugin ${target} is not installed` } as const
-        }
-        if (!enabled && LOCKED_ENTRY_IDS.has(target)) {
-          // Never disable the rows that expose this writer; the UI must remain able to undo a change.
-          return { error: `plugin-manager: row ${target} is required by this manager and cannot be disabled` } as const
-        }
-        ownerName = owner.packageName
-        entries = [owner.row]
-      }
-      let next = patchText
-      for (const entry of entries) {
-        // Whole-package disable still keeps locked rows mounted.
-        const entryEnabled = enabled || LOCKED_ENTRY_IDS.has(entry.id)
-        next = setRowEnabled(next, facts.patchPath, entry.id, entry.name, entryEnabled, entry.baseEnabled)
-      }
-      if (next !== patchText) {
-        // Detach the patch write from the HMR transaction context to avoid nested-transaction rejection.
-        await runDetached(() => new Promise<void>((resolve, reject) => {
-          setImmediate(() => {
-            writePatchAtomic(facts.patchPath, next).then(resolve, reject)
-          })
-        }))
-      }
-      const snapshot = await snapshotGateway(facts, next)
-      const plugin = snapshot.plugins.find(item => item.id === ownerName)
-      return plugin === undefined
-        ? { error: `plugin-manager: plugin ${ownerName} is not installed` } as const
-        : { plugin } as const
-    })
-    if ('error' in outcome) {
-      writeJson(res, 404, { error: outcome.error })
-      return
-    }
-    writeJson(res, 200, { plugin: outcome.plugin })
-  }
-
-  const failuresHandler = async (_req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    // This runtime has no boot-failure ring; install errors are the only repair surface.
-    writeJson(res, 200, { items: [], pluginRoot: facts.profileDir, safeMode: false })
-  }
-
-  // The host verdict avoids a browser probe that 405s on the npm web runtime.
-  let modePromise: Promise<{ official: boolean | null }> | undefined
-  const probeOfficialChannels = (): Promise<boolean> => {
-    const binary = findDshBinary()
-    if (binary === null) return Promise.resolve(false)
-    return detectOfficialChannels(binary, facts.profileName)
-  }
+  // Legacy /plugin-installer RPC detection is retired; keep /mode returning ok for callers such as dsh-usage.
   const modeHandler = async (_req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    if (modePromise === undefined) {
-      if (facts.desktop) {
-        // Desktop registers installer services in process, so a null host verdict tells the browser to probe directly.
-        modePromise = Promise.resolve({ official: null })
-      } else {
-        const probe = deps.officialChannels ?? probeOfficialChannels
-        modePromise = probe().then(official => ({ official })).catch(() => ({ official: false }))
-      }
-    }
-    writeJson(res, 200, await modePromise)
+    writeJson(res, 200, { official: false })
   }
 
   const checkUpdatesHandler = async (_req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -631,10 +527,7 @@ export function makeGatewayRoutes(deps: GatewayRouteDeps): WebRoute[] {
     { kind: 'exact', path: `${GATEWAY_PREFIX}/install`, handler: guard(installHandler) },
     { kind: 'exact', path: `${GATEWAY_PREFIX}/update`, handler: guard(updateHandler) },
     { kind: 'exact', path: `${GATEWAY_PREFIX}/updates`, handler: guard(updatesHandler) },
-    { kind: 'exact', path: `${GATEWAY_PREFIX}/remove`, handler: guard(removeHandler) },
     { kind: 'exact', path: `${GATEWAY_PREFIX}/status`, handler: guard(statusHandler) },
-    { kind: 'exact', path: `${GATEWAY_PREFIX}/set-enabled`, handler: guard(setEnabledHandler) },
-    { kind: 'exact', path: `${GATEWAY_PREFIX}/failures`, handler: guard(failuresHandler) },
     { kind: 'exact', path: `${GATEWAY_PREFIX}/mode`, handler: guard(modeHandler) },
     { kind: 'exact', path: `${GATEWAY_PREFIX}/check-updates`, handler: guard(checkUpdatesHandler) },
     { kind: 'exact', path: `${GATEWAY_PREFIX}/restart`, handler: guard(restartHandler) },

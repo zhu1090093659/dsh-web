@@ -15,6 +15,7 @@ import css from './panel.module.css'
 const EXIT_NAME_VAR = '--pair-exit-name'
 
 export const COMMUNITY_INVITE_URL = 'https://discord.gg/JdKTTdpUH'
+export const ANDROID_DOWNLOAD_URL = 'https://github.com/zhu1090093659/whale/releases'
 
 export type PairPanelState =
   | { kind: 'reading' }
@@ -174,10 +175,17 @@ export function PairPanel({
             </>
           )}
 
-          {/* The one way out of a beta, offered in every state including a
-              refusal: a reader who cannot pair is exactly the one with a
-              question. It closes the body, so the last thing on the card is the
-              way to ask rather than the code they already have. */}
+          {/* Every state, including a refusal, keeps both the Android download
+              and the iOS beta community reachable: a reader who cannot pair
+              still needs a way to get the app. */}
+          <a
+            className={css.invite}
+            href={ANDROID_DOWNLOAD_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {t('android.download')}
+          </a>
           <a
             className={css.invite}
             href={COMMUNITY_INVITE_URL}

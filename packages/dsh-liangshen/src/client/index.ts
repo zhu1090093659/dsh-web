@@ -18,6 +18,7 @@ import { installPluginCard } from './plugin-card-seat.ts'
 import { createServedEntryForm } from './settings-entry-form.ts'
 import { installPredictionClient } from './prediction.ts'
 import { installEnhancementClient } from './enhancement.ts'
+import { LiangShenToolAnnotation } from './ToolCallAnnotation.tsx'
 
 export const NS = 'liangshen'
 
@@ -61,6 +62,7 @@ export interface SettingsPluginItemOwnerProps {
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
     'web-ui.plugin.item': { kind: 'list'; scope: 'root'; owner: SettingsPluginItemOwnerProps }
+    'tool.call.annotation': { kind: 'list'; scope: 'session'; inline: true; owner: { callId: string; toolName: string } }
   }
 }
 
@@ -157,6 +159,20 @@ export function apply(ctx: ClientContext): void {
         order: 20,
         inject: () => controller.face(),
       }, LiangShenLever)
+      return () => { unregister() }
+    } catch {
+      return () => {}
+    }
+  })
+
+  ctx.slots.inject('tool.call.annotation', () => {
+    try {
+      const unregister = ctx.slots.register({
+        name: 'tool.call.annotation',
+        id: 'liangshen:tool-annotation',
+        order: 50,
+        locale: NS,
+      }, LiangShenToolAnnotation)
       return () => { unregister() }
     } catch {
       return () => {}

@@ -354,7 +354,7 @@ export function UsageFootCard(props: UsageFootCardProps): ReactNode {
         {updateNotice}
         <button type="button" className={styles.footMain} data-dsh-part="foot-card-main" aria-label={t('usage.foot.open')} title={t('usage.foot.open')} onClick={onOpen}>
           <span className={styles.footHead}>
-            <span className={styles.footTitle} title={stripTitle}><GaugeIcon />{name}</span>
+            <span className={styles.footTitle} title={name}><GaugeIcon /><span className={styles.footTitleText}>{name}</span></span>
             <span className={styles.footValue}>{headValue}</span>
           </span>
           <span className={styles.footLine} data-dsh-part="foot-card-usage" title={line1Title}>{line1}</span>
@@ -404,7 +404,7 @@ export function UsageFootCard(props: UsageFootCardProps): ReactNode {
       {updateNotice}
       <button type="button" className={styles.footMain} data-dsh-part="foot-card-main" aria-label={t('usage.foot.open')} title={t('usage.foot.open')} onClick={onOpen}>
         <span className={styles.footHead}>
-          <span className={styles.footTitle} title={t(head.tokenFallback ? 'usage.foot.tokensHint' : 'usage.foot.costHint')}><GaugeIcon />{head.label}</span>
+          <span className={styles.footTitle} title={t(head.tokenFallback ? 'usage.foot.tokensHint' : 'usage.foot.costHint')}><GaugeIcon /><span className={styles.footTitleText}>{head.label}</span></span>
           <span className={styles.footValue}>{head.value}</span>
         </span>
         <span className={styles.footLine} data-dsh-part="foot-card-usage" title={t('usage.foot.tokensHint')}>{usageLine(snapshot, head.tokenFallback)}</span>

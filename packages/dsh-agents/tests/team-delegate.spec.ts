@@ -71,7 +71,7 @@ function fakeSubagents(provider: SubagentProvider | undefined, failStart = false
         ...(spec.childId === undefined ? {} : { childId: spec.childId }),
       }
     },
-    getProvider: () => provider,
+    getProvider: (name: string) => (name === 'spawn' ? provider : undefined),
     resolveMaxDepth: () => 1,
   }
   return { face, calls }

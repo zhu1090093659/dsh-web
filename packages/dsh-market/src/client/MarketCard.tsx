@@ -24,6 +24,7 @@ import {
 import {
   getNativePluginFaces,
   installViaOfficialManager,
+  listViaOfficialManager,
   subscribeNativePluginFaces,
   type NativePluginManagerService,
   type PluginNavigationService,
@@ -133,6 +134,13 @@ export interface WorkshopPanelOwnerProps {
   reportInstall?: (id: string) => Promise<number>
 }
 
+interface OfficialOverlap {
+  level?: 'full' | 'partial'
+  officialPackages?: string[]
+  note?: string
+  noteEn?: string
+}
+
 interface MarketRecord {
   id: string
   name?: string
@@ -151,6 +159,7 @@ interface MarketRecord {
   npm?: string
   repo?: string
   tags?: string[]
+  officialOverlap?: OfficialOverlap
 }
 
 interface MarketStats {
@@ -385,19 +394,27 @@ export function MarketCard(props: MarketCardProps): ReactNode {
   const nativeFaces = useSyncExternalStore(subscribeNativePluginFaces, getNativePluginFaces)
   const nativeManager = props.nativePluginManager !== undefined ? props.nativePluginManager : nativeFaces.manager
   const pluginNavigation = props.pluginNavigation !== undefined ? props.pluginNavigation : nativeFaces.navigation
+  const canReadPlugins = (nativeManager !== null && typeof nativeManager.listBundles === 'function') || faceLoopback
+  const canInstallPlugins = faceLoopback
+  const refreshPluginList = async (): Promise<InstalledPluginItem[] | null> => {
+    const official = await listViaOfficialManager(nativeManager)
+    if (official !== null) return official
+    if (face !== null && face.isLoopback) return face.list()
+    return null
+  }
   useEffect(() => {
-    if (face === null || !face.isLoopback) {
+    if (!canReadPlugins) {
       setPluginList(null)
       return
     }
     let alive = true
     const refresh = (): void => {
-      void face.list().then((list) => { if (alive) setPluginList(list) }, () => {  })
+      void refreshPluginList().then((list) => { if (alive && list !== null) setPluginList(list) }, () => {  })
     }
     refresh()
-    const unsubscribe = face.onChange(refresh)
+    const unsubscribe = face !== null ? face.onChange(refresh) : () => {}
     return () => { alive = false; unsubscribe() }
-  }, [face, faceLoopback])
+  }, [face, faceLoopback, nativeManager, nativeFaces.version, canReadPlugins])
 
   const votesOf = (kind: Kind, id: string): number => {
     const bucket = data?.stats ?? { skin: {}, pet: {}, plugin: {}, preset: {} }
@@ -628,8 +645,8 @@ export function MarketCard(props: MarketCardProps): ReactNode {
     const install = manager != null
       ? installViaOfficialManager(manager, spec, requestId)
       : face.install(spec)
-    install.then(() => face.list()).then((list) => {
-      setPluginList(list)
+    install.then(() => refreshPluginList()).then((list) => {
+      if (list !== null) setPluginList(list)
       callout(id, t('installed', {}))
       void reportInstall('plugin', id).then((count) => {
         setData((prev) => prev ? {
@@ -946,6 +963,14 @@ export function MarketCard(props: MarketCardProps): ReactNode {
                         {item.author ?? ''}
                         {item.category ? <span className={css.badge}>{categoryLabel(item.category)}</span> : null}
                         {item.subcategory ? <span className={css.badge}>{subcategoryLabel(item.subcategory)}</span> : null}
+                        {item.officialOverlap ? (
+                          <span
+                            className={css.badge + ' ' + css.badgeOverlap}
+                            title={item.officialOverlap.note ?? item.officialOverlap.noteEn ?? ''}
+                          >
+                            {t('badge.officialOverlap')}
+                          </span>
+                        ) : null}
                         {installedHere ? <span className={css.badge + ' ' + css.badgeInstalled}>{t('installed')}</span> : null}
                       </span>
                       {item.description || item.descriptionEn ? (
@@ -997,7 +1022,7 @@ export function MarketCard(props: MarketCardProps): ReactNode {
                                 {copiedId === id ? t('copied') : t('copyCommand')}
                               </button>
                             ) : null}
-                            {kind === 'plugin' && faceLoopback && !installedHere ? (
+                            {kind === 'plugin' && canInstallPlugins && !installedHere ? (
                               <button
                                 type="button"
                                 className={css.install + ' ' + css.installPrimary}

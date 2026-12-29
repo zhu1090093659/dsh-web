@@ -12,6 +12,7 @@
 - 为 `auto` 配置保留一次性回退命令行 `claude -p --output-format json --dangerously-skip-permissions`：在固定参数之后按非空配置追加 `--model <model>`、`--effort <level>`、`--agent <name>` 与 `--settings <file-or-json>`，随后原样追加 profile 的 args；回退模式通过标准输入传入提示词。`manual` 配置在进程启动前直接拒绝，因为一次性路径无法询问权限。
 - 解析一次性回退在 stdout 上的 JSON 结果信封：成功时返回 `ok` 与 `result` 文本，`is_error` 为 true 时返回失败并以 `result` 文本或上报的 subtype 作为错误，存在 `session_id` 时作为会话 ID 上报；不是结果信封的输出会以 stderr 首行或固定文案失败。
 - profile 的 `command`、`model`、`reasoningEffort`、`agent`、`settings`、`settingsPath`、`args`、`env`、`cwd`、`transport`、`sshHost`、`permissions` 与 `timeoutMs` 都由 dsh-agents 应用；适配器绝不改动 profile，并忽略 `cliProfile`、`appDataDir`、`sessionMode` 与 `authMethod`。
+- 与官方按需包（`@deepseek-ai/dsh-subagent-claude-code`）的分工：本机一次性无交互且无逐次覆写的委派可由 `dsh-agents` 桥接至官方提供方（其默认权限模式为 `dontAsk`）。本适配器继续负责持久多轮流式交互、SSH 远程执行、`manual` 人工审批以及全部定制覆写字段。
 
 ## 安装
 

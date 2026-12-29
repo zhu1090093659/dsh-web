@@ -787,7 +787,7 @@ export class HostTaskLedger {
   }
 
   /** Settles new single-member runs directly and folds historical groups after every member settles. */
-  settle(taskId: string, executionId: string, outcome: ExecutionOutcome, error?: string, summary?: ExecutionSummary): void {
+  settle(taskId: string, executionId: string, outcome: ExecutionOutcome, error?: string, summary?: ExecutionSummary, errorCode?: string): void {
     const now = this.now()
     const task = this.document.tasks.find(item => item.id === taskId)
     const execution = task?.executions.find(entry => entry.id === executionId)
@@ -795,7 +795,7 @@ export class HostTaskLedger {
     const groupId = execution.runGroupId
     if (groupId === undefined) {
       this.document.tasks = this.document.tasks.map(item => item.id === taskId
-        ? settleExecution(item, executionId, outcome, now, error, summary)
+        ? settleExecution(item, executionId, outcome, now, error, summary, undefined, errorCode)
         : item)
       this.commit()
       return
@@ -818,6 +818,17 @@ export class HostTaskLedger {
       && this.closeTeamMembers(taskId, groupId, execution.ownResult ?? outcome, execution.ownError ?? error, now)) changed = true
     if (this.settleCascade(taskId, groupId, now)) changed = true
     if (this.inheritVerdictForDescendants(taskId, executionId, groupId, now)) changed = true
+    if (outcome === 'failed' && errorCode !== undefined) {
+      this.document.tasks = this.document.tasks.map(item => item.id !== taskId
+        ? item
+        : {
+            ...item,
+            executions: item.executions.map(entry => entry.id === executionId && entry.endedAt !== undefined
+              ? { ...entry, errorCode }
+              : entry),
+          })
+      changed = true
+    }
     if (changed) this.commit()
   }
 

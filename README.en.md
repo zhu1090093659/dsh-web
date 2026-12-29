@@ -59,7 +59,7 @@ Enjoy 99.99% service availability and 24/7 technical support. Track every API ch
 
 dsh-web extends the DeepSeek Harness Web GUI and official desktop client into a modular workbench. In-repository plugins cover agent collaboration, automation, remote access, and engineering productivity; four satellite repositories provide themes, desktop pets, community Agent presets, and the community plugin index, all distributed through the Workshop.
 
-The aggregate package `@linxin666/dsh-web-all` installs the main capabilities in one step, and every module can also be installed independently. The aggregate requires DSH `>= 0.4.0-rc.1`; each standalone package declares its own host range in `package.json` under `dsh.engines.dsh`.
+The aggregate package `@linxin666/dsh-web-all` installs the main capabilities in one step, and every module can also be installed independently. The aggregate requires DSH `>= 0.4.0-rc.2`; each standalone package declares its own host range in `package.json` under `dsh.engines.dsh`.
 
 ![DeepSeek Harness Web GUI workspace powered by dsh-web plugin ecosystem — Task Board, LiangShen Mode, Agent Squads, SSH remote projects, and themes](docs/screenshots/13-hero-main.png)
 
@@ -138,7 +138,7 @@ Live Browser View (`dsh-client-ui-browser-view`) opens from the session’s righ
 - **Isolated contexts and real browser takeover**: Each session gets an independent disposable Chromium context with separate cookies and storage. Setting `realBrowserEnabled` lets it attach over loopback CDP to Chrome or Edge launched by the user with a separate data directory, reusing existing sessions without reading or copying the cookie database.
 - **Automation tools and evidence**: Sixteen `browser_*` tools cover navigation, clicks, typing, snapshot diffs, find, wait, evaluate, console and network details, and lossless clipped screenshots. Screenshots attach directly to the conversation as evidence; out-of-range clips or attachment budget overruns fail explicitly.
 
-### Mobile App Remote Access (iOS Protocol v1 Remote Control & Sync)
+### Mobile App Remote Access (Native iOS / Android Clients & Protocol v1)
 
 After installing `dsh-remote-bridge`, the native mobile app connects over a WebSocket speaking protocol v1 on the exact path `/ios/v1`. On the desktop, open the pairing card under **Settings → Remote Connection** or the pairing button at the bottom of the sidebar; see the [remote bridge documentation](packages/dsh-remote-bridge/README.md).
 
@@ -147,7 +147,7 @@ After installing `dsh-remote-bridge`, the native mobile app connects over a WebS
 - **Synced board and interactive pages**: The Task Board exposes `board.v1` through the bridge extension seam so the phone reads and writes the same host ledger. `ui_present` delivers a self-contained interactive page and returns the user’s first action as the tool result.
 - **Pairing and network boundary**: Pairing codes are issued only on loopback. Each QR code contains a single-use, 30-second bootstrap token exchanged through a P-256 challenge-response for a revocable device token. The public relay is on by default; Cloudflare Tunnel and LAN forwarding are optional, and every public entry admits only `/ios/v1`.
 
-[The iOS app is in beta; join Discord to follow it](https://discord.gg/JdKTTdpUH).
+[Download the Android APK from Whale GitHub Releases](https://github.com/zhu1090093659/whale/releases); [the iOS app is in beta—join Discord for updates](https://discord.gg/JdKTTdpUH).
 
 ### SSH Remote Ops (Multi-Device Projects, Native Session Mirroring & Cluster Ops)
 
@@ -211,7 +211,7 @@ The [dsh-skins repository](https://github.com/zhu1090093659/dsh-skins) owns skin
 
 ### System Requirements
 
-- DeepSeek Harness installed with a working `dsh web`. The aggregate requires DSH `>= 0.4.0-rc.1`; each standalone plugin declares its own floor in `package.json`.
+- DeepSeek Harness installed with a working `dsh web`. The aggregate requires DSH `>= 0.4.0-rc.2`; each standalone plugin declares its own floor in `package.json`.
 - npm installation needs no local build toolchain. Building from source requires Node.js 24.x (`>= 24.22.3`) or `>= 26.13.1` and pnpm 11. External CLI Harness features require the corresponding CLI to be installed.
 
 ### Get Started in 3 Steps (npm, Recommended)
@@ -340,7 +340,7 @@ dsh-web is engineered and verified across mainstream operating systems, modern b
 | Dimension | Supported Matrix & Specifications |
 | --- | --- |
 | Host Runtime | DeepSeek Harness CLI (`dsh web`) and the official desktop client (DeepSeek Harness Desktop) |
-| DSH Versions | The `dsh-web-all` aggregate requires DSH >= 0.4.0-rc.1; standalone plugins follow their declared `dsh.engines.dsh` ranges (enforced by Plugin Manager during updates) |
+| DSH Versions | The `dsh-web-all` aggregate requires DSH >= 0.4.0-rc.2; standalone plugins follow their declared `dsh.engines.dsh` ranges (enforced by Plugin Manager during updates) |
 | Operating Systems | macOS (Apple Silicon M-series and Intel), Windows 10/11 (including WSL2; `dsh-win-bash` targets Windows x64), and Linux (Ubuntu, Debian, Fedora, Arch, CentOS, etc.) |
 | Browsers & Mobile Devices | Desktop Chrome, Edge, Safari, and Firefox (Live Browser View uses Chromium CDP); native mobile apps (iOS app in closed beta, protocol v1); mobile browser access via official Remote Connection |
 | SSH Remote Prerequisites | Multi-device project aggregation requires POSIX `/bin/sh`, an available `node` runtime (in PATH or common nvm/fnm/volta/Homebrew locations), and JSONL session logs (`session.v*.jsonl` / `.jsonl.zstd`) on remote hosts; remotes using only SQLite storage (`sessions.sqlite`) or Windows OpenSSH hosts are not supported for aggregation |

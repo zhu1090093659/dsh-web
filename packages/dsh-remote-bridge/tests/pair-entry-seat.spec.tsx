@@ -5,14 +5,14 @@ import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react
 import { afterEach, describe, expect, it } from 'vitest'
 import { mountPairEntrySeat, PAIR_SEAT_SELECTOR, type PairSeatLocale } from '../src/client/pair-entry-seat.tsx'
 import type { PairTokenOutcome } from '../src/client/pair-token.ts'
-import { zh, type RemoteBridgeKey } from '../src/client/locales.ts'
+import { en, zh, type RemoteBridgeKey } from '../src/client/locales.ts'
 
 const css = readFileSync(resolve(process.cwd(), 'src/client/panel.module.css'), 'utf8')
 
 function makeLocale(initialLang: 'zh' | 'en' = 'zh') {
   let lang = initialLang
   const listeners = new Set<() => void>()
-  const enEntry = 'Pair an iPhone'
+  const enEntry = en['entry.label']
   const locale: PairSeatLocale = {
     bind: () => (key: string) => (lang === 'zh' ? zh[key as RemoteBridgeKey] : key === 'entry.label' ? enEntry : zh[key as RemoteBridgeKey]) ?? key,
     subscribe: (listener) => {
@@ -152,7 +152,7 @@ describe('pair entry seat placement', () => {
     act(() => { ctx.loc.setLang('en') })
 
     // Then the trigger accessible name and title follow the new locale
-    expect(screen.getByRole('button', { name: 'Pair an iPhone' }).getAttribute('title')).toBe('Pair an iPhone')
+    expect(screen.getByRole('button', { name: en['entry.label'] }).getAttribute('title')).toBe(en['entry.label'])
     act(() => { dispose() })
   })
 

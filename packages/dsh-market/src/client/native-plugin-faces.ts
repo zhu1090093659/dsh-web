@@ -1,5 +1,5 @@
-
 import type { Context } from '@deepseek-ai/cordis'
+import type { InstalledPluginItem } from './plugin-manager-bridge.ts'
 
 export type NativeRemoteResult<T> =
   | { ok: true; value: T }
@@ -7,10 +7,16 @@ export type NativeRemoteResult<T> =
 
 export interface NativePluginManagerService {
   installBundle(spec: string, options?: { enabled?: boolean; requestId?: string }): Promise<NativeRemoteResult<unknown>>
+  // Typert's pluginManager/listBundles enforces 1-arg arity at invocation time.
+  listBundles?(options: Record<string, unknown>): Promise<NativeRemoteResult<unknown>>
 }
 
 export interface PluginNavigationService {
   openBundle(packageName: string): void
+}
+
+interface RemoteEventFace {
+  $on?(event: string, listener: (payload: unknown) => void): () => void
 }
 
 export interface NativePluginFacesSnapshot {
@@ -60,6 +66,70 @@ export function bridgeNativePluginFaces(ctx: Context): void {
       return () => { patchFaces({ navigation: null }) }
     }, 'dsh-web-ui-market: official pluginNavigation bridge')
   })
+  ctx.inject(['remote'], (inner) => {
+    inner.effect(() => {
+      const remote = inner.get('remote') as RemoteEventFace | undefined
+      let off: (() => void) | undefined
+      try {
+        off = remote?.$on?.('plugin-manager/changed', () => { patchFaces({}) })
+      } catch {
+        // Forwarded events require an answer-capable Connection; otherwise keep local refresh after writes.
+      }
+      return () => { off?.() }
+    }, 'dsh-web-ui-market: official pluginManager change feed')
+  })
+}
+
+function asBundleRecord(value: unknown): InstalledPluginItem | null {
+  if (value === null || typeof value !== 'object') return null
+  const record = value as Record<string, unknown>
+  const name = typeof record.name === 'string' && record.name !== '' ? record.name
+    : typeof record.id === 'string' && record.id !== '' ? record.id
+    : undefined
+  if (name === undefined) return null
+  const version = typeof record.version === 'string' ? record.version : ''
+  const rawSpec = typeof record.spec === 'string' && record.spec !== '' ? record.spec
+    : typeof (record.source as { spec?: unknown } | undefined)?.spec === 'string'
+      ? (record.source as { spec: string }).spec
+    : name
+  const isGit = /^(?:git\+|github:|https?:\/\/)/.test(rawSpec)
+  return {
+    id: name,
+    name,
+    version,
+    source: { kind: isGit ? 'git' : 'npm', spec: rawSpec },
+    installedAt: typeof record.installedAt === 'string' ? record.installedAt : '',
+    enabled: typeof record.enabled === 'boolean' ? record.enabled : true,
+  }
+}
+
+/**
+ * List installed bundles through the official manager when its host exposes
+ * `listBundles`. Returns `null` when the method is unavailable or fails so
+ * callers can fall back to the sibling plugin-manager service.
+ */
+export async function listViaOfficialManager(
+  manager: NativePluginManagerService | null | undefined,
+): Promise<InstalledPluginItem[] | null> {
+  if (manager === null || manager === undefined || typeof manager.listBundles !== 'function') return null
+  try {
+    const answer = await manager.listBundles({})
+    const payload = answer !== null && typeof answer === 'object' && 'ok' in answer
+      ? (answer.ok ? answer.value : null)
+      : answer
+    if (payload === null) return null
+    const rawList = Array.isArray(payload)
+      ? payload
+      : Array.isArray((payload as { bundles?: unknown }).bundles)
+        ? (payload as { bundles: unknown[] }).bundles
+        : Array.isArray((payload as { items?: unknown }).items)
+          ? (payload as { items: unknown[] }).items
+          : null
+    if (rawList === null) return null
+    return rawList.map(asBundleRecord).filter((item): item is InstalledPluginItem => item !== null)
+  } catch {
+    return null
+  }
 }
 
 /**

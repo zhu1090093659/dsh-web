@@ -57,7 +57,7 @@
 
 dsh-web 将 DeepSeek Harness Web GUI 与官方桌面客户端扩展为一套模块化工作台。仓内功能插件负责智能体协同、自动化、远程访问与工程效率；四个卫星仓提供主题皮肤、桌面宠物、社区 Agent 预设与社区插件索引，由创意工坊统一分发。
 
-聚合包 `@linxin666/dsh-web-all` 可一次装齐主要能力，所有模块也支持独立安装。聚合包要求 DSH `>= 0.4.0-rc.1`，各独立包的宿主范围以其 `package.json` 中的 `dsh.engines.dsh` 为准。
+聚合包 `@linxin666/dsh-web-all` 可一次装齐主要能力，所有模块也支持独立安装。聚合包要求 DSH `>= 0.4.0-rc.2`，各独立包的宿主范围以其 `package.json` 中的 `dsh.engines.dsh` 为准。
 
 ![DeepSeek Harness Web GUI 配合 dsh-web 插件全家桶的工作台主界面 — 任务看板、梁神模式、智能体小队、SSH 远程项目与主题皮肤](docs/screenshots/13-hero-main.png)
 
@@ -136,7 +136,7 @@ dsh-web 将 DeepSeek Harness Web GUI 与官方桌面客户端扩展为一套模�
 - **隔离上下文与真实浏览器接管**：默认每个会话使用独立的一次性 Chromium 上下文，互不共享 Cookie 与存储；启用 `realBrowserEnabled` 后可通过回环 CDP 接管用户以独立数据目录启动的 Chrome 或 Edge，直接复用既有登录态而不读取或复制 Cookie 数据库。
 - **自动化工具与证据**：提供导航、点击、输入、快照差异、查找、等待、求值、控制台、网络详情与无损区域截图等 16 项 `browser_*` 工具；截图直接作为附件进入对话，越界或超出附件预算时显式报错。
 
-### 手机 App 远程访问（Mobile Remote · iOS 协议 v1 实时控制与协同）
+### 手机 App 远程访问（Mobile Remote · iOS / Android 原生客户端与协议 v1）
 
 安装 `dsh-remote-bridge` 后，手机原生 App 通过精确路径 `/ios/v1` 的 WebSocket 协议 v1 连接宿主。电脑端可从「设置 → 远程连接」的配对卡或侧边栏底部配对按钮取码，详见 [远程桥接文档](packages/dsh-remote-bridge/README.zh.md)。
 
@@ -145,7 +145,7 @@ dsh-web 将 DeepSeek Harness Web GUI 与官方桌面客户端扩展为一套模�
 - **同步看板与整页卡**：任务看板经 `board.v1` 扩展缝与手机读写同一宿主账本，`ui_present` 可下发自包含交互页面并把用户的首个动作作为工具返回值。
 - **配对与网络边界**：取码仅限本机回环，二维码内是一次性 30 秒 bootstrap token，扫码后经 P-256 挑战应答换取可吊销设备令牌。公网中继默认开启，Cloudflare 隧道与局域网转发可按需选择，所有公网入口只放行 `/ios/v1`。
 
-[iOS App 还在内测，欢迎来 Discord 交流](https://discord.gg/JdKTTdpUH)。
+[Android 版可从 Whale GitHub Releases 下载 APK](https://github.com/zhu1090093659/whale/releases)；[iOS App 还在内测，欢迎来 Discord 交流](https://discord.gg/JdKTTdpUH)。
 
 ### 远程连接与 SSH 运维（SSH Ops · 多设备项目、原生会话镜像与集群运维）
 
@@ -209,7 +209,7 @@ SSH 远程运维（`dsh-ssh`）在侧边栏「SSH」入口管理主机、连接�
 
 ### 系统要求
 
-- 已安装 DeepSeek Harness，且 `dsh web` 可正常启动。聚合包要求 DSH `>= 0.4.0-rc.1`；各独立插件的最低宿主版本以其 `package.json` 为准。
+- 已安装 DeepSeek Harness，且 `dsh web` 可正常启动。聚合包要求 DSH `>= 0.4.0-rc.2`；各独立插件的最低宿主版本以其 `package.json` 为准。
 - 从 npm 安装无需本地构建工具；从源码构建需要 Node.js 24.x（`>= 24.22.3`）或 `>= 26.13.1` 与 pnpm 11。外部 CLI Harness 需另行安装对应 CLI。
 
 ### 三步上手（npm 安装，推荐）
@@ -338,7 +338,7 @@ dsh-web 针对主流操作系统、现代化浏览器及多种网络拓扑进行
 | 维度 | 支持范围与技术规格 |
 | --- | --- |
 | 宿主运行环境 | DeepSeek Harness CLI（`dsh web`）、官方桌面客户端（DeepSeek Harness Desktop） |
-| DSH 版本 | 聚合包 `dsh-web-all` 最低要求 DSH >= 0.4.0-rc.1；独立插件遵循各自声明的 `dsh.engines.dsh` 范围（插件管理器按此门控更新） |
+| DSH 版本 | 聚合包 `dsh-web-all` 最低要求 DSH >= 0.4.0-rc.2；独立插件遵循各自声明的 `dsh.engines.dsh` 范围（插件管理器按此门控更新） |
 | 操作系统 | macOS（Apple Silicon M 系列与 Intel）、Windows 10/11（含 WSL2；`dsh-win-bash` 面向 Windows x64）、Linux（Ubuntu、Debian、Fedora、Arch、CentOS 等） |
 | 浏览器与移动设备 | 桌面浏览器（Chrome、Edge、Safari、Firefox，实时浏览器视图基于 Chromium CDP）；原生手机 App（iOS App 内测中，协议 v1 接入）；移动浏览器访问由官方 Remote Connection 提供 |
 | SSH 远端环境要求 | 多设备远程项目聚合要求远端具备 POSIX `/bin/sh`、可用 `node`（位于 PATH 或 nvm/fnm/volta/Homebrew 常见路径）以及 JSONL 会话日志（`session.v*.jsonl` / `.jsonl.zstd`）；多设备项目聚合暂不支持仅 SQLite（`sessions.sqlite`）存储的远端或 Windows OpenSSH 远端 |

@@ -8,13 +8,10 @@ import { apply } from '../src/index.ts'
 
 const ROUTES = [
   '/api/plugin-manager/check-updates',
-  '/api/plugin-manager/failures',
   '/api/plugin-manager/install',
   '/api/plugin-manager/list',
   '/api/plugin-manager/mode',
-  '/api/plugin-manager/remove',
   '/api/plugin-manager/restart',
-  '/api/plugin-manager/set-enabled',
   '/api/plugin-manager/status',
   '/api/plugin-manager/update',
   '/api/plugin-manager/updates',

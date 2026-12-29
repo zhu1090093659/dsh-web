@@ -19,6 +19,8 @@ export const zh = {
   'settings.notExposed': '这个版本的 DSH 没有开放这项设置。',
   'settings.readOnly': '设置只读。',
   'settings.saveFailed': '没有保存成功。',
+  'bundle.settings.heading': 'Web 插件设置',
+  'bundle.settings.description': '在设置中的「Web 扩展」页签统一管理本家族插件与遥测偏好。',
 } satisfies Record<string, string>
 
 export type WebUIPluginsKey = keyof typeof zh
@@ -43,4 +45,6 @@ export const en = {
   'settings.notExposed': 'This DSH version does not open this setting.',
   'settings.readOnly': 'Settings are read-only.',
   'settings.saveFailed': 'Not saved.',
+  'bundle.settings.heading': 'Web Plugins settings',
+  'bundle.settings.description': 'Manage family plugins and telemetry preferences in the Web Extensions settings tab.',
 } satisfies Record<WebUIPluginsKey, string>

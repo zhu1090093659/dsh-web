@@ -5,18 +5,21 @@ export interface Config {
   realBrowserEnabled: Volatile<boolean>
   cdpEndpoint: Volatile<string>
   idleCloseDays: Volatile<number>
+  exposeDebugTools: Volatile<boolean>
 }
 
 export interface ConfigInput {
   realBrowserEnabled?: boolean
   cdpEndpoint?: string
   idleCloseDays?: number
+  exposeDebugTools?: boolean
 }
 
 export interface ResolvedConfig {
   realBrowserEnabled: boolean
   cdpEndpoint: string
   idleCloseDays: number
+  exposeDebugTools: boolean
 }
 
 export const Config: z<ConfigInput, Config> = z.object({
@@ -29,6 +32,9 @@ export const Config: z<ConfigInput, Config> = z.object({
   idleCloseDays: z.number().min(0).default(3).volatile().description(
     'Close tabs DSH opened itself once no browser tool has touched them for this many days. Adopted real-browser tabs are never closed; 0 disables the sweep.',
   ),
+  exposeDebugTools: z.boolean().default(true).volatile().description(
+    'Register the 4 DevTools diagnostic tools (browser_console, browser_network, browser_network_request, browser_evaluate). Turn off to keep only the 12 core visual browsing and screenshot tools.',
+  ),
 })
 
 export function effectiveConfig(config?: Config): ResolvedConfig {
@@ -36,5 +42,6 @@ export function effectiveConfig(config?: Config): ResolvedConfig {
     realBrowserEnabled: config?.realBrowserEnabled?.get() ?? false,
     cdpEndpoint: config?.cdpEndpoint?.get() ?? 'http://127.0.0.1:9222',
     idleCloseDays: config?.idleCloseDays?.get() ?? 3,
+    exposeDebugTools: config?.exposeDebugTools?.get() ?? true,
   }
 }

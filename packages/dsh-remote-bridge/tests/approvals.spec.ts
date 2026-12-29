@@ -286,7 +286,8 @@ describe('approval replay', () => {
     registry.open({ sessionId: 's-3', toolName: 'write', summary: 'three' })
     // Then all three are offered for a replay while they are unanswered
     expect(registry.openPrompts().map(prompt => prompt.id)).toEqual(['q-1', 'q-2', 'q-3'])
-    expect(registry.openPrompts()[0]).toEqual({ id: 'q-1', sessionId: 's-1', toolName: 'bash', summary: 'one' })
+    expect(registry.openPrompts()[0]).toMatchObject({ id: 'q-1', sessionId: 's-1', toolName: 'bash', summary: 'one' })
+    expect(typeof registry.openPrompts()[0]?.createdAt).toBe('number')
     // When one is answered, one loses its asker and one is withdrawn by the bridge
     registry.resolve('q-1', 'rejected')
     controller.abort()

@@ -51,7 +51,7 @@ dsh Web GUI 与桌面客户端的家族字典包。DSH 自带俄语语言定义�
 
 ## 安装
 
-需要 DSH 0.4.0-rc.1 或更高版本：插件针对 0.4.0-rc.1 DSH cohort 开发，其 `@deepseek-ai/*` 运行时服务由宿主自身提供。
+需要 DSH 0.4.0-rc.2 或更高版本：插件针对 0.4.0-rc.2 DSH cohort 开发，其 `@deepseek-ai/*` 运行时服务由宿主自身提供。
 
 在你的 profile（如 `~/.dsh/profiles/web`）中执行：
 

@@ -9,6 +9,8 @@ import { followEventSeq, isSyncFollowFrame, shouldAnnounceTurnEnd } from './reco
 import { deltaOfFollowFrame, MessageIndex, oldestEntrySeq, pageTurns, readFollowBaseline, SpawnCallIndex, ToolCallIndex, trimUnrenderedEntries, turnsAbove, turnsOfRecords, type FollowBaseline, type SnapshotTurn } from './dsh-frames.ts'
 import { EventSequence, FRAME_TOO_LARGE, MAX_FRAME_BYTES, decodeClientFrame, encodeFrame, errorFrame, responseFrame, type ReqFrame, type ServerFrame } from './envelope.ts'
 import type { RemoteBridgeMethodResult, RemoteBridgeRegistry } from './extension.ts'
+import { OpsService, PROMPT_FILE_MAX_RECEIPT_CHARS, PROMPT_FILE_MAX_RECEIPTS, type OpsOptions } from './ops.ts'
+import { TerminalService } from './terminal.ts'
 import { errorCodeOf, failureText, withServiceUnavailableRetry } from './gateway-errors.ts'
 import { scopeKey, type JobRoster, type JobsPayload } from './jobs.ts'
 import type { LiveActivityNotifier } from './liveactivity.ts'
@@ -29,6 +31,8 @@ import {
   CAP_FRAME_DEFLATE,
   CAP_JOBS,
   CAP_PUSH,
+  CAP_PUSH_FCM,
+  CAP_PROMPT_FILE,
   CAP_QUESTIONS,
   CAP_QUESTION_LIST,
   CAP_ROSTER_COMPACT,
@@ -63,6 +67,7 @@ import {
   CODE_UNKNOWN_SESSION,
   CODE_UNPAIRED,
   KNOWN_METHODS,
+  METHOD_CAPABILITY,
   METHOD_APPROVAL_RESOLVE,
   METHOD_HELLO,
   METHOD_JOBS_LIST,
@@ -99,6 +104,7 @@ import {
   METHOD_UI_LIST,
   METHOD_SESSION_UNPIN,
   METHOD_SQUADS_LIST,
+  METHOD_APPROVAL_LIST,
   METHOD_SQUADS_RUNS,
   METHOD_SQUADS_RUN_MEMBER,
   METHOD_SQUADS_RUN_SQUAD,
@@ -115,6 +121,15 @@ import {
   TOPIC_JOBS_CHANGED,
   TOPIC_SESSION_DELTA,
   UNPAIRED_METHODS,
+  METHOD_TERMINAL_LIST,
+  METHOD_TERMINAL_SHELLS,
+  METHOD_TERMINAL_CREATE,
+  METHOD_TERMINAL_ATTACH,
+  METHOD_TERMINAL_INPUT,
+  METHOD_TERMINAL_DETACH,
+  METHOD_TERMINAL_CLOSE,
+  METHOD_TERMINAL_RENAME,
+  METHOD_TERMINAL_HAND_BACK,
 } from './protocol.ts'
 import { base64UrlDecode, verifyEs256 } from './crypto.ts'
 import { isSquadRefusal, parseSquadMemberRun, parseSquadRun, squadRunOf, SQUAD_METHODS, squadsStateOf, type SquadTransport, type SquadsState } from './squads.ts'
@@ -127,6 +142,8 @@ import { CLOSE_LIVENESS_TIMEOUT } from './ws-frames.ts'
 
 export const IDLE_PING_MS = 20_000
 export const LIVENESS_TIMEOUT_MS = 10_000
+/** Flush window between writing a requested close's answer and closing the socket. */
+export const CLOSE_AFTER_RESPONSE_MS = 25
 export const SNAPSHOT_OPEN_TIMEOUT_MS = 10_000
 export const SNAPSHOT_MAX_MESSAGES = 200
 export const HISTORY_PAGE_BYTES = 512 * 1024
@@ -138,6 +155,9 @@ export const DEEP_HISTORY_WINDOW = {
 export const ATTACHMENT_WHITELIST_SESSIONS = 4
 export const PROMPT_RECEIPT_LIMIT = 512
 export const PROMPT_ATTACHMENT_MAX_BYTES = 6 * 1024 * 1024
+export { PROMPT_FILE_MAX_BASE64_BYTES } from './ops.ts'
+
+export type ConnectionOpsOptions = Partial<Pick<OpsOptions, 'hostTag' | 'hasEndpoint' | 'pushMode'>>
 
 export interface BridgeTransport {
   send(text: string): void
@@ -178,10 +198,20 @@ export interface BridgeConnectionOptions {
   readonly relay?: RelayTierFace
   readonly onPushRegistered?: () => void
   readonly onDeviceEnrolled?: () => void
+  readonly onDeviceRevoked?: (deviceId: string) => void
+  readonly ops?: ConnectionOpsOptions
+  /** Host-of-truth header lineage lookup for cold/archived subagents missing from session.list. */
+  readonly lineageOf?: (sessionId: string) => Promise<{ readonly parentSessionId?: string; readonly origin?: string } | undefined>
 }
 
 export interface ConnectionAuth {
   readonly deviceId: string
+}
+
+export function sameSessionAddress(left: SessionAddress, right: SessionAddress): boolean {
+  if (left.kind !== right.kind) return false
+  if (left.kind === 'session' && right.kind === 'session') return left.sessionId === right.sessionId
+  return left.kind === 'subagent' && right.kind === 'subagent' && left.parentSessionId === right.parentSessionId && left.childSessionId === right.childSessionId
 }
 
 export function isTurnStartDelta(delta: { readonly kind: string; readonly actor?: { readonly kind?: string } }): boolean {
@@ -254,6 +284,14 @@ function isMethodResult(value: unknown): value is RemoteBridgeMethodResult {
   if (result.ok === true) return true
   if (result.ok !== false) return false
   return typeof result.code === 'string' && result.code !== '' && typeof result.msg === 'string'
+}
+
+function hasForbiddenTokenCodepoints(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code < 32 || (code >= 127 && code <= 159)) return true
+  }
+  return false
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -522,6 +560,41 @@ type PromptAttachments = { readonly ok: true; readonly parts: readonly PromptAtt
 
 
 
+type FileReceiptParse = { readonly ok: true; readonly receiptIds: string[]; readonly imageAttachments: unknown } | CallFailure
+
+function validReceiptId(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() !== '' && value.length <= PROMPT_FILE_MAX_RECEIPT_CHARS && !/\s/.test(value) && !hasForbiddenTokenCodepoints(value)
+}
+
+function fileReceiptsOf(filesRaw: unknown, attachmentsRaw: unknown): FileReceiptParse {
+  const receiptIds: string[] = []
+  if (filesRaw !== undefined) {
+    if (!Array.isArray(filesRaw)) return refusal(CODE_INVALID_ARGS, 'session.prompt files must be an array of receipt ids')
+    for (const entry of filesRaw) {
+      const receiptId = typeof entry === 'string' ? entry : isRecord(entry) ? entry.receiptId : undefined
+      if (!validReceiptId(receiptId)) return refusal(CODE_INVALID_ARGS, 'session.prompt file receipt ids must be non-empty opaque strings')
+      receiptIds.push(receiptId)
+    }
+  }
+  let imageAttachments: unknown = attachmentsRaw
+  if (Array.isArray(attachmentsRaw)) {
+    const kept: unknown[] = []
+    for (const entry of attachmentsRaw) {
+      if (isRecord(entry) && entry.type === 'file') {
+        if (!validReceiptId(entry.receiptId)) return refusal(CODE_INVALID_ARGS, 'session.prompt file attachment requires a valid receiptId')
+        receiptIds.push(entry.receiptId)
+      } else {
+        kept.push(entry)
+      }
+    }
+    imageAttachments = kept
+  }
+  if (receiptIds.length > PROMPT_FILE_MAX_RECEIPTS) {
+    return refusal(CODE_INVALID_ARGS, `session.prompt accepts at most ${PROMPT_FILE_MAX_RECEIPTS} file receipts`)
+  }
+  return { ok: true, receiptIds, imageAttachments }
+}
+
 function promptAttachmentsOf(value: unknown): PromptAttachments {
   if (value === undefined) return { ok: true, parts: [] }
   if (!Array.isArray(value)) return refusal(CODE_INVALID_ARGS, 'session.prompt attachments must be an array')
@@ -631,15 +704,46 @@ export class BridgeConnection {
   #nonce: { readonly value: string; readonly expiresAt: number } | undefined
   #heartbeat: NodeJS.Timeout | undefined
 
+  readonly #ops: OpsService
+  readonly #terminals: TerminalService
+  readonly #deltaHolds = new Map<string, { count: number; queue: Array<{ readonly eventSeq: number | undefined; readonly payload: unknown }> }>()
+  readonly #connectedAt: number
   #liveness: NodeJS.Timeout | undefined
   #lastSendAt = 0
   #disposed = false
+  #activeRequests = 0
+  #closeAfterResponse: { readonly close: { readonly code: number; readonly reason: string }; readonly onClose: (() => void) | undefined } | undefined
+  #closeAfterResponseTimer: NodeJS.Timeout | undefined
 
   constructor(options: BridgeConnectionOptions, transport: BridgeTransport, auth?: ConnectionAuth) {
     this.#options = options
     this.#transport = transport
     this.#deviceId = auth?.deviceId
     this.#lastSendAt = options.now()
+    this.#connectedAt = options.now()
+    this.#ops = new OpsService({
+      gateway: options.gateway,
+      ownerPeer: options.ownerPeer,
+      roster: options.roster,
+      jobs: options.jobs,
+      approvals: options.approvals,
+      now: options.now,
+      log: options.log,
+      ...(options.push === undefined ? {} : { push: options.push }),
+      ...(options.ops?.hostTag === undefined ? {} : { hostTag: options.ops.hostTag }),
+      ...(options.ops?.hasEndpoint === undefined ? {} : { hasEndpoint: options.ops.hasEndpoint }),
+      ...(options.ops?.pushMode === undefined ? {} : { pushMode: options.ops.pushMode }),
+      ...(options.onDeviceRevoked === undefined ? {} : { onDeviceRevoked: options.onDeviceRevoked }),
+    })
+    this.#terminals = new TerminalService({
+      gateway: options.gateway,
+      ownerPeer: options.ownerPeer,
+      now: options.now,
+      log: options.log,
+      unfollowable: sessionId => this.#unfollowable(sessionId),
+      emit: (topic, payload) => this.#emit(topic, payload),
+      ...(options.ops?.hasEndpoint === undefined ? {} : { hasEndpoint: options.ops.hasEndpoint }),
+    })
   }
 
 
@@ -714,13 +818,29 @@ export class BridgeConnection {
       return
     }
     if (frame.t === 'pong') return
+    const holdSession = frame.m === METHOD_SESSION_SNAPSHOT && typeof frame.p.sessionId === 'string' && frame.p.sessionId !== ''
+      ? frame.p.sessionId
+      : undefined
+    if (holdSession !== undefined) {
+      const hold = this.#deltaHolds.get(holdSession) ?? { count: 0, queue: [] }
+      hold.count += 1
+      this.#deltaHolds.set(holdSession, hold)
+    }
+    let answeredLastSeq: number | undefined
+    this.#activeRequests += 1
     try {
       const answer = await this.#dispatch(frame)
-      if (answer.ok) this.#send(responseFrame(frame.id, answer.r))
-      else this.#send(errorFrame(frame.id, answer.code, answer.msg))
+      if (answer.ok) {
+        if (holdSession !== undefined && isRecord(answer.r) && typeof answer.r.lastSeq === 'number') answeredLastSeq = answer.r.lastSeq
+        this.#send(responseFrame(frame.id, answer.r))
+      } else this.#send(errorFrame(frame.id, answer.code, answer.msg))
     } catch (error) {
       this.#options.log(`${frame.m} failed unexpectedly: ${failureText(error)}`)
       this.#send(errorFrame(frame.id, CODE_INTERNAL, failureText(error)))
+    } finally {
+      this.#activeRequests -= 1
+      if (holdSession !== undefined) this.#releaseDeltaHold(holdSession, answeredLastSeq)
+      if (this.#activeRequests === 0) this.#armCloseAfterResponse()
     }
   }
 
@@ -741,6 +861,13 @@ export class BridgeConnection {
   dispose(close?: { readonly code: number; readonly reason: string }): void {
     if (this.#disposed) return
     this.#disposed = true
+    if (this.#closeAfterResponseTimer !== undefined) {
+      clearTimeout(this.#closeAfterResponseTimer)
+      this.#closeAfterResponseTimer = undefined
+    }
+    const pendingClose = this.#closeAfterResponse
+    this.#closeAfterResponse = undefined
+    pendingClose?.onClose?.()
     this.#clearLivenessDeadline()
     if (this.#heartbeat !== undefined) {
       clearInterval(this.#heartbeat)
@@ -748,10 +875,12 @@ export class BridgeConnection {
     }
     for (const subscription of this.#subscriptions.values()) subscription.controller.abort()
     this.#subscriptions.clear()
+    this.#deltaHolds.clear()
     this.#queueResumeStates.clear()
     this.#queueResumeEpochs.clear()
     this.#queueResumeCache.endpointAbsent = false
 
+    this.#terminals.dispose()
     for (const dispose of this.#jobWatches.values()) dispose()
     this.#jobWatches.clear()
     this.#jobSeen.clear()
@@ -761,6 +890,36 @@ export class BridgeConnection {
 
 
     this.#transport.close(close?.code ?? 1001, close?.reason ?? 'the bridge is going away')
+  }
+
+
+  /**
+   * Close this socket only after the answer of the request in flight has been written.
+   * A fixed timer would race the answer and could drop it, leaving the phone with a
+   * close and no reply for a write it must confirm (self-revoke).
+   */
+  closeAfterResponse(close: { readonly code: number; readonly reason: string }, onClose?: () => void): void {
+    if (this.#disposed) {
+      onClose?.()
+      return
+    }
+    this.#closeAfterResponse = { close, onClose }
+    if (this.#activeRequests === 0) this.#armCloseAfterResponse()
+  }
+
+
+  #armCloseAfterResponse(): void {
+    if (this.#closeAfterResponse === undefined || this.#closeAfterResponseTimer !== undefined) return
+    const timer = setTimeout(() => {
+      this.#closeAfterResponseTimer = undefined
+      const pending = this.#closeAfterResponse
+      this.#closeAfterResponse = undefined
+      if (pending === undefined) return
+      pending.onClose?.()
+      this.dispose(pending.close)
+    }, CLOSE_AFTER_RESPONSE_MS)
+    timer.unref?.()
+    this.#closeAfterResponseTimer = timer
   }
 
 
@@ -847,6 +1006,11 @@ export class BridgeConnection {
     }
 
 
+
+    const requiredOpsCapability = METHOD_CAPABILITY.get(frame.m)
+    if (requiredOpsCapability !== undefined && !this.declares(requiredOpsCapability)) {
+      return refusal(CODE_UNKNOWN_METHOD, `unknown method ${frame.m}`)
+    }
 
     if (SQUAD_METHODS.has(frame.m) && !this.declares(CAP_SQUADS)) {
       return refusal(CODE_UNKNOWN_METHOD, `unknown method ${frame.m}`)
@@ -937,6 +1101,50 @@ export class BridgeConnection {
       case METHOD_SESSION_UNPIN: return await this.#sessionSetWrite(METHOD_SESSION_UNPIN, 'unpinSession', frame.p)
       case METHOD_SESSION_ARCHIVE: return await this.#sessionArchive(frame.p)
       case METHOD_SESSION_UNARCHIVE: return await this.#sessionSetWrite(METHOD_SESSION_UNARCHIVE, 'unarchiveSession', frame.p)
+      case METHOD_APPROVAL_LIST:
+      case 'push.prefs':
+      case 'host.readiness':
+      case 'devices.list':
+      case 'devices.revoke':
+      case 'jobs.output':
+      case 'jobs.kill':
+      case 'schedule.deliveryLimits':
+      case 'schedule.catalog':
+      case 'schedule.create':
+      case 'schedule.list':
+      case 'schedule.view':
+      case 'schedule.history':
+      case 'schedule.run':
+      case 'schedule.deleteInactive':
+      case 'schedule.edit':
+      case 'session.queue':
+      case 'session.queue.update':
+      case 'session.queue.resume':
+      case 'search.global':
+      case 'session.fileReferences':
+      case 'session.fileStage':
+      case 'files.list':
+      case 'files.read':
+      case 'files.stat':
+      case 'files.readBytes':
+      case 'files.search':
+      case 'diagnostics.link':
+      case 'plugins.list':
+        return await this.#ops.handle(frame.m, frame.p, {
+          ...(this.#deviceId === undefined ? {} : { deviceId: this.#deviceId }),
+          unfollowable: sessionId => this.#unfollowable(sessionId),
+          connectedAt: this.#connectedAt,
+        })
+      case METHOD_TERMINAL_LIST:
+      case METHOD_TERMINAL_SHELLS:
+      case METHOD_TERMINAL_CREATE:
+      case METHOD_TERMINAL_ATTACH:
+      case METHOD_TERMINAL_INPUT:
+      case METHOD_TERMINAL_DETACH:
+      case METHOD_TERMINAL_CLOSE:
+      case METHOD_TERMINAL_RENAME:
+      case METHOD_TERMINAL_HAND_BACK:
+        return await this.#terminals.handle(frame.m, frame.p)
       default: return refusal(CODE_UNKNOWN_METHOD, `unknown method ${frame.m}`)
     }
   }
@@ -1168,6 +1376,7 @@ export class BridgeConnection {
 
 
 
+    this.#rememberRawLineage(items)
     this.#rememberLineage(sessions)
 
 
@@ -1178,6 +1387,7 @@ export class BridgeConnection {
 
 
     this.#options.liveActivity?.noteRoster(sessions)
+    this.#lineageRead = true
     return { ok: true, rows: sessions }
   }
 
@@ -1586,9 +1796,15 @@ export class BridgeConnection {
 
   async #storePageOf(sessionId: string, cut: number, before: number | undefined): Promise<{ readonly ok: true; readonly records: readonly unknown[]; readonly hasMore: boolean } | CallFailure> {
     let call = await this.#eventsCall(this.#addressOf(sessionId), cut, before)
-    if (!call.ok && call.code === CODE_SUBAGENT_ADDRESS_REQUIRED) {
-      const parent = await this.#parentOf(sessionId)
+    if (!call.ok && call.code === CODE_SUBAGENT_ADDRESS_REQUIRED && this.#addressOf(sessionId).kind === 'session') {
+      const parent = await this.#parentOf(sessionId, true)
       if (parent === undefined) return call
+      this.#lineage.set(sessionId, parent)
+      call = await this.#eventsCall(subagentAddress(parent, sessionId), cut, before)
+    } else if (!call.ok && call.code === 'subagent/unauthorized' && this.#addressOf(sessionId).kind === 'subagent') {
+      const tried = this.#addressOf(sessionId)
+      const parent = await this.#parentOf(sessionId, true)
+      if (parent === undefined || (tried.kind === 'subagent' && parent === tried.parentSessionId)) return call
       this.#lineage.set(sessionId, parent)
       call = await this.#eventsCall(subagentAddress(parent, sessionId), cut, before)
     }
@@ -1621,15 +1837,20 @@ export class BridgeConnection {
 
   async #sessionPrompt(payload: Readonly<Record<string, unknown>>): Promise<DispatchOutcome> {
     const sessionId = stringArg(payload, 'sessionId')
-    const text = stringArg(payload, 'text')
     const requestId = stringArg(payload, 'requestId')
+    const fileParts = fileReceiptsOf(payload.files, payload.attachments)
+    if (!fileParts.ok) return fileParts
+    if (fileParts.receiptIds.length > 0 && !this.declares(CAP_PROMPT_FILE)) {
+      return refusal(CODE_INVALID_ARGS, 'session.prompt file receipts require prompt.file.v1')
+    }
+    const text = payload.text === undefined && fileParts.receiptIds.length > 0 ? '' : stringArg(payload, 'text')
     if (sessionId === undefined || text === undefined || requestId === undefined) {
       return refusal(CODE_INVALID_ARGS, 'session.prompt requires sessionId, text and requestId')
     }
 
 
 
-    const attachments = promptAttachmentsOf(payload.attachments)
+    const attachments = promptAttachmentsOf(fileParts.imageAttachments)
     if (!attachments.ok) return attachments
     const receipt = `${sessionId}\u0000${requestId}`
     if (this.#receipts.has(receipt)) return { ok: true, r: { accepted: true } }
@@ -1642,13 +1863,28 @@ export class BridgeConnection {
 
     this.#ensureSubscription(sessionId)
     const timeZone = this.#options.clientTimeZone()
-    const call = await this.#unary('session', 'prompt', {
+    if (this.#lineage.has(sessionId)) {
+      return await this.#promptSubagent(sessionId, requestId, text, attachments.parts, timeZone, receipt, payload.text !== undefined, fileParts.receiptIds.length > 0)
+    }
+    // Ordinary session/prompt deduplicates requestId durably on the host (hasPromptRequest), so service-unavailable retry is idempotent.
+    let call = await this.#unary('session', 'prompt', {
       requestId,
       sessionId,
       mode: this.#options.busyEnter?.() ?? 'queue',
-      content: [{ type: 'text', text }, ...attachments.parts],
+      content: [
+        ...(payload.text === undefined && fileParts.receiptIds.length > 0 ? [] : [{ type: 'text', text }]),
+        ...attachments.parts,
+        ...fileParts.receiptIds.map(receiptId => ({ type: 'file' as const, receiptId })),
+      ],
       ...(timeZone === undefined || timeZone === '' ? {} : { clientTimeZone: timeZone }),
     })
+    // Host refuses generic session/prompt for subagent-owned sessions with session/agent-busy before admission: route once to subagents/prompt.
+    if (!call.ok && call.code === CODE_SUBAGENT_ADDRESS_REQUIRED) {
+      const parent = await this.#parentOf(sessionId, true)
+      if (parent !== undefined) {
+        return await this.#promptSubagent(sessionId, requestId, text, attachments.parts, timeZone, receipt, payload.text !== undefined, fileParts.receiptIds.length > 0)
+      }
+    }
     if (!call.ok) return call
     this.#rememberReceipt(receipt)
     return { ok: true, r: { accepted: true } }
@@ -1658,10 +1894,61 @@ export class BridgeConnection {
     const sessionId = stringArg(payload, 'sessionId')
     if (sessionId === undefined) return refusal(CODE_INVALID_ARGS, 'session.interrupt requires sessionId')
 
-
+    if (this.#lineage.has(sessionId)) return await this.#interruptSubagent(sessionId)
     const call = await this.#unary('session', 'cancel', { sessionId })
+    if (!call.ok && (call.code === CODE_SUBAGENT_ADDRESS_REQUIRED || call.code === CODE_HOST_SESSION_NOT_FOUND) && await this.#parentOf(sessionId, true) !== undefined) {
+      return await this.#interruptSubagent(sessionId)
+    }
     if (!call.ok) return call
     return { ok: true, r: { ok: true } }
+  }
+
+  async #promptSubagent(
+    sessionId: string,
+    requestId: string,
+    text: string,
+    imageParts: readonly PromptAttachment[],
+    timeZone: string | undefined,
+    receipt: string,
+    hasText: boolean,
+    hasFiles: boolean,
+  ): Promise<DispatchOutcome> {
+    if (hasFiles) return refusal(CODE_INVALID_ARGS, 'subagent prompts accept text and image parts only, not file receipts')
+    try {
+      const value: unknown = await this.#options.gateway.invoke({
+        namespace: 'subagents',
+        method: 'prompt',
+        args: wireArgs('subagents', 'prompt', {
+          requestId,
+          childSessionId: sessionId,
+          delivery: this.#options.busyEnter?.() ?? 'queue',
+          content: [...(hasText ? [{ type: 'text', text }] : []), ...imageParts],
+          ...(timeZone === undefined || timeZone === '' ? {} : { clientTimeZone: timeZone }),
+        }),
+        peer: this.#options.ownerPeer,
+      })
+      this.#rememberReceipt(receipt)
+      const messageId = isRecord(value) && typeof value.messageId === 'string' && value.messageId !== '' ? value.messageId : undefined
+      return { ok: true, r: { accepted: true, ...(messageId === undefined ? {} : { messageId }) } }
+    } catch (error) {
+      this.#options.log(`subagents/prompt failed: ${failureText(error)}`)
+      return refusal(errorCodeOf(error, CODE_INTERNAL), failureText(error))
+    }
+  }
+
+  async #interruptSubagent(sessionId: string): Promise<DispatchOutcome> {
+    try {
+      await this.#options.gateway.invoke({
+        namespace: 'subagents',
+        method: 'interruptByUser',
+        args: wireArgs('subagents', 'interruptByUser', { childSessionId: sessionId }),
+        peer: this.#options.ownerPeer,
+      })
+      return { ok: true, r: { ok: true } }
+    } catch (error) {
+      this.#options.log(`subagents/interruptByUser failed: ${failureText(error)}`)
+      return refusal(errorCodeOf(error, CODE_INTERNAL), failureText(error))
+    }
   }
 
 
@@ -1912,16 +2199,10 @@ export class BridgeConnection {
     await this.#options.modelEfforts.load()
     const named = optionalText(payload.effort)
     const effort = named ?? await this.#rememberedEffort(provider, model)
-    const call = await this.#unary('session', 'selectModel', {
-      sessionId,
-      provider,
-      model,
-      ...(effort === undefined ? {} : { reasoningEffort: effort }),
-    })
-    if (!call.ok) return call
-    const selected = isRecord(call.value) ? selectionOf(call.value.selected) : undefined
-    if (selected === undefined) return refusal(CODE_INTERNAL, 'session/selectModel returned no selected model')
-    return { ok: true, r: { ok: true, current: selected } }
+    const subagent = await this.#parentOf(sessionId) !== undefined
+    const selected = await this.#selectModelChoice(sessionId, provider, model, effort, subagent)
+    if (!selected.ok) return selected
+    return { ok: true, r: { ok: true, current: selected.selected } }
   }
 
 
@@ -1994,18 +2275,58 @@ export class BridgeConnection {
     if (!offered.includes(effort)) {
       return refusal(CODE_INVALID_ARGS, `session.setEffort: ${effort} is not a reasoning effort of ${provider}/${model}`)
     }
+    const saved = { provider, model, effort }
+    if (await this.#parentOf(sessionId) !== undefined) {
+      const selected = await this.#selectModelChoice(sessionId, provider, model, effort, true)
+      if (!selected.ok) return selected
+      await this.#options.modelEfforts.save(provider, model, effort)
+      return { ok: true, r: { ok: true, saved, current: selected.selected } }
+    }
     const folded = await this.#sessionCurrent(sessionId, catalog.value)
     if (!folded.ok) return folded
-    await this.#options.modelEfforts.save(provider, model, effort)
-    const saved = { provider, model, effort }
     if (folded.current.provider !== provider || folded.current.model !== model) {
+      await this.#options.modelEfforts.save(provider, model, effort)
       return { ok: true, r: { ok: true, saved, current: folded.current } }
     }
-    const call = await this.#unary('session', 'selectModel', { sessionId, provider, model, reasoningEffort: effort })
-    if (!call.ok) return call
-    const selected = isRecord(call.value) ? selectionOf(call.value.selected) : undefined
-    if (selected === undefined) return refusal(CODE_INTERNAL, 'session/selectModel returned no selected model')
-    return { ok: true, r: { ok: true, saved, current: selected } }
+    const selected = await this.#selectModelChoice(sessionId, provider, model, effort, false)
+    if (!selected.ok) return selected
+    await this.#options.modelEfforts.save(provider, model, effort)
+    return { ok: true, r: { ok: true, saved, current: selected.selected } }
+  }
+
+  async #selectModelChoice(
+    sessionId: string,
+    provider: string,
+    model: string,
+    effort: string | undefined,
+    subagent: boolean,
+  ): Promise<{ readonly ok: true; readonly selected: ModelSelection } | CallFailure> {
+    const request = {
+      provider,
+      model,
+      ...(effort === undefined ? {} : { reasoningEffort: effort }),
+    }
+    let value: unknown
+    if (subagent) {
+      try {
+        value = await this.#options.gateway.invoke({
+          namespace: 'subagents',
+          method: 'selectModelByUser',
+          args: wireArgs('subagents', 'selectModelByUser', { childSessionId: sessionId, ...request }),
+          peer: this.#options.ownerPeer,
+        })
+      } catch (error) {
+        this.#options.log(`subagents/selectModelByUser failed: ${failureText(error)}`)
+        return refusal(errorCodeOf(error, CODE_INTERNAL), failureText(error))
+      }
+    } else {
+      const call = await this.#unary('session', 'selectModel', { sessionId, ...request })
+      if (!call.ok) return call
+      value = call.value
+    }
+    const selected = isRecord(value) ? selectionOf(value.selected) : undefined
+    if (selected === undefined) return refusal(CODE_INTERNAL, `${subagent ? 'subagents/selectModelByUser' : 'session/selectModel'} returned no selected model`)
+    return { ok: true, selected }
   }
 
 
@@ -2474,6 +2795,10 @@ export class BridgeConnection {
 
 
   async #pushRegister(payload: Readonly<Record<string, unknown>>): Promise<DispatchOutcome> {
+    if (payload.platform !== undefined && payload.platform !== 'ios' && payload.platform !== 'android') {
+      return refusal(CODE_INVALID_ARGS, 'platform must be "android" or "ios" when present')
+    }
+    if (payload.platform === 'android') return await this.#pushRegisterAndroid(payload)
     const deviceToken = payload.deviceToken
     const environment = payload.environment
     const bundle = payload.bundle
@@ -2564,6 +2889,50 @@ export class BridgeConnection {
 
 
 
+
+  async #pushRegisterAndroid(payload: Readonly<Record<string, unknown>>): Promise<DispatchOutcome> {
+    if (!this.declares(CAP_PUSH_FCM)) {
+      return refusal(CODE_INVALID_ARGS, 'platform=android requires the push.fcm.v1 capability')
+    }
+    const deviceToken = payload.deviceToken
+    if (typeof deviceToken !== 'string' || deviceToken === '' || Buffer.byteLength(deviceToken, 'utf8') > 4_096 || /\s/.test(deviceToken) || hasForbiddenTokenCodepoints(deviceToken)) {
+      return refusal(CODE_INVALID_ARGS, 'deviceToken must be an opaque FCM token of 1 to 4096 bytes without whitespace or control characters')
+    }
+    if (payload.environment !== 'production') {
+      return refusal(CODE_INVALID_ARGS, 'environment must be "production" for platform android')
+    }
+    const bundle = payload.bundle
+    if (typeof bundle !== 'string' || bundle === '') return refusal(CODE_INVALID_ARGS, 'bundle must be a non-empty string')
+    if (payload.liveActivityTokens !== undefined) return refusal(CODE_INVALID_ARGS, 'liveActivityTokens must be absent for platform android')
+    const locale = optionalText(payload.locale)
+    const relayToken = payload.relayToken
+    if (relayToken !== undefined && (typeof relayToken !== 'string' || relayToken === '')) {
+      return refusal(CODE_INVALID_ARGS, 'relayToken must be the non-empty string the account service issued')
+    }
+    const deviceId = this.#deviceId
+    if (deviceId === undefined) return refusal(CODE_UNPAIRED, 'this connection is not paired')
+    const registration: PushRegistration = {
+      deviceToken,
+      environment: 'production',
+      bundle,
+      platform: 'android',
+      ...(locale === undefined ? {} : { locale }),
+      ...(relayToken === undefined ? {} : { relayToken }),
+      registeredAt: this.#options.now(),
+    }
+    try {
+      const stored = await this.#options.roster.registerPush(deviceId, registration)
+      if (!stored) return refusal(CODE_INTERNAL, 'this connection names no paired device')
+      try {
+        this.#options.onPushRegistered?.()
+      } catch (error) {
+        this.#options.log(`standing watchers could not be reconciled: ${failureText(error)}`)
+      }
+    } catch {
+      return refusal(CODE_INTERNAL, 'could not write the device roster')
+    }
+    return { ok: true, r: { ok: true } }
+  }
 
   async #relayGrant(payload: Readonly<Record<string, unknown>>): Promise<DispatchOutcome> {
     const relay = this.#options.relay
@@ -2719,12 +3088,17 @@ export class BridgeConnection {
   }
 
   #ensureSubscription(sessionId: string): Subscription {
+    const desired = this.#addressOf(sessionId)
     const existing = this.#subscriptions.get(sessionId)
-    if (existing !== undefined) return existing
+    if (existing !== undefined && !existing.controller.signal.aborted && sameSessionAddress(existing.address, desired)) return existing
+    if (existing !== undefined) {
+      this.#forget(existing)
+      existing.controller.abort()
+    }
     const subscription: Subscription = {
       sessionId,
       controller: new AbortController(),
-      address: this.#addressOf(sessionId),
+      address: desired,
       advanced: false,
 
 
@@ -2769,9 +3143,38 @@ export class BridgeConnection {
 
 
 
-  async #parentOf(sessionId: string): Promise<string | undefined> {
-    const known = this.#lineage.get(sessionId)
-    if (known !== undefined || this.#lineageRead) return known
+  #rememberRawLineage(items: readonly unknown[]): void {
+    for (const item of items) {
+      if (!isRecord(item) || typeof item.sessionId !== 'string' || item.sessionId === '') continue
+      // Record subagent lineage even for archived children so later open can address them as subagents.
+      if (item.origin === 'subagent' && typeof item.parentSessionId === 'string' && item.parentSessionId !== '') {
+        this.#lineage.set(item.sessionId, item.parentSessionId)
+      }
+    }
+  }
+
+  async #hostLineageOf(sessionId: string): Promise<{ readonly parentSessionId?: string; readonly origin?: string } | undefined> {
+    if (this.#options.lineageOf === undefined) return undefined
+    try {
+      return await this.#options.lineageOf(sessionId)
+    } catch (error) {
+      this.#options.log(`subagent lineage lookup for ${sessionId} failed: ${failureText(error)}`)
+      return undefined
+    }
+  }
+
+  async #parentOf(sessionId: string, forceRefresh = false): Promise<string | undefined> {
+    if (!forceRefresh) {
+      const known = this.#lineage.get(sessionId)
+      if (known !== undefined) return known
+    }
+    // Prefer host-of-truth header lookup so cold, archived or nested subagents absent from session.list still resolve.
+    const fromHost = await this.#hostLineageOf(sessionId)
+    if (fromHost?.parentSessionId !== undefined && (fromHost.origin === undefined || fromHost.origin === 'subagent')) {
+      this.#lineage.set(sessionId, fromHost.parentSessionId)
+      return fromHost.parentSessionId
+    }
+    if (!forceRefresh && this.#lineageRead) return undefined
     const roster = await this.#readRoster()
     if (roster.ok) this.#lineageRead = true
     return this.#lineage.get(sessionId)
@@ -2792,10 +3195,32 @@ export class BridgeConnection {
 
   async #unfollowable(sessionId: string): Promise<string | undefined> {
     if (this.#authorized.has(sessionId)) return undefined
-    const parent = await this.#parentOf(sessionId)
-    if (parent === undefined) return undefined
-    if (this.#authorized.has(parent)) return undefined
-    return `session ${sessionId} is a delegated child whose parent ${parent} is not a session this connection may read`
+    // Walk ancestor chain so a nested subagent is readable once any root ancestor session is authorized.
+    const seen = new Set<string>([sessionId])
+    let current = sessionId
+    for (let hops = 0; hops < 32; hops += 1) {
+      const parent = await this.#parentOf(current)
+      if (parent === undefined) {
+        return seen.size === 1 ? undefined : `session ${sessionId} is a delegated child whose parent is not a session this connection may read`
+      }
+      if (this.#authorized.has(parent)) return undefined
+      // Confirm a non-subagent root parent exists on the host (header lookup), else keep walking subagent ancestors only.
+      const header = await this.#hostLineageOf(parent)
+      if (header !== undefined) {
+        if (header.origin !== 'subagent') return undefined
+        if (seen.has(parent)) return `session ${sessionId} has cyclic subagent lineage through ${parent}`
+        seen.add(parent)
+        current = parent
+        continue
+      }
+      if (!this.#lineage.has(parent)) {
+        return `session ${sessionId} is a delegated child whose parent ${parent} is not a session this connection may read`
+      }
+      if (seen.has(parent)) return `session ${sessionId} has cyclic subagent lineage through ${parent}`
+      seen.add(parent)
+      current = parent
+    }
+    return `session ${sessionId} delegated lineage is deeper than 32 levels`
   }
 
 
@@ -2809,9 +3234,18 @@ export class BridgeConnection {
 
   async #openSubscription(subscription: Subscription): Promise<Opening> {
     let outcome = await this.#openFollow(subscription)
-    if (!outcome.ok && outcome.code === CODE_SUBAGENT_ADDRESS_REQUIRED) {
-      const parent = await this.#parentOf(subscription.sessionId)
-      if (parent !== undefined) {
+    const stillCurrent = (): boolean => !subscription.controller.signal.aborted && !this.#disposed
+    if (!outcome.ok && outcome.code === CODE_SUBAGENT_ADDRESS_REQUIRED && subscription.address.kind === 'session' && stillCurrent()) {
+      const parent = await this.#parentOf(subscription.sessionId, true)
+      if (parent !== undefined && stillCurrent()) {
+        this.#lineage.set(subscription.sessionId, parent)
+        subscription.address = subagentAddress(parent, subscription.sessionId)
+        outcome = await this.#openFollow(subscription)
+      }
+    } else if (!outcome.ok && outcome.code === 'subagent/unauthorized' && subscription.address.kind === 'subagent' && stillCurrent()) {
+      const triedParent = subscription.address.parentSessionId
+      const parent = await this.#parentOf(subscription.sessionId, true)
+      if (parent !== undefined && parent !== triedParent && stillCurrent()) {
         this.#lineage.set(subscription.sessionId, parent)
         subscription.address = subagentAddress(parent, subscription.sessionId)
         outcome = await this.#openFollow(subscription)
@@ -2877,6 +3311,8 @@ export class BridgeConnection {
       for (;;) {
         const next = await iterator.next()
         if (next.done === true) return
+        // Never emit from a retired/aborted subscription after parent-child switch or re-baseline.
+        if (subscription.controller.signal.aborted || this.#subscriptions.get(subscription.sessionId) !== subscription) return
         subscription.advanced = true
         if (isSyncFollowFrame(next.value)) continue
         const eventSeq = followEventSeq(next.value)
@@ -2885,7 +3321,7 @@ export class BridgeConnection {
         if (eventSeq !== undefined) subscription.watermark = eventSeq
         const delta = deltaOfFollowFrame(next.value, this.#toolCalls, this.#messages, memory)
         if (delta === undefined) continue
-        this.#emit(TOPIC_SESSION_DELTA, { sessionId: subscription.sessionId, ...delta })
+        this.#emitSessionDelta(subscription.sessionId, { sessionId: subscription.sessionId, ...delta }, eventSeq)
 
 
 
@@ -2918,6 +3354,29 @@ export class BridgeConnection {
 
 
 
+
+  #emitSessionDelta(sessionId: string, payload: unknown, eventSeq: number | undefined): void {
+    const hold = this.#deltaHolds.get(sessionId)
+    if (hold === undefined) {
+      this.#emit(TOPIC_SESSION_DELTA, payload)
+      return
+    }
+    hold.queue.push({ eventSeq, payload })
+    if (hold.queue.length >= 4_096) this.#releaseDeltaHold(sessionId, undefined, true)
+  }
+
+  #releaseDeltaHold(sessionId: string, baselineSeq: number | undefined, forceFlush = false): void {
+    const hold = this.#deltaHolds.get(sessionId)
+    if (hold === undefined) return
+    if (!forceFlush) hold.count -= 1
+    if (hold.count > 0) return
+    this.#deltaHolds.delete(sessionId)
+    for (const item of hold.queue) {
+      // Durable deltas already covered by the snapshot baseline are not re-sent as live increments.
+      if (baselineSeq !== undefined && item.eventSeq !== undefined && item.eventSeq <= baselineSeq) continue
+      this.#emit(TOPIC_SESSION_DELTA, item.payload)
+    }
+  }
 
   #announceTurnEnd(sessionId: string, reason: string, meta?: { turn?: number; eventSeq?: number }): void {
     const gate = this.#options.turnEndQuiet

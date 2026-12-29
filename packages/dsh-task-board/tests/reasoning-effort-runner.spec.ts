@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createTask, type TaskRecord } from '../src/core/tasks.ts'
 import type { ModelCatalogView } from '../src/core/model-catalog.ts'
-import { HostExecutionRunner } from '../src/host-runner.ts'
+import { HostExecutionRunner, ModelSelectionError, findModelSelectionError } from '../src/host-runner.ts'
 import { fixtureWorkspaces } from './workspace-fixture.ts'
 
 interface GatewayRequest {
@@ -227,15 +227,84 @@ describe('a session refusing the model selection', () => {
     expect(live.prompt).toEqual([])
   })
 
-  it('user whose model selection carries no effort keeps the best-effort launch', async () => {
-    // Given a card that pins a model and never chose an effort, with the same refusing gateway
+  it('user whose explicitly pinned model is refused without an effort still fails before prompting', async () => {
+    // Given a card that pins a model and never chose an effort, with a refusing gateway
     const live = harness(null, { rejectSelectModel: true })
 
     // When the board launches the execution
-    await live.runner.launch(card({ model: 'deepseek/deepseek-reasoner' }), { catalog })
+    const modelError = await live.runner.launch(card({ model: 'deepseek/deepseek-reasoner' }), { catalog }).then(
+      () => undefined,
+      (error: unknown) => findModelSelectionError(error),
+    )
 
-    // Then the model switch is still attempted and reported only as a warning:
+    // Then the run terminates instead of prompting on the host default model
+    expect(modelError).toBeInstanceOf(ModelSelectionError)
+    expect(modelError?.code).toBe('model-selection-failed')
+    expect(modelError?.explicitModel).toBe(true)
+    expect(modelError?.provider).toBe('deepseek')
+    expect(modelError?.model).toBe('deepseek-reasoner')
     expect(live.selectModel).toEqual([{ sessionId: 'session-new', provider: 'deepseek', model: 'deepseek-reasoner' }])
+    expect(live.prompt).toEqual([])
+  })
+
+  it('user whose bare model pin is refused without an effort fails without default fallback', async () => {
+    // Given a bare model id pin (no provider segment) and a refusing gateway
+    const live = harness(null, { rejectSelectModel: true })
+
+    // When the board launches the execution
+    const launch = live.runner.launch(card({ model: 'deepseek-reasoner' }), { catalog })
+
+    // Then the resolved catalog route failure still aborts the launch
+    await expect(launch).rejects.toThrow('deepseek/deepseek-reasoner')
+    expect(live.selectModel).toEqual([{ sessionId: 'session-new', provider: 'deepseek', model: 'deepseek-reasoner' }])
+    expect(live.prompt).toEqual([])
+  })
+
+  it('user running a card without a model pin may fall back to the session default when selectModel refuses', async () => {
+    // Given an effort-only card whose effort is unsupported on the host default model, and a refusing gateway
+    const live = harness(null, { rejectSelectModel: true })
+
+    // When the board launches the execution
+    await live.runner.launch(card({ reasoningEffort: 'high' }), { catalog })
+
+    // Then no explicit model pin was violated, so the default prompt still runs
+    expect(live.selectModel).toEqual([{ sessionId: 'session-new', provider: 'deepseek', model: 'deepseek-chat' }])
     expect(live.prompt).toHaveLength(1)
+  })
+})
+
+describe('selectModel preserves an existing session effort unless the task overrides it', () => {
+  it('user running a model-only pin on a reused session keeps its supported effort', async () => {
+    // Given a session that already selected low effort on deepseek-reasoner
+    const live = harness({ lastUsed: { provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'low' }, next: null })
+
+    // When a card pinning only the model runs on that session
+    await live.runner.launch(card({ model: 'deepseek/deepseek-reasoner' }), { reuseSessionId: 'session-old', catalog })
+
+    // Then selectModel carries the existing effort so the host does not clear it
+    expect(live.selectModel).toEqual([{ sessionId: 'session-old', provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'low' }])
+  })
+
+  it('user switching to a model that declares no session effort level never sends that level', async () => {
+    // Given a session whose current model uses high effort
+    const live = harness({ lastUsed: { provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'high' }, next: null })
+
+    // When a card pins a plain model with no effort override
+    await live.runner.launch(card({ model: 'deepseek/deepseek-chat' }), { reuseSessionId: 'session-old', catalog })
+
+    // Then only the new model is selected, never an unsupported effort
+    expect(live.selectModel).toEqual([{ sessionId: 'session-old', provider: 'deepseek', model: 'deepseek-chat' }])
+  })
+
+  it('user running with an explicit task effort override applies it over the session effort without projection reads', async () => {
+    // Given a session currently at low effort
+    const live = harness({ lastUsed: { provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'low' }, next: null })
+
+    // When a run/rerun carries the task model+effort override
+    await live.runner.launch(card({ model: 'deepseek/deepseek-reasoner', reasoningEffort: 'high' }), { reuseSessionId: 'session-old', catalog })
+
+    // Then the task override is what selectModel applies
+    expect(live.selectModel).toEqual([{ sessionId: 'session-old', provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'high' }])
+    expect(live.projections()).toBe(0)
   })
 })

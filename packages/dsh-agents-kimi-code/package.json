@@ -1,7 +1,7 @@
 {
   "name": "@linxin666/dsh-agents-kimi-code",
   "description": "Host-only cordis bundle that registers the Kimi Code CLI adapter into the dsh-agents agentsHarness service so the kimi-code adapter is selectable for harness profiles in the agents panel.",
-  "version": "0.4.41",
+  "version": "0.4.42",
   "icon": "icon.svg",
   "type": "module",
   "main": "lib/index.js",
@@ -18,7 +18,7 @@
   },
   "dsh": {
     "engines": {
-      "dsh": ">=0.4.0-rc.1"
+      "dsh": ">=0.4.0-rc.2"
     },
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -31,7 +31,7 @@
     "typecheck": "tsgo --noEmit"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh": ">=0.4.0-rc.1"
+    "@deepseek-ai/dsh": ">=0.4.0-rc.2"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.3.0",

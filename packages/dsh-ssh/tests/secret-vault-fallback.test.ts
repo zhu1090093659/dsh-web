@@ -1,7 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Entry } from '@napi-rs/keyring'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fileSecretKeyStore, KeyringSecretVault, MASTER_KEY_FALLBACK_ENV, resolveSecretKeyStore, usesFileFallback } from '../src/secret-vault.ts'
 import { memorySecretKeyStore } from './helpers/secret-vault.ts'
@@ -114,11 +113,14 @@ describe('explicit file-backed SSH master key', () => {
     const { home, masterPath } = makeHome()
     vi.stubEnv(MASTER_KEY_FALLBACK_ENV, undefined)
     vi.stubEnv('DSH_HOME', home)
-    vi.spyOn(Entry.prototype, 'getPassword').mockImplementation(() => { throw new Error('keychain offline') }) // test-standards-allow: avoid reading or changing the host's real OS keychain
+    const failingSystemStore = {
+      read: () => { throw new Error('keychain offline') },
+      write: () => { throw new Error('keychain offline') },
+    }
 
     // When the default store is resolved and read
     // Then it remains the system store and does not create a file fallback
-    expect(() => resolveSecretKeyStore().read()).toThrow('keychain offline')
+    expect(() => resolveSecretKeyStore(failingSystemStore).read()).toThrow('keychain offline')
     expect(existsSync(masterPath)).toBe(false)
     expect(existsSync(home)).toBe(false)
   })

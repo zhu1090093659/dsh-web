@@ -100,8 +100,8 @@ export function fileSecretKeyStore(path: string = join(dshHome(), MASTER_KEY_FIL
   }
 }
 
-export function resolveSecretKeyStore(): SecretKeyStore {
-  return usesFileFallback() ? fileSecretKeyStore() : systemSecretKeyStore()
+export function resolveSecretKeyStore(systemStore: SecretKeyStore = systemSecretKeyStore()): SecretKeyStore {
+  return usesFileFallback() ? fileSecretKeyStore() : systemStore
 }
 
 export function keyringFailure(action: string, error: unknown, platform: string = process.platform): Error {

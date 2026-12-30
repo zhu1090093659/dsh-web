@@ -8,6 +8,7 @@
     "outDir": "lib/types"
   },
   "include": [
-    "src/**/*.ts"
+    "src/**/*.ts",
+    "src/**/*.tsx"
   ]
 }

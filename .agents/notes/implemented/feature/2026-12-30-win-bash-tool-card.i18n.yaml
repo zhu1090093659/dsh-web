@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-30-win-bash-tool-card.md: c430dfa79a6d22fa25d2f22ab4cd2e20c37d6858
+2026-12-30-win-bash-tool-card.zh.md: 47c10efae287c9ebd9ecfcf7bd963cde0954237f

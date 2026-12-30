@@ -778,7 +778,10 @@
 }
 
 .footStripValue {
+  min-width: 0;
   margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }

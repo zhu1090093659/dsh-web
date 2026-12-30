@@ -42,8 +42,10 @@ shell 必须持久，因为 shell 是有状态的：一条命令 `cd` 过、expo
   使命令工作落到 bash，而不是落到模型本来就更熟的那个 shell。见
   [该用哪个 shell](#该用哪个-shell)。
 
-本包不注册设置分区、不注册 HTTP 路由、没有浏览器半区：宿主直接用它自己的 Config
-schema 渲染本行的配置表单。
+本包不注册设置分区、不注册 HTTP 路由，宿主直接用它自己的 Config schema 渲染本行的
+配置表单。浏览器半区只负责展示：为 `win_bash` 注册一个 keyed `tool.call.toolview`，
+复用官方 shell 工具的展开行与终端组件显示命令、运行状态、退出码与 stdout/stderr。
+它不参与命令执行、参数、持久 shell 状态、后台任务或 `replacePwsh` 的判定。
 
 ## 该用哪个 shell
 

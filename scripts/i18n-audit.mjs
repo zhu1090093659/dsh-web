@@ -65,6 +65,7 @@ const PACKAGES = [
   { pkg: 'dsh-task-board-team', files: [{ file: 'src/client/locales.ts', shape: 'zh-en' }] },
   { pkg: 'dsh-usage', files: [{ file: 'src/client/locales.ts', shape: 'zh-en' }] },
   { pkg: 'dsh-web-settings', files: [{ file: 'src/client/locales.ts', shape: 'zh-en' }] },
+  { pkg: 'dsh-win-bash', files: [{ file: 'src/client/locales.ts', shape: 'zh-en' }] },
 ]
 
 const I18N_PACKAGE = 'dsh-i18n'

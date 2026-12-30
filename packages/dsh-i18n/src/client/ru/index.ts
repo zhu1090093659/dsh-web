@@ -17,6 +17,7 @@ import { ru as taskBoardSsh } from './task-board-ssh.ts'
 import { ru as taskBoardTeam } from './task-board-team.ts'
 import { ru as usage } from './usage.ts'
 import { ru as webSettings } from './web-settings.ts'
+import { ru as winBash } from './win-bash.ts'
 
 export const ruDictionaries: Record<string, Record<string, string>> = {
   'dsh-agents': agents,
@@ -37,4 +38,5 @@ export const ruDictionaries: Record<string, Record<string, string>> = {
   'task-board-team': taskBoardTeam,
   'dsh-web-ui-usage': usage,
   'web-ui-plugins': webSettings,
+  'win-bash': winBash,
 }

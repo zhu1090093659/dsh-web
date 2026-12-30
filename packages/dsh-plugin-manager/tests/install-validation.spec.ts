@@ -50,19 +50,3 @@ describe('install route spec fencing', () => {
     expect(status()).toBe(200)
   })
 })
-
-describe('remove route id fencing', () => {
-  it('rejects a metachar id with 400', async () => {
-    const { res, status } = captureResponse()
-    await route('/api/plugin-manager/remove')(loopbackPost({ id: 'dsh-pet & echo marker' }), res)
-    expect(status()).toBe(400)
-  })
-})
-
-describe('set-enabled route id fencing', () => {
-  it('rejects a metachar id with 400', async () => {
-    const { res, status } = captureResponse()
-    await route('/api/plugin-manager/set-enabled')(loopbackPost({ id: 'memoir & echo marker', enabled: false }), res)
-    expect(status()).toBe(400)
-  })
-})

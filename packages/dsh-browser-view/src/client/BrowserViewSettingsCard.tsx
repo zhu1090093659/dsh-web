@@ -11,12 +11,14 @@ export interface BrowserViewSettings {
   realBrowserEnabled?: boolean
   cdpEndpoint?: string
   idleCloseDays?: number
+  exposeDebugTools?: boolean
 }
 
 export interface BrowserViewSettingsCardState extends CardShell {
   realBrowserEnabled: FieldState
   cdpEndpoint: FieldState
   idleCloseDays: FieldState
+  exposeDebugTools: FieldState
 }
 
 export interface BrowserViewSettingsCardFace extends CardActions {
@@ -42,6 +44,7 @@ export class BrowserViewSettingsCardController {
       booleanField('realBrowserEnabled'),
       textField('cdpEndpoint'),
       numberField('idleCloseDays', { integer: true, min: 0 }),
+      booleanField('exposeDebugTools'),
     ])
     this.store = this.form.bind(() => this.projection())
   }
@@ -52,6 +55,7 @@ export class BrowserViewSettingsCardController {
       realBrowserEnabled: this.form.field('realBrowserEnabled'),
       cdpEndpoint: this.form.field('cdpEndpoint'),
       idleCloseDays: this.form.field('idleCloseDays'),
+      exposeDebugTools: this.form.field('exposeDebugTools'),
     }
   }
 
@@ -121,6 +125,18 @@ export function BrowserViewSettingsCard(props: BrowserViewSettingsCardProps) {
         {...state.idleCloseDays}
         onEdit={(text) => { props.edit('idleCloseDays', text) }}
         onReset={() => { props.resetField('idleCloseDays') }}
+      />
+      <BooleanField
+        id="settings-browser-view-debug-tools"
+        label={t('settings.exposeDebugTools')}
+        hint={t('settings.exposeDebugToolsHint')}
+        inheritLabel={t('settings.inherit')}
+        onLabel={t('settings.on')}
+        offLabel={t('settings.off')}
+        {...shared}
+        {...state.exposeDebugTools}
+        onEdit={(text) => { props.edit('exposeDebugTools', text) }}
+        onReset={() => { props.resetField('exposeDebugTools') }}
       />
     </PluginSettingsCard>
   )

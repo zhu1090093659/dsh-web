@@ -532,17 +532,29 @@ describe('UsageFootCard collapse state', () => {
     expect(container.querySelector('[data-dsh-part="foot-card-strip"]')?.textContent).toContain('¥1.50')
   })
 
-  it('user reads the loading and error states as a quiet strip while collapsed', () => {
+  it('user reads the loading and error states on the collapsed strip', () => {
     // Given a collapsed card whose first fetch is still in flight
     document.documentElement.lang = 'zh'
     window.localStorage.setItem(FOOT_CARD_COLLAPSED_KEY, '1')
+    const loading = fakeStore({ snapshot: null, status: 'loading', error: null })
 
     // When the card renders
-    const { container } = render(<UsageFootCard {...cardProps(null)} />)
+    const { container, rerender } = render(<UsageFootCard {...cardProps(null, { store: loading.store })} />)
 
-    // Then the strip renders a neutral placeholder instead of the loading prose
-    expect(container.querySelector('[data-dsh-part="foot-card-strip"]')?.textContent).toContain('—')
+    // Then the strip carries the usage name and loading prose
+    const loadingStrip = container.querySelector('[data-dsh-part="foot-card-strip"]')?.textContent ?? ''
+    expect(loadingStrip).toContain('使用统计')
+    expect(loadingStrip).toContain('正在读取用量…')
+    expect(loadingStrip).not.toContain('—')
+
+    // When the first fetch fails before any snapshot exists
+    const failed = fakeStore({ snapshot: null, status: 'error', error: 'network unreachable' })
+    rerender(<UsageFootCard {...cardProps(null, { store: failed.store })} />)
+
+    // Then the collapsed strip keeps the concrete failure wording instead of hiding it behind a dash
+    expect(container.querySelector('[data-dsh-part="foot-card-strip"]')?.textContent).toContain('加载失败：network unreachable')
   })
+
 })
 
 

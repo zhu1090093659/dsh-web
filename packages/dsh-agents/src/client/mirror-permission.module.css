@@ -8,7 +8,7 @@
   width: 100%;
   max-width: min(100%, var(--dsh-chat-content-width, 760px));
   border: 1px solid var(--dsw-alias-state-warn-secondary, var(--dsw-alias-border-secondary));
-  border-radius: var(--dsw-radius-xl, 16px);
+  border-radius: var(--dsw-radius-xl, 14px);
   background: var(--dsw-specific-input-major, var(--dsw-alias-bg-primary));
   box-shadow: var(--dsw-shadow-lv2, none);
   padding: 14px 16px;
@@ -38,7 +38,7 @@
   justify-content: flex-end;
 }
 .optionButton {
-  border-radius: var(--dsw-radius-md, 8px);
+  border-radius: var(--dsw-radius-md, 9px);
   border: 1px solid var(--dsw-alias-border-secondary);
   background: var(--dsw-alias-bg-primary);
   color: var(--dsw-alias-label-primary);

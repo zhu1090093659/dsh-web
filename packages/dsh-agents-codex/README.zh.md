@@ -12,6 +12,7 @@
 - 解析一次性回退的 JSONL 事件流：`thread.started` 提供 `thread_id` 作为会话 ID，最后一条 item 类型为 `agent_message` 的 `item.completed` 事件作为运行文本，`turn.failed` 或 `error` 事件用 `event.message` 或 `event.error.message` 让运行失败；非 JSON 行会被忽略。
 - 一次性回退在事件流里没有 agent 消息时，以 `the Codex event stream ended without an agent message` 失败。
 - profile 的 `command`、`model`、`reasoningEffort`、`cliProfile`、`args`、`env`、`cwd`、`transport`、`sshHost`、`permissions` 与 `timeoutMs` 都由 dsh-agents 应用；适配器绝不改动 profile，并忽略 `settings`、`settingsPath`、`appDataDir`、`agent`、`sessionMode` 与 `authMethod`。
+- 与官方按需包（`@deepseek-ai/dsh-subagent-codex`）的分工：本机一次性无交互且无逐次覆写的委派可由 `dsh-agents` 桥接至官方提供方（其默认权限模式为 `never`）。本适配器继续负责持久多轮 app-server 会话、SSH 远程执行、`manual` 人工审批以及全部定制覆写字段。
 
 ## 安装
 

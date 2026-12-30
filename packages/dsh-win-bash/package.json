@@ -1,7 +1,7 @@
 {
   "name": "@linxin666/dsh-win-bash",
   "description": "Pinned private bash for Windows x64 DSH sessions: one persistent bash process per session behind the win_bash tool, carrying a digested Git for Windows MinGit payload and no PATH fallback.",
-  "version": "0.4.41",
+  "version": "0.4.43",
   "icon": "icon.svg",
   "type": "module",
   "main": "lib/index.js",
@@ -10,6 +10,10 @@
     ".": {
       "types": "./lib/types/index.d.ts",
       "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
     },
     "./src/*": "./src/*",
     "./locale/en.json": "./locale/en.json",
@@ -22,6 +26,14 @@
     },
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-slots"
+      ],
+      "platform": "web"
     }
   },
   "scripts": {
@@ -31,16 +43,29 @@
     "typecheck": "tsgo --noEmit"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh": ">=0.4.0-rc.2"
+    "@deepseek-ai/dsh": ">=0.4.0-rc.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.3.0",
     "@deepseek-ai/dsh-agent": "^0.4.0-rc.2",
+    "@deepseek-ai/dsh-client-locale": "^0.4.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-primitives": "^0.4.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-renderer": "^0.4.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-slots": "^0.4.0-rc.2",
     "@deepseek-ai/dsh-sandbox": "^0.4.0-rc.2",
     "@deepseek-ai/dsh-subprocess": "^0.4.0-rc.2",
     "@deepseek-ai/dsh-tools": "^0.4.0-rc.2",
     "@deepseek-ai/schemastery": "~3.21.0",
+    "@testing-library/dom": "^10.4.1",
+    "@testing-library/react": "^16.3.3",
     "@types/node": "^22.20.0",
+    "@types/react": "~19.3.2",
+    "@types/react-dom": "~19.3.0",
+    "jsdom": "29.1.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "tsdown": "0.22.2",
     "typescript": "~5.7.2",
     "vitest": "^4.1.8"

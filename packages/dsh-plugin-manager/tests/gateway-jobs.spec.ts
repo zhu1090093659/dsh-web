@@ -221,16 +221,6 @@ describe('CliGateway install verification (B8)', () => {
     expect(job.plugin?.id).toBe('dsh-memoir')
     expect(job.plugin?.version).toBe('0.4.3')
   })
-
-  it('a remove exit 0 with the dependency still present is an error', async () => {
-    const { facts, dir } = makeProfile({ 'dsh-memoir': {} })
-    tempDirs.push(dir)
-    const gateway = gatewayFor(facts, () => ({ code: 0 }), [])
-    const { jobId } = gateway.remove('dsh-memoir')
-    const job = await settle(gateway, jobId)
-    expect(job.phase).toBe('error')
-    expect(job.error).toContain('卸载未生效')
-  })
 })
 
 describe('CliGateway legacy aggregate migration', () => {
@@ -559,32 +549,6 @@ describe('CliGateway duplicate-mount safeguard (B9)', () => {
     expect(manifest.dependencies['left-pad']).toBe('1.0.0')
     expect(manifest.dsh.profile.bundles).toEqual([])
     expect(job.notices).toBeUndefined()
-  })
-
-  it('a remove job does not resurrect a previously stripped bundles entry', async () => {
-    const { facts, dir } = makeProfile({
-      '@linxin666/dsh-web-all': { bundle: true, patch: AGGREGATE_PATCH },
-      'dsh-better-sidebar': { bundle: true },
-      'dsh-memoir': { bundle: true },
-    }, { bundles: ['@linxin666/dsh-web-all', 'dsh-memoir'] })
-    tempDirs.push(dir)
-    const calls: string[][] = []
-    const gateway = gatewayFor(facts, (args) => {
-      if (args[0] !== 'plugin') return { code: 0 }
-      if (args[3] === 'remove') {
-        removePackage(facts.profileDir, args[4] ?? '')
-        reconcileBundles(facts.profileDir)
-      }
-      return { code: 0 }
-    }, calls)
-    const { jobId } = gateway.remove('dsh-memoir')
-    const job = await settle(gateway, jobId)
-    expect(job.phase).toBe('done')
-    const manifest = readManifest(facts.profileDir)
-    expect(manifest.dsh.profile.bundles).toEqual(['@linxin666/dsh-web-all'])
-    expect(manifest.dependencies['dsh-better-sidebar']).toBe('1.0.0')
-    expect(manifest.dependencies['dsh-memoir']).toBeUndefined()
-    expect(job.notices).toEqual([{ id: 'dsh-better-sidebar', name: 'dsh-better-sidebar', from: 'enabled', to: 'uninstalled' }])
   })
 })
 
@@ -936,30 +900,6 @@ describe('CliGateway non-zero exit the profile overrules (pnpm build-script gate
     expect(job.error).toContain('cannot resolve plugin ui-pet')
     expect(calls.filter(isDumpConfig)).toHaveLength(1)
     expect(job.warnings).toBeUndefined()
-  })
-
-  it('operator: completes a removal whose dependency is gone although pnpm exited non-zero', async () => {
-    // Given a removal pnpm fails after the dependency has left the profile
-    const { facts, dir } = makeProfile({ 'dsh-memoir': {} })
-    tempDirs.push(dir)
-    const calls: string[][] = []
-    const gateway = gatewayFor(facts, (args) => {
-      if (args[0] !== 'plugin') return { code: 0 }
-      if (args[3] === 'remove') {
-        removePackage(facts.profileDir, args[4] ?? '')
-        return ignoredBuildsExit()
-      }
-      return { code: 0 }
-    }, calls)
-
-    // When the removal runs to settlement
-    const { jobId } = gateway.remove('dsh-memoir')
-    const job = await settle(gateway, jobId)
-
-    // Then the gone dependency settles the job instead of the exit code
-    expect(job.phase).toBe('done')
-    expect(readManifest(facts.profileDir).dependencies['dsh-memoir']).toBeUndefined()
-    expect(job.warnings).toEqual([IGNORED_BUILDS_OUTPUT])
   })
 
   it('operator: completes a migration whose install step exited non-zero after landing', async () => {
@@ -1600,69 +1540,6 @@ describe('CliGateway operations on an application-owned profile', () => {
     expect(job.phase).toBe('error')
     expect(job.error).toContain('官方插件管理器安装失败')
     expect(job.error).toContain('registry unreachable')
-  })
-
-  it('operator: removes through the official in-process manager instead of the refused CLI', async () => {
-    // Given an application-owned desktop profile carrying the package
-    const { facts, dir } = makeProfile({ 'dsh-free-search': { version: '1.0.0' } })
-    tempDirs.push(dir)
-    const calls: string[][] = []
-    const gateway = nativeGatewayFor(desktopFacts(facts), () => {}, calls, () => {
-      removePackage(facts.profileDir, 'dsh-free-search')
-    })
-
-    // When the removal runs
-    const { jobId } = gateway.remove('dsh-free-search')
-    const job = await settle(gateway, jobId)
-
-    // Then the official manager performed it and the CLI was never spawned
-    expect(calls).toEqual([['remove', 'dsh-free-search']])
-    expect(job.phase).toBe('done')
-    expect(readManifest(facts.profileDir).dependencies['dsh-free-search']).toBeUndefined()
-  })
-
-  it('operator: sees a green manager removal rejected when the dependency is still there', async () => {
-    // Given the manager resolves without removing anything
-    const { facts, dir } = makeProfile({ 'dsh-free-search': { version: '1.0.0' } })
-    tempDirs.push(dir)
-    const calls: string[][] = []
-    const gateway = nativeGatewayFor(desktopFacts(facts), () => {}, calls)
-
-    // When the removal runs
-    const { jobId } = gateway.remove('dsh-free-search')
-    const job = await settle(gateway, jobId)
-
-    // Then a no-op is still a failure, exactly like the CLI path
-    expect(job.phase).toBe('error')
-    expect(job.error).toContain('卸载未生效')
-  })
-
-  it('operator: keeps the CLI as the install and removal writer on a non-desktop profile', async () => {
-    // Given an ordinary CLI-booted profile with an official manager mounted
-    const { facts, dir } = makeProfile({ 'dsh-free-search': { version: '1.0.0' } })
-    tempDirs.push(dir)
-    const nativeCalls: string[][] = []
-    const cliCalls: string[][] = []
-    const gateway = new CliGateway(facts, {} as NodeJS.ProcessEnv, {
-      spawnImpl: fakeSpawn((args) => {
-        if (args[0] === 'plugin' && args[3] === 'remove') removePackage(facts.profileDir, args[4] ?? '')
-        return { code: 0 }
-      }, cliCalls) as never,
-      findBinary: () => '/fake/dsh',
-      nativeManager: () => ({
-        installBundle: async (spec: string) => { nativeCalls.push([spec]) },
-        removeBundle: async (name: string) => { nativeCalls.push([name]) },
-      }),
-    })
-
-    // When the removal runs
-    const { jobId } = gateway.remove('dsh-free-search')
-    const job = await settle(gateway, jobId)
-
-    // Then the CLI stayed the single writer and the manager was untouched
-    expect(job.phase).toBe('done')
-    expect(nativeCalls).toEqual([])
-    expect(cliCalls[0]).toEqual(['plugin', '--profile', 'web', 'remove', 'dsh-free-search'])
   })
 })
 describe('CliGateway finished-job retention', () => {

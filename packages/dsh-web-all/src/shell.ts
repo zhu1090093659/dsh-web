@@ -263,8 +263,17 @@ export async function apply(ctx: Context, config: ShellConfigInput): Promise<voi
       recordDegraded(spec, 'shape', new Error(`module has no usable plugin shape (expected a function or { apply })`))
       return
     }
+    let mount: Context['plugin'] | undefined
     try {
-      const fiber = ctx.plugin(plugin as Parameters<Context['plugin']>[0], family)
+      const candidate = (ctx as { use?: Context['plugin'] }).use
+      if (typeof candidate === 'function') mount = candidate
+    } catch {
+      mount = undefined
+    }
+    try {
+      const fiber = mount !== undefined
+        ? mount.call(ctx, plugin as Parameters<Context['plugin']>[0], family)
+        : ctx.plugin(plugin as Parameters<Context['plugin']>[0], family)
       mounted = { spec, config: family, dispose: fiber.dispose, fiber: watchable(fiber) }
       void Promise.resolve(fiber).then(
         () => {},

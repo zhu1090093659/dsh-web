@@ -4,6 +4,7 @@ import {
   bridgeNativePluginFaces,
   getNativePluginFaces,
   installViaOfficialManager,
+  listViaOfficialManager,
   type NativePluginManagerService,
   type PluginNavigationService,
 } from '../src/client/native-plugin-faces.ts'
@@ -60,5 +61,31 @@ describe('official install through the remote face', () => {
 
     // Then the manager's own message is what the card reports
     await expect(settled).rejects.toThrow('plugin-manager: not a bundle')
+  })
+})
+
+describe('official list through the remote face', () => {
+  it('user gets installed bundles parsed from the official listBundles answer', async () => {
+    // Given an official manager returning bundles in an ok envelope
+    const listBundles = vi.fn(async () => ({
+      ok: true as const,
+      value: { bundles: [{ name: 'dsh-tui', version: '1.2.3', enabled: true }] },
+    }))
+
+    // When the store lists bundles through it
+    const rows = await listViaOfficialManager({ installBundle: vi.fn(), listBundles })
+
+    // Then one-arg empty options are sent and the row matches InstalledPluginItem
+    expect(listBundles).toHaveBeenCalledWith({})
+    expect(rows).toEqual([
+      {
+        id: 'dsh-tui',
+        name: 'dsh-tui',
+        version: '1.2.3',
+        source: { kind: 'npm', spec: 'dsh-tui' },
+        installedAt: '',
+        enabled: true,
+      },
+    ])
   })
 })

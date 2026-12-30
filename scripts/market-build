@@ -379,6 +379,7 @@ function scanPlugins() {
     if (p.version) item.version = p.version
     item.category = typeof p.category === 'string' && p.category ? p.category : 'other'
     if (typeof p.subcategory === 'string' && p.subcategory) item.subcategory = p.subcategory
+    if (p.officialOverlap && typeof p.officialOverlap === 'object') item.officialOverlap = p.officialOverlap
     plugins.push({ item })
   }
   return plugins

@@ -104,6 +104,8 @@ export const zh = {
   'predictionTiming.agents': '子 Agent 全完成',
   'predictionTiming.agentsJobs': 'Agent 与后台全完成',
   'predictionTiming.manual': '手动生成',
+  'annotation.pagedActivate': '按需加载',
+  'annotation.ptcRun': 'PTC',
 }
 
 export const en: Record<keyof typeof zh, string> = {
@@ -211,6 +213,8 @@ export const en: Record<keyof typeof zh, string> = {
   'predictionTiming.agents': 'All subagents',
   'predictionTiming.agentsJobs': 'Agents & jobs',
   'predictionTiming.manual': 'Manual',
+  'annotation.pagedActivate': 'On-demand',
+  'annotation.ptcRun': 'PTC',
 }
 
 export type LiangShenKey = keyof typeof zh

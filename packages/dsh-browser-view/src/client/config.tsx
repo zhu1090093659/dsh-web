@@ -14,11 +14,13 @@ interface BrowserConfigValues {
   realBrowserEnabled?: unknown
   cdpEndpoint?: unknown
   idleCloseDays?: unknown
+  exposeDebugTools?: unknown
 }
 
 export function BrowserViewConfig({ t, view, form }: PropsLocale<'browser-view'> & PluginConfigViewProps) {
   const values = form?.state.value as BrowserConfigValues | undefined
   const enabled = values?.realBrowserEnabled === true
+  const exposeDebugTools = values?.exposeDebugTools !== false
   const endpoint = typeof values?.cdpEndpoint === 'string' && values.cdpEndpoint.length > 0
     ? values.cdpEndpoint
     : 'http://127.0.0.1:9222'
@@ -115,6 +117,21 @@ export function BrowserViewConfig({ t, view, form }: PropsLocale<'browser-view'>
             }
           }}
         />
+      </div>
+      <div className={css.labelWithHelp}>
+        <label className={css.switchRow}>
+          <input
+            type="checkbox"
+            role="switch"
+            checked={exposeDebugTools}
+            disabled={disabled}
+            onChange={(event) => {
+              void mutate([{ op: 'set', path: ['exposeDebugTools'], value: event.currentTarget.checked }])
+            }}
+          />
+          <span>{t('config.exposeDebugTools')}</span>
+        </label>
+        <HelpHint content={t('config.exposeDebugTools.hint')} label={`? ${t('config.exposeDebugTools')}`} />
       </div>
       {failed && <p className={css.error} role="alert">{t('config.failed')}</p>}
     </section>

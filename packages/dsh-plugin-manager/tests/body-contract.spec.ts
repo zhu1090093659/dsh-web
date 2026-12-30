@@ -56,8 +56,6 @@ const invalidPayloads: Array<[string, Buffer]> = [
 const cases: Array<[string, string]> = [
   ['/api/plugin-manager/install', 'plugin-manager: install needs a spec'],
   ['/api/plugin-manager/update', 'plugin-manager: update needs an id'],
-  ['/api/plugin-manager/remove', 'plugin-manager: remove needs an id'],
-  ['/api/plugin-manager/set-enabled', 'plugin-manager: set-enabled needs an id and a boolean enabled'],
 ]
 
 describe('gateway body failure contract', () => {

@@ -49,8 +49,8 @@ function emptyRosterGateway(): TypertGateway {
   } as unknown as TypertGateway
 }
 
-function inactiveContextError(): Error {
-  return Object.assign(new Error('cannot create effect on inactive context'), { code: 'INACTIVE_EFFECT' })
+function inactiveContextError(code = 'INACTIVE_EFFECT'): Error {
+  return Object.assign(new Error('cannot create effect on inactive context'), { code })
 }
 
 interface Report {

@@ -41,6 +41,7 @@ export const ru: Record<string, string> = {
   'board.projectAll': 'Все проекты',
   'board.projectCreate': 'Создать проект',
   'board.projectCreateFailed': 'Не удалось создать проект: {error}',
+  'board.projectConfirmInstallDir': 'Папка «{path}» похожа на каталог установки. Всё равно добавить её как проект?',
   'board.projectNew': 'Новый проект…',
   'board.projectNewPath': 'Каталог проекта (абсолютный путь на хосте)',
   'board.projectNewPathPlaceholder': 'например C:\\work\\my-project или /home/me/project',

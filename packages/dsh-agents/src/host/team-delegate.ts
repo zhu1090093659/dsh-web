@@ -17,6 +17,7 @@ export interface DelegateRequest {
   readonly prompt: string
   readonly description?: string
   readonly name?: string
+  readonly executionMode?: 'session' | 'one-shot'
 }
 
 export interface DelegateStartResult {

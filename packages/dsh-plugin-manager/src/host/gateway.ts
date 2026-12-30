@@ -16,7 +16,6 @@ import { createOutputCapture, type OutputCapture } from './console-output.ts'
 
 const ADD_TIMEOUT_MS = 6 * 60_000
 const REMOVE_TIMEOUT_MS = 2 * 60_000
-const DETECT_CHANNELS_TIMEOUT_MS = 30_000
 const MAX_OUTPUT_BYTES = 32_000
 const MAX_DUMP_CONFIG_BYTES = 512_000
 const MAX_FINISHED_JOBS = 100
@@ -57,7 +56,7 @@ export type GatewayUpdateEntry =
 
 export interface GatewayJob {
   id: string
-  action: 'install' | 'update' | 'update-all' | 'migrate' | 'remove'
+  action: 'install' | 'update' | 'update-all' | 'migrate'
   spec: string
   targetId?: string
   targetVersion?: string
@@ -386,9 +385,6 @@ export function spawnDsh(binary: string, args: string[], env: NodeJS.ProcessEnv)
   }))
 }
 
-// Require a real id row; a substring probe false-positives on unrelated entries.
-const OFFICIAL_INSTALLER_PATTERN = /^\s*-?\s*id:\s*['"]?plugin-(?:installer|control)['"]?\s*$/m
-
 export function composedEntryIdsOf(dump: string): Set<string> | undefined {
   const ids = new Set<string>()
   for (const rawLine of dump.split('\n')) {
@@ -419,22 +415,6 @@ function collectDumpGroupChildIds(dump: string, ids: Set<string>): void {
       collectGroupEntryIds(entry.get('config', true), ids)
     }
   }
-}
-
-// Detect official channels from the composed boot dump because runtime registration is not visible to the browser.
-export async function detectOfficialChannels(
-  binary: string,
-  profileName: string,
-  env: NodeJS.ProcessEnv = process.env,
-  spawnImpl: typeof spawnDsh = spawnDsh,
-): Promise<boolean> {
-  const output = createOutputCapture(MAX_DUMP_CONFIG_BYTES)
-  const child = spawnImpl(binary, ['--profile', profileName, '--dump-config'], env)
-  child.stdout?.on('data', (chunk: Buffer) => { capture(chunk, output) })
-  child.stderr?.on('data', (chunk: Buffer) => { capture(chunk, output) })
-  const code = await awaitCliExit(child, output, DETECT_CHANNELS_TIMEOUT_MS)
-  if (code !== 0) return false
-  return OFFICIAL_INSTALLER_PATTERN.test(output.read())
 }
 
 // The official in-process manager is an optional host service observed by contract, not imported.
@@ -1125,64 +1105,6 @@ export class CliGateway {
     this.retainFinished(job.id)
   }
 
-  remove(id: string): { jobId: string } {
-    const job: GatewayJob = { id: `job-${++this.counter}`, action: 'remove', spec: id, phase: 'running' }
-    this.jobs.set(job.id, job)
-    const unsafe = unsafeSpecReason(id)
-    if (unsafe !== undefined) {
-      job.phase = 'error'
-      job.error = unsafe
-      this.retainFinished(job.id)
-      return { jobId: job.id }
-    }
-    const native = this.nativeManager()
-    if (native !== undefined) {
-      this.enqueueNativeRemove(job, native)
-      return { jobId: job.id }
-    }
-    this.enqueue(() => this.run(job, ['plugin', '--profile', this.facts.profileName, 'remove', id], REMOVE_TIMEOUT_MS))
-    return { jobId: job.id }
-  }
-
-  private enqueueNativeRemove(job: GatewayJob, native: NativePluginManager): void {
-    this.enqueue(async () => {
-      try {
-        await this.runNativeRemove(job, native)
-      } catch (error) {
-        job.phase = 'error'
-        job.error = `plugin-manager: 官方插件管理器卸载失败：${error instanceof Error ? error.message : String(error)}`
-      }
-      this.retainFinished(job.id)
-    })
-  }
-
-  // Native removal resolves on refusal, so inspect the verdict and verify the dependency disappeared.
-  private async runNativeRemove(job: GatewayJob, native: NativePluginManager): Promise<void> {
-    const before = await this.capture()
-    const verdict = await native.removeBundle(job.spec)
-    const refusal = nativeManagerFailure(verdict)
-    if (refusal !== undefined) {
-      job.phase = 'error'
-      job.error = `plugin-manager: 官方插件管理器卸载失败：${refusal}`
-      return
-    }
-    const after = await this.capture()
-    const name = before.dependencies.find(candidate => !after.dependencies.includes(candidate))
-    if (name === undefined) {
-      job.phase = 'error'
-      job.error = 'plugin-manager: 官方插件管理器报告成功，但依赖仍在 profile 中（卸载未生效）'
-      return
-    }
-    job.plugin = await this.rowFor('remove', job.spec, before, after)
-    job.conflicts = significantChanges(diffLayer(before.layer, after.layer)).map(change => ({
-      id: change.id,
-      name: change.id,
-      from: change.from,
-      to: change.to,
-    }))
-    job.phase = 'done'
-  }
-
   status(jobId: string): GatewayJob | undefined {
     const job = this.jobs.get(jobId)
     if (job === undefined) return undefined
@@ -1238,16 +1160,11 @@ export class CliGateway {
     return { layer: { rows, bundles }, bundles, patchText, dependencies }
   }
 
-  private async rowFor(action: 'install' | 'remove', spec: string, before: CapturedState, after: CapturedState): Promise<InstalledPluginItem | undefined> {
-    let targetName: string | undefined
-    if (action === 'install') {
-      targetName = after.dependencies.find(name => !before.dependencies.includes(name))
-    } else {
-      targetName = before.dependencies.find(name => !after.dependencies.includes(name)) ?? spec
-    }
+  private async rowFor(spec: string, before: CapturedState, after: CapturedState): Promise<InstalledPluginItem | undefined> {
+    const targetName = after.dependencies.find(name => !before.dependencies.includes(name))
     if (targetName === undefined) return undefined
     const specValue = await readProfileManifest(this.facts.packageJsonPath)
-      .then(manifest => manifest.dependencies[targetName as string] ?? spec)
+      .then(manifest => manifest.dependencies[targetName] ?? spec)
       .catch(() => spec)
     return buildPluginRow(this.facts, targetName, specValue, after.layer.rows)
   }
@@ -1349,14 +1266,6 @@ export class CliGateway {
       if (job.phase === 'error') return
       // The composed target profile decides which override ids still exist after an update; skip truncated dumps.
       if (boot !== undefined && !boot.trimmed && await this.pruneOrphanOverrides(job, boot.dump) === undefined) return
-    } else {
-      // A removal is done only when the dependency disappeared from the profile.
-      const removed = before.dependencies.find(candidate => !after.dependencies.includes(candidate))
-      if (removed === undefined) {
-        job.phase = 'error'
-        job.error = tolerated?.output ?? 'plugin-manager: dsh plugin remove 报告成功，但依赖仍在 profile 中（卸载未生效）'
-        return
-      }
     }
     job.conflicts = conflicts.map(change => ({
       id: change.id,
@@ -1364,8 +1273,8 @@ export class CliGateway {
       from: change.from,
       to: change.to,
     }))
-    if (job.action === 'install' || job.action === 'remove') {
-      job.plugin = await this.rowFor(job.action, job.spec, before, after)
+    if (job.action === 'install') {
+      job.plugin = await this.rowFor(job.spec, before, after)
     }
     if (tolerated !== undefined) this.recordToleratedExit(job, tolerated)
     job.phase = 'done'

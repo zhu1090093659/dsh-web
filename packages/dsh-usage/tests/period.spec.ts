@@ -412,12 +412,15 @@ describe('client overview window loading and async refresh', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input)
       urls.push(url)
+      if (url === 'api/dsh-usage/overview') return jsonResponse(clientOverview())
       requestSignal = init?.signal ?? undefined
       return jsonResponse(snapshot)
     }))
     const mounted = mountClientFace()
     const controller = new AbortController()
     try {
+      await vi.waitFor(() => { expect(mounted.face.store.getSnapshot().status).toBe('ready') })
+      urls.length = 0
       // When loadWindow is called with an AbortSignal
       const result = await mounted.face.loadWindow({ from: '2026-08-27', to: '2026-08-29' }, controller.signal)
       controller.abort()
@@ -537,11 +540,14 @@ describe('client overview window loading and async refresh', () => {
     const urls: string[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
       const url = String(input)
+      if (url === 'api/dsh-usage/overview') return jsonResponse(clientOverview())
       urls.push(url)
       return gate
     }))
     const mounted = mountClientFace()
     try {
+      await vi.waitFor(() => { expect(mounted.face.store.getSnapshot().status).toBe('ready') })
+      urls.length = 0
       // When refreshAsync is called twice before the request settles
       const first = mounted.face.refreshAsync()
       const second = mounted.face.refreshAsync()

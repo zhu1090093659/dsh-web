@@ -261,7 +261,13 @@ export function UsageFootCard(props: UsageFootCardProps): ReactNode {
         {updateNotice}
         <button type="button" className={styles.footMain} data-dsh-part="foot-card-main" aria-label={t('usage.foot.open')} title={t('usage.foot.open')} onClick={onOpen}>
           {collapsed
-            ? <span className={styles.footStrip} data-dsh-part="foot-card-strip"><GaugeIcon /><span className={styles.footStripValue}>—</span></span>
+            ? (
+              <span className={styles.footStrip} data-dsh-part="foot-card-strip">
+                <GaugeIcon />
+                <span className={styles.footStripProvider}>{t('usage.title')}</span>
+                <span className={styles.footStripValue} title={quiet}>{quiet}</span>
+              </span>
+            )
             : (
               <>
                 <span className={styles.footHead}>

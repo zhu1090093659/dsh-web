@@ -166,6 +166,9 @@ export function apply(ctx: ClientContext): void {
     })
   }
 
+  // Prime the shared store once at activation: the card's visibility observer must not gate the dashboard's first read.
+  poll()
+
   let refreshInFlight: Promise<void> | undefined
   const refreshAsync = (): Promise<void> => {
     if (refreshInFlight !== undefined) return refreshInFlight

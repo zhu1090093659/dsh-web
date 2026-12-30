@@ -365,8 +365,8 @@ describe('LeverController snapshot cost', () => {
     }
   })
 
-  it('user sees a blank session keep resolving its restore target from the chip and the storage', async () => {
-    // Given a blank session that reports no preset of its own, so nothing was
+  it('user sees a blank session resolve its restore target from storage without scraping the DOM', async () => {
+    // Given a blank session that reports no preset of its own
     const probes = installProbes()
     try {
       const fake = fakeCtx()
@@ -377,9 +377,9 @@ describe('LeverController snapshot cost', () => {
       await Promise.resolve()
       // When the lever recomputes its snapshot
       controller.refresh()
-      // Then both lookups ran and the lever reports the session as switchable
+      // Then storage is checked without DOM scraping and the lever reports the session as switchable
       const counts = probes.counts()
-      expect(counts.dom).toBeGreaterThan(0)
+      expect(counts.dom).toBe(0)
       expect(counts.storage).toBeGreaterThan(0)
       expect(controller.snapshot().getSnapshot().state).toBe('off')
     } finally {

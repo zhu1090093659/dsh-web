@@ -408,6 +408,7 @@ const OPTIONAL_ORCHESTRATION_PACKAGES = new Set([
   '@deepseek-ai/dsh-workflow-ptc',
   '@deepseek-ai/dsh-tool-workflow',
   '@deepseek-ai/dsh-tool-ralph',
+  '@deepseek-ai/dsh-tool-cua',
 ])
 
 /** Keep optional orchestration on hosts that provide it and omit it after upstream removal. */
@@ -461,6 +462,7 @@ function overrideTargets(overrides: PresetOverrides): OverrideTarget[] {
     ['working-context', { ...pagedPatch(), ...idlePatch() }],
     ['minimal-prompt', { ...overrides.dispatcher === undefined ? {} : { dispatcher: overrides.dispatcher } }],
     ['dispatch-guard', { ...overrides.planApprovalGate === undefined ? {} : { planApprovalGate: overrides.planApprovalGate } }],
+    ['tool-cua', overrides.presentation === undefined ? {} : { exposedTool: overrides.presentation === 'ptc' ? 'cua' : 'cua_run_code' }],
   ]
 }
 

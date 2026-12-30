@@ -252,10 +252,6 @@ html[data-platform="darwin"] body > :is(
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  :where(html:not([data-windows-titlebar])) [data-dsh-frame] textarea[data-phase] {
-    min-width: 0;
-    font-size: 16px;
-  }
   :where(html:not([data-windows-titlebar])) [data-dsh-part="summon-button"] {
     right: max(12px, env(safe-area-inset-right));
     bottom: max(12px, env(safe-area-inset-bottom));
@@ -266,6 +262,7 @@ html[data-platform="darwin"] body > :is(
     min-height: 44px;
     padding: 0 !important;
     border-radius: 50% !important;
+    corner-shape: round;
     font-size: 0 !important;
   }
   :where(html:not([data-windows-titlebar])) [data-dsh-part="summon-button"]::before {
@@ -285,63 +282,6 @@ html[data-platform="darwin"] body > :is(
   }
   :where(html:not([data-windows-titlebar])) [data-dsh-frame] [data-dsh-responsive-part="menu"] {
     max-width: min(92vw, 360px);
-  }
-}
-/* Same eligibility guards as the drawer block above (#2054): strictly below
-   768px, and never under the Windows desktop titlebar. */
-@media (max-width: 767.98px) {
-  :where(html:not([data-windows-titlebar])) [data-dsh-frame] [data-dsh-responsive-part="conversation-header"] {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-rows: minmax(32px, auto) minmax(44px, auto);
-    column-gap: 8px;
-    padding: 8px 8px 0 60px !important;
-  }
-  :where(html:not([data-windows-titlebar])) [data-dsh-frame] [data-dsh-responsive-part="session-title-row"] {
-    display: contents;
-  }
-  :where(html:not([data-windows-titlebar])) [data-dsh-frame] [data-dsh-responsive-part="session-title-cluster"] {
-    box-sizing: border-box;
-    grid-column: 1 / -1;
-    grid-row: 1;
-    min-width: 0;
-    padding-inline-end: 44px;
-    overflow: hidden;
-  }
-  :where(html:not([data-windows-titlebar])) [data-dsh-frame] [data-dsh-responsive-part="session-tablist"] {
-    grid-column: 1;
-    grid-row: 2;
-    min-width: 0;
-    margin-top: 0;
-    padding-left: 0;
-    gap: 16px;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  :where(html:not([data-windows-titlebar])) [data-dsh-frame] [data-dsh-responsive-part="session-tablist"]::-webkit-scrollbar {
-    display: none;
-  }
-  :where(html:not([data-windows-titlebar])) [data-dsh-frame] [data-dsh-responsive-part="session-tablist"] > [role="tab"] {
-    min-height: 44px;
-    flex: none;
-  }
-  :where(html:not([data-windows-titlebar])) [data-dsh-frame] [data-dsh-responsive-part="session-utilities"] {
-    grid-column: 2;
-    grid-row: 2;
-    z-index: 2;
-    max-width: 42vw;
-    min-height: 44px;
-    margin-left: 0;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  :where(html:not([data-windows-titlebar])) [data-dsh-frame] [data-dsh-responsive-part="session-utilities"]::-webkit-scrollbar {
-    display: none;
-  }
-  :where(html:not([data-windows-titlebar])) [data-dsh-frame] [data-dsh-responsive-part="session-utilities"] :is(button, [role="button"]) {
-    min-width: 44px;
-    min-height: 44px;
-    flex: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -383,26 +323,6 @@ function stampSemanticParts(frame: Element): boolean {
   frame.querySelectorAll<HTMLElement>('pre').forEach(element => mark(element, 'code'))
   frame.querySelectorAll<HTMLElement>('[role="menu"], [data-subagent-menu]').forEach(element => mark(element, 'menu'))
   frame.querySelectorAll<HTMLElement>('[role="treeitem"]:not([data-dsh-part])').forEach(element => mark(element, 'sidebar-entry'))
-  const conversation = frame.querySelector<HTMLElement>('[data-pane="conversation"]')
-  const headerSlot = conversation?.querySelector<HTMLElement>('[data-slot="conversation.session.header"]')
-  const slottedHeader = headerSlot?.querySelector<HTMLElement>(':scope > header') ?? null
-  const scrollport = conversation?.querySelector<HTMLElement>('[data-conversation-scroll]') ?? null
-  const siblingHeader = scrollport?.previousElementSibling ?? null
-  const conversationHeader = slottedHeader
-    ?? (siblingHeader?.tagName === 'HEADER' && siblingHeader.parentElement === scrollport?.parentElement ? siblingHeader : null)
-  if (conversationHeader !== null) {
-    mark(conversationHeader, 'conversation-header')
-    const titleRow = conversationHeader.firstElementChild
-    if (titleRow !== null && titleRow.getAttribute('role') !== 'tablist') {
-      mark(titleRow, 'session-title-row')
-      const titleCluster = titleRow.firstElementChild
-      const utilities = titleCluster?.nextElementSibling
-      if (titleCluster !== null && titleCluster !== undefined) mark(titleCluster, 'session-title-cluster')
-      if (utilities !== null && utilities !== undefined) mark(utilities, 'session-utilities')
-    }
-    const tablist = conversationHeader.querySelector<HTMLElement>(':scope > [role="tablist"]')
-    if (tablist !== null) mark(tablist, 'session-tablist')
-  }
   const sidebar = frame.querySelector<HTMLElement>('[data-pane="sidebar"]')
   const sidebarSlot = sidebar?.querySelector<HTMLElement>(':scope > [data-slot="sidebar"]')
   const logoRow = sidebarSlot?.firstElementChild?.firstElementChild

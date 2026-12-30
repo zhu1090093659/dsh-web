@@ -181,7 +181,7 @@ describe('aggregate responsive compat contract', () => {
     expect(RESPONSIVE_CSS).toContain('[data-pane="sidebar"]')
     expect(RESPONSIVE_CSS).toContain('[data-pane="conversation"]')
     expect(RESPONSIVE_CSS).toContain('@media (max-width: 767.98px)')
-    expect(RESPONSIVE_CSS.match(/@media \(max-width: 767\.98px\)/g)).toHaveLength(2)
+    expect(RESPONSIVE_CSS.match(/@media \(max-width: 767\.98px\)/g)).toHaveLength(1)
     expect(RESPONSIVE_CSS).not.toContain('@media (max-width: 768px)')
     expect(RESPONSIVE_CSS).not.toContain('@media (max-width: 480px)')
     expect(RESPONSIVE_CSS).toContain('100dvh')
@@ -196,18 +196,15 @@ describe('aggregate responsive compat contract', () => {
     expect(rule).toContain('pointer-events: auto')
   })
 
-  it('stamps the session header from its stable slot wrapper', () => {
+  it('does not attach dead pre-0.4 mobile header shims onto modern conversation headers', () => {
     document.body.innerHTML = `
       <main class="shell_frame">
         <aside class="hash_sidebarCol"><div data-slot="sidebar"><div><div><button>toggle</button></div></div></div></aside>
         <section class="hash_centerCol">
           <div data-slot="conversation.session">
-            <div data-slot="conversation.session.header">
-              <header>
-                <div><div><nav aria-label="Hierarchy"><button>Session title</button></nav><div></div></div><div><button aria-label="Session utility"></button></div></div>
-                <div role="tablist"><button role="tab">Chat</button><button role="tab">Files</button></div>
-              </header>
-            </div>
+            <header>
+              <div data-slot="conversation.session.header"><div><nav aria-label="Hierarchy"><button>Session title</button></nav></div></div>
+            </header>
             <div data-conversation-scroll></div>
           </div>
         </section>
@@ -216,32 +213,12 @@ describe('aggregate responsive compat contract', () => {
     let cleanup: (() => void) | undefined
     apply({ effect: (effect: () => (() => void) | void) => { cleanup = effect() ?? undefined } } as never)
     const conversation = document.querySelector('[data-pane="conversation"]')
-    expect(conversation?.querySelector('[data-dsh-responsive-part="conversation-header"]')).not.toBeNull()
-    expect(conversation?.querySelector('[data-dsh-responsive-part="session-title-row"]')).not.toBeNull()
-    expect(conversation?.querySelector('[data-dsh-responsive-part="session-title-cluster"] nav')?.textContent).toBe('Session title')
-    expect(conversation?.querySelector('[data-dsh-responsive-part="session-utilities"] button')?.getAttribute('aria-label')).toBe('Session utility')
-    expect(conversation?.querySelector('[data-dsh-responsive-part="session-tablist"]')?.getAttribute('role')).toBe('tablist')
+    expect(conversation?.querySelector('[data-dsh-responsive-part="conversation-header"]')).toBeNull()
+    expect(conversation?.querySelector('[data-dsh-responsive-part="session-title-row"]')).toBeNull()
+    expect(RESPONSIVE_CSS).not.toContain('session-title-row')
+    expect(RESPONSIVE_CSS).not.toContain('textarea[data-phase]')
+    expect(RESPONSIVE_CSS).toContain('corner-shape: round')
     cleanup?.()
-  })
-
-  it('allocates disjoint mobile rows and reserves the collapsed rail at 360px', () => {
-    expect(RESPONSIVE_CSS).toContain('padding: 8px 8px 0 60px !important')
-    expect(RESPONSIVE_CSS).toMatch(/\[data-dsh-responsive-part="session-title-row"\]\s*\{\s*display:\s*contents;/)
-    expect(RESPONSIVE_CSS).toMatch(/\[data-dsh-responsive-part="session-title-cluster"\]\s*\{[^}]*box-sizing:\s*border-box;[^}]*padding-inline-end:\s*44px;/s)
-    expect(RESPONSIVE_CSS).toMatch(/\[data-dsh-responsive-part="session-tablist"\]\s*\{[^}]*grid-column:\s*1;[^}]*grid-row:\s*2;/s)
-    expect(RESPONSIVE_CSS).toMatch(/\[data-dsh-responsive-part="session-utilities"\]\s*\{[^}]*grid-column:\s*2;[^}]*grid-row:\s*2;/s)
-    expect(RESPONSIVE_CSS).toContain('max-width: 42vw')
-
-    const viewportWidth = 360
-    const collapsedRailEnd = 52
-    const headerContentStart = 60
-    const headerContentEnd = viewportWidth - 8
-    const gridGap = 8
-    const utilitiesMaxWidth = viewportWidth * 0.42
-    const utilitiesStart = headerContentEnd - utilitiesMaxWidth
-    const tabsEnd = utilitiesStart - gridGap
-    expect(headerContentStart).toBeGreaterThan(collapsedRailEnd)
-    expect(tabsEnd).toBeLessThan(utilitiesStart)
   })
 
   it('keeps the collapsed rail toggle reachable and cleans up on dispose', () => {
@@ -513,7 +490,7 @@ describe('aggregate responsive compat contract', () => {
     const blocks = mobileBlocks(RESPONSIVE_CSS)
     // When the boundary query and the desktop-titlebar guard are read
     // Then both blocks exist and use the strict sub-768 query, never the inclusive one
-    expect(blocks).toHaveLength(2)
+    expect(blocks).toHaveLength(1)
     expect(RESPONSIVE_CSS).not.toContain('@media (max-width: 768px)')
     for (const block of blocks) {
       const selectors = block.split('}').map(chunk => chunk.split('{')[0]?.trim() ?? '').filter(sel => sel.length > 0)

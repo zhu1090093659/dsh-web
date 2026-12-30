@@ -540,8 +540,8 @@ function harnessFace(profiles: HarnessProfile[]): HarnessHostFace {
 }
 
 describe('squad designer session', () => {
-  it('operator gets a named standard chat session with the guided prompt queued and no run recorded', async () => {
-    // Given a gateway that offers the standard preset and records each session operation
+  it('operator gets a named chat session using the host default preset with the guided prompt queued and no run recorded', async () => {
+    // Given a gateway that offers the default preset and records each session operation
     const listPresets = vi.fn(async () => [{ id: 'standard' }, { id: 'chat' }])
     const createSession = vi.fn(async () => ({ sessionId: 'designer-chat-7' }))
     const renameSession = vi.fn(async () => undefined)
@@ -549,9 +549,9 @@ describe('squad designer session', () => {
     const live = harness({ gateway: gateway({ listPresets, createSession, renameSession, prompt }) })
     // When the host opens a designer conversation with a bounded guided prompt
     const opened = await live.host.openSquadDesigner({ title: 'Squad design assistant', prompt: 'Guide me through designing a squad.' })
-    // Then a normal standard chat exists with that title and opening message, and no squad run was started
+    // Then a normal chat exists under the host default preset with that title and opening message, and no squad run was started
     expect(opened).toEqual({ sessionId: 'designer-chat-7' })
-    expect(createSession).toHaveBeenCalledWith({ agentPreset: 'standard' })
+    expect(createSession).toHaveBeenCalledWith({})
     expect(renameSession).toHaveBeenCalledWith('designer-chat-7', 'Squad design assistant')
     expect(prompt).toHaveBeenCalledWith({ sessionId: 'designer-chat-7', text: 'Guide me through designing a squad.' })
     expect((await live.host.stateView()).teams).toEqual([])

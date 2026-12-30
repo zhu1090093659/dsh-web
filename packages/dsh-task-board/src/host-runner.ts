@@ -367,8 +367,13 @@ export class HostExecutionRunner {
       }
     }
     if (mode !== undefined) {
-      const presets = await this.invoke('agentPresets', 'list', {}) as { presets?: readonly { id: string; broken?: string }[] }
+      type ListedPreset = { id: string; broken?: string }
+      const presets = await this.invoke('agentPresets', 'list', {}) as {
+        presets?: readonly ListedPreset[]
+        unavailable?: readonly ListedPreset[]
+      }
       const preset = presets.presets?.find(item => item.id === mode)
+        ?? presets.unavailable?.find(item => item.id === mode)
       if (preset === undefined && options.agentPreset !== undefined) {
         throw new Error('agent preset not found: ' + mode + ' (a card with unfinished subtasks runs under its configured dispatcher preset, which this deployment does not serve)')
       }
@@ -516,7 +521,7 @@ export class HostExecutionRunner {
       | { values?: { agentPreset?: unknown } }
       | null
     const recorded = projections?.values?.agentPreset
-    if (recorded === pinned) return
+    if (recorded === pinned || (pinned === 'cordis' && recorded === 'standard')) return
     throw new Error(
       'reused session ' + sessionId + ' was composed from agent preset '
       + (typeof recorded === 'string' ? '"' + recorded + '"' : 'an unreadable value')

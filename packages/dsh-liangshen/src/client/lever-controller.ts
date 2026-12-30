@@ -35,7 +35,10 @@ export interface LeverSnapshot {
 export interface AgentPresetRemote {
   list(): Promise<RemoteResult<AgentPresetRoster>>
   select(sessionId: string, agentPreset: string): Promise<RemoteResult<string>>
+  composed?(sessionId: string): Promise<RemoteResult<string | null>>
 }
+
+type RosterRow = AgentPresetRoster['presets'][number] & { readonly nameKey?: string }
 
 export interface LeverFace {
   store: SnapshotStore<LeverSnapshot>
@@ -62,7 +65,9 @@ export class LeverController {
 
   private readonly remote: AgentPresetRemote | undefined
 
-  private rows: AgentPresetRoster['presets'] = []
+  private rows: readonly RosterRow[] = []
+
+  private unavailableRows: readonly RosterRow[] = []
 
   private previous: string | undefined
 
@@ -148,7 +153,11 @@ export class LeverController {
     this.loading = true
     try {
       const result = await remote.list()
-      if (result.ok) this.rows = result.value.presets
+      if (result.ok) {
+        this.rows = result.value.presets as readonly RosterRow[]
+        const extra = (result.value as AgentPresetRoster & { unavailable?: readonly RosterRow[] }).unavailable
+        this.unavailableRows = Array.isArray(extra) ? extra : []
+      }
     } catch {
     } finally {
       this.loading = false
@@ -205,7 +214,17 @@ export class LeverController {
       return
     }
     if (direction === 'down') {
-      const prev = facts.agentPreset ?? this.detectPreset()
+      let prev = facts.agentPreset
+      if (prev === undefined && typeof remote.composed === 'function') {
+        try {
+          const composed = await remote.composed(sessionId)
+          if (composed.ok && typeof composed.value === 'string' && composed.value !== '') {
+            prev = composed.value
+          }
+        } catch {
+        }
+      }
+      prev = prev ?? this.detectPreset()
       if (prev !== undefined && prev !== LIANGSHEN_PRESET_ID) {
         this.rememberPrevious(prev)
       }
@@ -217,22 +236,10 @@ export class LeverController {
 
   private detectPreset(): string | undefined {
     try {
-      if (typeof document !== 'undefined') {
-        const chip = document.querySelector<HTMLElement>('button[aria-haspopup="menu"] span[class*="seatLabel"]')
-          ?? Array.from(document.querySelectorAll<HTMLElement>('button[aria-haspopup="menu"] span')).find(s => s.className.includes('seatLabel'))
-        const text = chip?.textContent?.trim()
-        if (text) {
-          const matched = this.rows.find(row => (row.name === text || row.id === text) && row.id !== LIANGSHEN_PRESET_ID)
-          if (matched) return matched.id
-        }
-      }
-    } catch {
-    }
-
-    try {
       if (typeof sessionStorage !== 'undefined') {
         const stored = sessionStorage.getItem('dsh-liangshen:previous-preset')
-        if (stored && stored !== LIANGSHEN_PRESET_ID && this.rows.some(r => r.id === stored)) {
+        const all = [...this.rows, ...this.unavailableRows]
+        if (stored && stored !== LIANGSHEN_PRESET_ID && all.some(r => r.id === stored)) {
           return stored
         }
       }
@@ -284,7 +291,13 @@ export class LeverController {
 
   private labelOf(id: string): string {
     const row = this.rows.find(candidate => candidate.id === id)
-    return row?.name ?? id
+      ?? this.unavailableRows.find(candidate => candidate.id === id)
+    if (row?.name !== undefined && row.name.trim() !== '') return row.name
+    const translate = this.translate()
+    if (row?.nameKey === 'presetAgentName' || row?.nameKey === 'presetPtcName' || id === 'ptc') {
+      return translate === undefined ? 'Agent Mode' : translate('lever.state.off')
+    }
+    return id
   }
 }
 

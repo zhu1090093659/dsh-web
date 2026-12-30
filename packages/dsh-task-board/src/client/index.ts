@@ -49,6 +49,41 @@ const AGGREGATE_ENTRY_ID = 'web-ui-task-board'
 
 const TASK_BOARD_ENTRY_IDS: readonly string[] = [AGGREGATE_ENTRY_ID, 'ui-task-board', TASK_BOARD_NS]
 
+export function isInstallationDirectoryError(error: unknown): boolean {
+  if (typeof error === 'object' && error !== null) {
+    const record = error as { code?: unknown; rpcError?: { code?: unknown }; message?: unknown }
+    if (record.rpcError?.code === 'workspace/installation-directory') return true
+    if (record.code === 'workspace/installation-directory') return true
+    if (typeof record.message === 'string' && record.message.includes('workspace/installation-directory')) return true
+  }
+  return typeof error === 'string' && error.includes('workspace/installation-directory')
+}
+
+export class WorkspaceCreateCancelledError extends Error {
+  readonly cancelled = true
+  constructor() {
+    super('workspace creation cancelled')
+    this.name = 'WorkspaceCreateCancelledError'
+  }
+}
+
+export async function createWorkspaceWithInstallDirPrompt(
+  createWorkspace: (input: { path: string; acceptInstallationDirectory?: boolean }) => Promise<{ workspaceId: string }>,
+  path: string,
+  confirm: (message: string) => boolean,
+  formatConfirm: (path: string) => string,
+): Promise<{ workspaceId: string }> {
+  try {
+    const created = await createWorkspace({ path })
+    return { workspaceId: created.workspaceId }
+  } catch (error) {
+    if (!isInstallationDirectoryError(error)) throw error
+    if (!confirm(formatConfirm(path))) throw new WorkspaceCreateCancelledError()
+    const created = await createWorkspace({ path, acceptInstallationDirectory: true })
+    return { workspaceId: created.workspaceId }
+  }
+}
+
 export interface SettingsFormSpec<T> {
   namespace: string
   decode?: (section: unknown) => T | undefined
@@ -299,29 +334,15 @@ export function apply(ctx: ClientContext): void {
         return () => { homeSummaryEnabledListeners.delete(listener) }
       },
     }
-    const isInstallationDirectoryError = (error: unknown): boolean => {
-      if (typeof error === 'object' && error !== null) {
-        const record = error as { code?: unknown; message?: unknown }
-        if (record.code === 'workspace/installation-directory') return true
-        if (typeof record.message === 'string' && record.message.includes('workspace/installation-directory')) return true
-      }
-      return typeof error === 'string' && error.includes('workspace/installation-directory')
-    }
     const workspaceTranslate = ctx.locale.bind(TASK_BOARD_NS)
     controller.setWorkspaceCreator(async path => {
       const createWorkspace = workspaces.create as (input: { path: string; acceptInstallationDirectory?: boolean }) => Promise<{ workspaceId: string }>
-      try {
-        const created = await createWorkspace({ path })
-        return { workspaceId: created.workspaceId }
-      } catch (error) {
-        if (!isInstallationDirectoryError(error)) throw error
-        const confirmed = typeof window !== 'undefined' && typeof window.confirm === 'function'
-          ? window.confirm(workspaceTranslate('board.projectConfirmInstallDir', { path }))
-          : false
-        if (!confirmed) throw error
-        const created = await createWorkspace({ path, acceptInstallationDirectory: true })
-        return { workspaceId: created.workspaceId }
-      }
+      return await createWorkspaceWithInstallDirPrompt(
+        createWorkspace,
+        path,
+        message => typeof window !== 'undefined' && typeof window.confirm === 'function' ? window.confirm(message) : false,
+        targetPath => workspaceTranslate('board.projectConfirmInstallDir', { path: targetPath }),
+      )
     })
     type ModelsCatalogRemote = { catalog?: () => Promise<{ ok: boolean; value?: unknown }> }
     const pushModelOptions = async (scopedModels?: ModelsCatalogRemote): Promise<void> => {

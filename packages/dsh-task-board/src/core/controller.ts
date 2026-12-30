@@ -71,6 +71,7 @@ export interface ExecutionWorkspaceOption {
 export interface ExecutionPresetOption {
   id: string
   name?: string
+  nameKey?: string
   description?: string
   broken?: string
   isDefault: boolean

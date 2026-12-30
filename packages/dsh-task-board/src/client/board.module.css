@@ -1336,7 +1336,7 @@
 .scheduleInput {
   flex: 1;
   min-width: 0;
-  font-family: var(--dsw-font-markdown-code-block-small);
+  font-family: var(--ds-font-family-code, monospace);
 }
 
 .scheduleInputInvalid {
@@ -1381,7 +1381,7 @@
   margin: 0;
   padding: 10px 12px;
   line-height: 1.5;
-  font-family: var(--dsw-font-markdown-code-block-small);
+  font-family: var(--ds-font-family-code, monospace);
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-markdown-code-block);
   border: 1px solid var(--dsw-alias-border-l1);

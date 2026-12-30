@@ -7,7 +7,7 @@ import { HelpHint } from './HelpHint.tsx'
 
 export const BROWSER_VIEW_CONFIG_KEYS = [
   '@linxin666/dsh-client-ui-browser-view#ui-browser-view',
-  '@linxin666/dsh-client-ui-browser-view#web-ui-browser-view',
+  '@linxin666/dsh-web-all#web-ui-browser-view',
 ] as const
 
 interface BrowserConfigValues {

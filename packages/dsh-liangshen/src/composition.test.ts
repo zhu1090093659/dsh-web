@@ -445,4 +445,20 @@ describe('optional orchestration rows', () => {
     expect(serialized).not.toContain('@deepseek-ai/dsh-tool-ralph')
     expect(serialized).toContain('@deepseek-ai/dsh-tool-subagent')
   })
+
+  it('operator omits tool-cua on rc.2 hosts lacking it and switches exposedTool by presentation on 0.4.1-alpha.1', () => {
+    // Given a preset containing tool-cua configured for ptc mode
+    const cuaRows = [{ id: 'tool-cua', name: '@deepseek-ai/dsh-tool-cua', config: { exposedTool: 'cua' } }]
+    // When omitted on a host without tool-cua
+    expect(omitUnavailablePresetRows(cuaRows, spec => spec !== '@deepseek-ai/dsh-tool-cua')).toEqual([])
+    // When retained on a host with tool-cua
+    expect(omitUnavailablePresetRows(cuaRows, () => true)).toEqual(cuaRows)
+    // When presentation switches between native and ptc
+    expect(applyPresetOverrides(cuaRows, { presentation: 'native' })).toEqual([
+      { id: 'tool-cua', name: '@deepseek-ai/dsh-tool-cua', config: { exposedTool: 'cua_run_code' } },
+    ])
+    expect(applyPresetOverrides(cuaRows, { presentation: 'ptc' })).toEqual([
+      { id: 'tool-cua', name: '@deepseek-ai/dsh-tool-cua', config: { exposedTool: 'cua' } },
+    ])
+  })
 })

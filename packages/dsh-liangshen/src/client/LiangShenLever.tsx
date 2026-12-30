@@ -12,18 +12,6 @@ const MORSE = '-.. . . .--. ... . . -.- / .... .- .-. -. . ... ...'
 
 const SPARKS = Array.from({ length: 14 }, (_, index) => index)
 
-function syncHeroChip(label: string): void {
-  try {
-    if (typeof document === 'undefined') return
-    const chip = document.querySelector<HTMLElement>('button[aria-haspopup="menu"] span[class*="seatLabel"]')
-      ?? Array.from(document.querySelectorAll<HTMLElement>('button[aria-haspopup="menu"] span')).find(s => s.className.includes('seatLabel'))
-    if (chip && chip.textContent !== label) {
-      chip.textContent = label
-    }
-  } catch {
-  }
-}
-
 export function LiangShenLever(face: LeverFace): ReactElement | null {
   const snapshot = useSyncExternalStore(face.store.subscribe, face.store.getSnapshot)
   const { state, restoreLabel, busy, error, burst } = snapshot
@@ -53,16 +41,6 @@ export function LiangShenLever(face: LeverFace): ReactElement | null {
     const timer = setTimeout(() => { setBurstKey(0) }, BURST_MS)
     return () => { clearTimeout(timer) }
   }, [burstKey])
-
-  const prevState = useRef(state)
-  useEffect(() => {
-    if (state === 'on') {
-      syncHeroChip(face.t('lever.name'))
-    } else if (prevState.current === 'on' && state === 'off' && restoreLabel !== '') {
-      syncHeroChip(restoreLabel)
-    }
-    prevState.current = state
-  }, [state, restoreLabel, face])
 
   // Render only while a preset switch is possible; locked, missing, or
   // unrestorable states would leave a dead control in the composer.

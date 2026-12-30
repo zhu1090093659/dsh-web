@@ -32,6 +32,30 @@ import type { FormationCandidate } from './core/formation.ts'
 import type { TeamDefinition, MemberDefinition } from './protocol.ts'
 import { PLUGIN_TOOL_SECTION_ORDERS, visibleToolText } from './tool-surface.ts'
 
+export async function applyAgentPreset(ctx: Context, sessionId: string, presetId: string): Promise<void> {
+  const agents = readService<{ get?(id: string): { ctx?: unknown } | undefined }>(ctx, 'agents', true)
+  const presets = readService<{
+    select?(agent: unknown, id: string): Promise<unknown>
+    recompose?(agentCtx: unknown, id: string): Promise<unknown>
+  }>(ctx, 'agentPresets', true)
+  const agent = agents?.get?.(sessionId)
+  if (agent === undefined) return
+  if (typeof presets?.select === 'function') {
+    try {
+      await presets.select(agent, presetId)
+    } catch (error) {
+      const code = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined
+      if (code === 'agent-preset/locked') {
+        warn(ctx, `[dsh-agents] session ${sessionId} preset is locked; skipped switching to ${presetId}`, error)
+        return
+      }
+      throw error
+    }
+    return
+  }
+  if (agent.ctx !== undefined && typeof presets?.recompose === 'function') await presets.recompose(agent.ctx, presetId)
+}
+
 /** Optional Host faces degrade their feature instead of blocking the row. */
 export const inject = ['systemPrompt', 'typertGateway', 'webServer']
 
@@ -353,29 +377,7 @@ export function apply(ctx: Context, config?: Config): void {
         service,
         harness: harnessService,
         mirror: nativeMirror,
-        applyPreset: async (sessionId, presetId) => {
-          const agents = readService<{ get?(id: string): { ctx?: unknown } | undefined }>(ctx, 'agents', true)
-          const presets = readService<{
-            select?(agent: unknown, id: string): Promise<unknown>
-            recompose?(agentCtx: unknown, id: string): Promise<unknown>
-          }>(ctx, 'agentPresets', true)
-          const agent = agents?.get?.(sessionId)
-          if (agent === undefined) return
-          if (typeof presets?.select === 'function') {
-            try {
-              await presets.select(agent, presetId)
-            } catch (error) {
-              const code = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined
-              if (code === 'agent-preset/locked') {
-                warn(ctx, `[dsh-agents] session ${sessionId} preset is locked; skipped switching to ${presetId}`, error)
-                return
-              }
-              throw error
-            }
-            return
-          }
-          if (agent.ctx !== undefined && typeof presets?.recompose === 'function') await presets.recompose(agent.ctx, presetId)
-        },
+        applyPreset: (sessionId, presetId) => applyAgentPreset(ctx, sessionId, presetId),
       })
       const disposeNativeService = tryProvideService(ctx, AGENTS_HARNESS_NATIVE_SERVICE, createAgentsHarnessNativeFace({ harness: harnessService, mirror: nativeMirror }))
       if (disposeNativeService !== undefined) disposers.push(disposeNativeService)

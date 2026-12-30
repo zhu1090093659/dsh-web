@@ -4,6 +4,8 @@
   line-height: 1.55;
   color: var(--dsw-alias-label-primary);
   overflow-wrap: anywhere;
+  text-spacing-trim: trim-start;
+  line-break: strict;
 }
 
 .markdownRoot > :first-child {
@@ -52,7 +54,7 @@
   padding: 8px 10px;
   font-size: 12px;
   line-height: 1.45;
-  font-family: var(--dsw-font-markdown-code-block-small, monospace);
+  font-family: var(--ds-font-family-code, monospace);
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-markdown-code-block, rgba(0, 0, 0, 0.05));
   border: 1px solid var(--dsw-alias-border-l1, rgba(0, 0, 0, 0.1));
@@ -65,9 +67,9 @@
 .inlineCode {
   padding: 1px 4px;
   font-size: 12px;
-  font-family: var(--dsw-font-markdown-code-block-small, monospace);
+  font-family: var(--ds-font-family-code, monospace);
   color: var(--dsw-alias-label-primary);
-  background: var(--dsw-alias-markdown-code-block, rgba(0, 0, 0, 0.05));
+  background: var(--dsw-alias-markdown-inline-code, var(--dsw-alias-markdown-code-block, rgba(0, 0, 0, 0.05)));
   border: 1px solid var(--dsw-alias-border-l1, rgba(0, 0, 0, 0.1));
   border-radius: 4px;
 }
@@ -85,7 +87,7 @@
 .blockquote {
   margin: 8px 0;
   padding-left: 10px;
-  border-left: 3px solid var(--dsw-alias-border-l1, #ccc);
+  border-left: 3px solid var(--dsw-alias-markdown-quote-bar, var(--dsw-alias-label-caption, #ccc));
   color: var(--dsw-alias-label-secondary, #666);
 }
 

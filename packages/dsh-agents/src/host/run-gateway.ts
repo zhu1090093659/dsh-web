@@ -9,6 +9,8 @@ import type { DiscoveryResult } from './discovery-cache.ts'
 export interface PresetInfo {
   id: string
   broken?: string
+  /** True when the host moved this preset out of the picker into `unavailable` (e.g. Legacy or hidden). */
+  hidden?: boolean
 }
 
 export interface CreateSessionInput {
@@ -124,12 +126,27 @@ export function createHostRunGateway(faces: HostRunFaces): MemberRunGateway {
     async listPresets() {
       if (faces.gateway === undefined) return undefined
       try {
-        const value = await call('agentPresets', 'list', {}) as { presets?: readonly { id?: unknown; broken?: unknown }[] } | null
+        type RawPreset = { id?: unknown; broken?: unknown }
+        const value = await call('agentPresets', 'list', {}) as {
+          presets?: readonly RawPreset[]
+          unavailable?: readonly RawPreset[]
+        } | null
         if (value === null || !Array.isArray(value.presets)) return undefined
-        return value.presets.flatMap((preset) => {
-          if (typeof preset?.id !== 'string' || preset.id === '') return []
-          return [{ id: preset.id, ...(typeof preset.broken === 'string' ? { broken: preset.broken } : {}) }]
-        })
+        const mapRows = (rows: readonly RawPreset[], hidden: boolean): PresetInfo[] =>
+          rows.flatMap((preset) => {
+            if (typeof preset?.id !== 'string' || preset.id === '') return []
+            return [{
+              id: preset.id,
+              ...(typeof preset.broken === 'string' ? { broken: preset.broken } : {}),
+              ...(hidden ? { hidden: true } : {}),
+            }]
+          })
+        const offered = mapRows(value.presets, false)
+        const seen = new Set(offered.map(p => p.id))
+        const unavailable = Array.isArray(value.unavailable)
+          ? mapRows(value.unavailable, true).filter(p => !seen.has(p.id))
+          : []
+        return [...offered, ...unavailable]
       } catch {
         // An unmatched preset namespace means no registry, not an unknown preset.
         return undefined
@@ -219,6 +236,6 @@ export async function loadOfferedPresets(gateway: Pick<MemberRunGateway, 'listPr
     return { ok: false }
   }
   if (presets === undefined) return { ok: true, value: undefined }
-  const offered = presets.filter(preset => preset.broken === undefined).map(preset => preset.id)
+  const offered = presets.filter(preset => preset.broken === undefined && preset.hidden !== true).map(preset => preset.id)
   return { ok: true, value: offered.length === 0 ? undefined : offered }
 }

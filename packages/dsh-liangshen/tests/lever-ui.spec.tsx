@@ -196,18 +196,15 @@ describe('LiangShenLever', () => {
 
     const { face, store } = fakeFace({ state: 'off', restoreLabel: 'Standard' })
 
-    // When the lever mounts in initial off state
+    // When the lever toggles between off and on states
     mount(face)
-
-    // Then it does not overwrite the existing hero chip
     expect(seatLabel.textContent).toBe('Command Code')
 
     act(() => { store.set({ ...store.getSnapshot(), state: 'on' }) })
-
-    expect(seatLabel.textContent).toBe('lever.name')
+    // Then the hero chip DOM is left untouched for the host preset projection to own
+    expect(seatLabel.textContent).toBe('Command Code')
 
     act(() => { store.set({ ...store.getSnapshot(), state: 'off', restoreLabel: 'Command Code' }) })
-
     expect(seatLabel.textContent).toBe('Command Code')
   })
 })

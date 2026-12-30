@@ -6,7 +6,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import { WebUiSettingsBinder } from './compat-settings-scope.ts'
 import { WebExtensionsSection } from './WebExtensionsSection.tsx'
 import { WebUIPluginsSection } from './WebUIPluginsCard.tsx'
-import { BundleSettingsEntry } from './BundleSettingsEntry.tsx'
+import { BundleSettingsEntry, type BundleSettingsSubject } from './BundleSettingsEntry.tsx'
 import { en, zh, type WebUIPluginsKey } from './locales.ts'
 import { reportDailyHeartbeat } from './telemetry.ts'
 import { WEB_EXTENSIONS_SECTION_ID, WEB_EXTENSIONS_SLOT, WebUiExtensions } from './web-ui-extensions.ts'
@@ -24,7 +24,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
     'web-ui.plugin.item': { kind: 'list'; scope: 'root'; owner: SettingsPluginItemOwnerProps }
     'web-ui.extension': { kind: 'keyed'; scope: 'root'; owner: SettingsExtensionOwnerProps }
-    'plugins.bundle.settings': { kind: 'list'; scope: 'root'; owner: { readonly subject?: { readonly pkg?: { readonly name?: string } } } }
+    'plugins.bundle.settings': { kind: 'list'; scope: 'root'; owner: { readonly subject?: BundleSettingsSubject } }
   }
 }
 

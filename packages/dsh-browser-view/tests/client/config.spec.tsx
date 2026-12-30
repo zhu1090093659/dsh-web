@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import type { ConfigPageForm } from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
-import { BrowserViewConfig } from '../../src/client/config.tsx'
+import { BROWSER_VIEW_CONFIG_KEYS, BrowserViewConfig } from '../../src/client/config.tsx'
 import { zh } from '../../src/client/locales.ts'
 import { actOn, render, type RenderedTree } from './render.tsx'
 import { translate } from './translate.ts'
@@ -142,5 +142,13 @@ it('operator types an idle window in the row form and the commit writes a whole 
     await act(async () => { toggle.click(); await Promise.resolve(); await Promise.resolve() })
     // Then the failure alert remains inline
     expect(mounted.container.querySelector('[role="alert"]')?.textContent).toBe(zh['config.failed'])
+  })
+
+  it('operator sees config keys covering both standalone and dsh-web-all aggregate row ids', () => {
+    // Given the exported row config keys for plugin-manager
+    // When inspecting standalone and aggregate entries
+    // Then both match official rowConfigKey(pkg.name, row.rowId) format
+    expect(BROWSER_VIEW_CONFIG_KEYS).toContain('@linxin666/dsh-client-ui-browser-view#ui-browser-view')
+    expect(BROWSER_VIEW_CONFIG_KEYS).toContain('@linxin666/dsh-web-all#web-ui-browser-view')
   })
 })

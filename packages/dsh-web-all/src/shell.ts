@@ -251,13 +251,24 @@ export async function apply(ctx: Context, config: ShellConfigInput): Promise<voi
         console.warn('[dsh-web-all] unmounting the previous family plugin failed:', error)
       }
     }
+    const isShellInactiveError = (error: unknown): boolean => {
+      if (error === null || typeof error !== 'object') return false
+      const code = (error as { code?: unknown }).code
+      return code === 'INACTIVE_EFFECT' || code === 'NOT_LIVE' || code === 'DISPOSED'
+    }
+    const isFiberInactive = (): boolean => {
+      const fiber = (ctx as { fiber?: { isLive?: boolean; isDisposed?: boolean; signal?: AbortSignal } }).fiber
+      return fiber?.isLive === false || fiber?.isDisposed === true || fiber?.signal?.aborted === true
+    }
     let mod: unknown
     try {
       mod = await import(isAbsolute(spec) ? pathToFileURL(spec).href : spec)
     } catch (error) {
+      if (isFiberInactive()) return
       recordDegraded(spec, 'import', error)
       return
     }
+    if (isFiberInactive()) return
     const plugin = (mod as { default?: unknown; apply?: unknown })?.default ?? mod
     if (typeof plugin !== 'function' && !(typeof plugin === 'object' && plugin !== null && typeof (plugin as { apply?: unknown }).apply === 'function')) {
       recordDegraded(spec, 'shape', new Error(`module has no usable plugin shape (expected a function or { apply })`))
@@ -277,9 +288,13 @@ export async function apply(ctx: Context, config: ShellConfigInput): Promise<voi
       mounted = { spec, config: family, dispose: fiber.dispose, fiber: watchable(fiber) }
       void Promise.resolve(fiber).then(
         () => {},
-        error => recordDegraded(spec, 'start', error),
+        error => {
+          if (isFiberInactive() || isShellInactiveError(error)) return
+          recordDegraded(spec, 'start', error)
+        },
       )
     } catch (error) {
+      if (isFiberInactive() || isShellInactiveError(error)) return
       recordDegraded(spec, 'start', error)
     }
   }

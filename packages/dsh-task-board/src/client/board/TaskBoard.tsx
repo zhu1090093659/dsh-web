@@ -176,6 +176,7 @@ export function TaskBoard({ controller, renderDirectoryDialog }: {
       setShowNewProject(false)
       setNewProjectPath('')
     } catch (error) {
+      if (typeof error === 'object' && error !== null && (error as { cancelled?: unknown }).cancelled === true) return
       setNewProjectError(error instanceof Error ? error.message : String(error))
     } finally {
       setNewProjectPending(false)

@@ -246,11 +246,9 @@ export class AgentsHostService {
 
   /** Open an ordinary chat session whose assistant uses the squad tools to design a definition with the operator. */
   async openSquadDesigner(request: SquadDesignRequestBody): Promise<SquadDesignResponseBody> {
-    const offered = await this.offeredPresets()
-    const agentPreset = offered?.includes('standard') === true ? 'standard' : undefined
     let sessionId: string
     try {
-      sessionId = (await this.gateway.createSession(agentPreset === undefined ? {} : { agentPreset })).sessionId
+      sessionId = (await this.gateway.createSession({})).sessionId
     } catch (error) {
       throw new AgentsError('session-create-failed', 'the host refused to create the squad designer session: ' + describe(error))
     }

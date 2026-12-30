@@ -189,6 +189,29 @@ describe('restart planning', () => {
     expect(plan).toEqual({ mode: 'systemd', unit: 'dsh-web.service' })
   })
 
+  it('operator on a Windows packaged Desktop host without restart guarantee: relaunches its executable without node mode', () => {
+    // Given a Windows packaged Desktop host with an absolute executable and a distinct parent pid
+    const execPath = '/opt/desktop/DeepSeek Harness.exe'
+    const launch = facts({
+      desktop: true,
+      platform: 'win32',
+      execPath,
+      env: { ELECTRON_RUN_AS_NODE: '1' },
+      pid: 202,
+      ppid: 101,
+      fileExists: (p) => p === execPath,
+    })
+
+    // When the restart is planned
+    const plan = planRestart(launch)
+
+    // Then the desktop executable itself is relaunched with no extra args or node mode env
+    expect(plan.mode).toBe('desktop')
+    expect(plan.desktop?.launch.execPath).toBe(execPath)
+    expect(plan.desktop?.launch.argv).toEqual([])
+    expect(plan.desktop?.launch.env.ELECTRON_RUN_AS_NODE).toBeUndefined()
+  })
+
   it('operator on a packaged Desktop host that is also a systemd service: the shell still owns it', () => {
     // Given a packaged Desktop launch, which the shell owns, that systemd also
     const launch = facts({

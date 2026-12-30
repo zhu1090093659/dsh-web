@@ -484,7 +484,7 @@ describe('task form dialogs speak the panel fold contract on one type scale', ()
     expect(target).toContain('height: var(--dsh-tb-hit-size)')
 
     expect(block('.formSection')).toContain('overflow: visible')
-    expect(block('.formSectionHeader')).toContain('border-radius: 9px')
+    expect(block('.formSectionHeader')).toContain('border-radius: var(--dsw-radius-md, 9px)')
   })
 
   it('user opening a task dialog reads one title size and one meta size', () => {

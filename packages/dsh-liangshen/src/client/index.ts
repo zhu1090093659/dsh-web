@@ -12,7 +12,6 @@ import type { ConfigForm, ConfigForms } from '@deepseek-ai/dsh-client-ui-setting
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import { LiangShenLever } from './LiangShenLever.tsx'
 import { LeverController } from './lever-controller.ts'
-import { LIANGSHEN_PRESET_ID } from '../core/lever.ts'
 import { LiangShenSettingsCard, LiangShenSettingsCardController, type LiangShenSettings } from './LiangShenSettingsCard.tsx'
 import { en, zh, type LiangShenKey } from './locales.ts'
 import { installPluginCard } from './plugin-card-seat.ts'
@@ -173,21 +172,6 @@ export function apply(ctx: ClientContext): void {
         id: 'liangshen:tool-annotation',
         order: 50,
         locale: NS,
-        inject: (sessionId?: unknown) => ({
-          isLiangShen: () => {
-            try {
-              const sid = sessionId === undefined ? undefined : String(sessionId)
-              const sessions = (ctx as unknown as {
-                sessions?: { list?: { getSnapshot?: () => { byId?: Record<string, { projectionValues?: { agentPreset?: unknown } } | undefined> } } }
-              }).sessions
-              const entry = sid === undefined ? undefined : sessions?.list?.getSnapshot?.()?.byId?.[sid]
-              const preset = entry?.projectionValues?.agentPreset
-              return preset === LIANGSHEN_PRESET_ID
-            } catch {
-              return false
-            }
-          },
-        }),
       }, LiangShenToolAnnotation)
       return () => { unregister() }
     } catch {

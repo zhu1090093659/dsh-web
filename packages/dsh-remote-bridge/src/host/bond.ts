@@ -1,0 +1,138 @@
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { performance } from 'node:perf_hooks'
+import { region, type Edge, type Hooks, type Lane } from './bond-paths.ts'
+import type { DesktopQUIC } from './direct-quic.ts'
+
+interface Status { seenProbe: boolean; born: number; ping: number; sent: number; last: number; rtt: number; avoid: number }
+interface Pending { packet: string; at: number; first: number; lane: Lane }
+const budget = 24 * 1024 * 1024
+const windowSize = 256
+
+// One AEAD session, one writer. Only the already sealed packet can move, never a re-issued RPC.
+export function createBond(edges: Edge[], primary: Lane, deliver: (text: string) => void, fail: () => void,
+  standby = false, quic?: DesktopQUIC) {
+  const key = randomBytes(32)
+  const lanes = new Map<Lane, Status>()
+  const waiting = new Map<number, Pending>()
+  const buffered = new Map<number, string>()
+  let used = 0, next = 1, outgoing = 0, pingId = 0, active = false, stopped = false
+  let graceUntil = 0
+  const mac = (direction: string, type: string, n: number, data: string): string =>
+    createHmac('sha256', key).update(`${direction}.${type}.${n}.${data}`).digest('base64url')
+  const encode = (t: string, n: number, data = ''): string => `W1.${t}.${n}.${mac('H', t, n, data)}.${data}`
+  function ping(lane: Lane, state: Status, now: number): void {
+    state.ping = ++pingId; state.sent = now; lane.send(encode('p', pingId))
+  }
+  function best(packet: string, except?: Lane): Lane | undefined {
+    const now = performance.now()
+    let selected: Lane | undefined, score = Infinity
+    if (standby && except !== primary && lanes.has(primary) && (lanes.get(primary)?.avoid ?? 0) <= now) return primary
+    for (const [lane, s] of lanes) {
+      if (except === lane || (lane.kind === 'udp' && packet.length > 1200) || (lane.kind === 'tcp' && packet.length > 65536)) continue
+      if (lane !== primary && (s.last === 0 || now - s.last > 25000)) continue
+      const latency = (s.rtt || 500) + (lane.kind === 'region' ? 10 : lane === primary ? 5 : 0) + (s.avoid > now ? 10000 : 0)
+      if (latency < score) { selected = lane; score = latency }
+    }
+    return selected
+  }
+  const receive = (lane: Lane, raw: string): void => {
+    const status = lanes.get(lane)
+    if (!status || stopped || raw.length > 10485760) return
+    const match = /^W1\.([prad])\.([1-9]\d{0,14})\.([\w-]{43})\./.exec(raw)
+    if (!match) return
+    const [, t = '', value, proof = ''] = match, n = Number(value), data = raw.slice(match[0].length)
+    if ((t === 'd') !== !!data || !timingSafeEqual(Buffer.from(proof), Buffer.from(mac('C', t, n, data)))) return
+    if (!active) {
+      if (lane !== primary) return
+      active = true
+      for (const [path, s] of lanes) ping(path, s, performance.now())
+    }
+    if (t === 'p') {
+      lane.send(encode('r', n))
+      // One SYN-equivalent probe may have hit a closed NAT filter before its peer sent anything.
+      if (!status.seenProbe && status.last === 0 && lane !== primary) {
+        status.seenProbe = true; ping(lane, status, performance.now())
+      }
+      return
+    }
+    if (t === 'r') {
+      if (status.ping !== n) return
+      status.last = performance.now(); status.rtt = Math.max(1, status.last - status.sent); status.ping = 0
+      return
+    }
+    if (t === 'a') {
+      const entry = waiting.get(n)
+      if (entry) { used -= entry.packet.length; waiting.delete(n) }
+      return
+    }
+    if (n >= next + windowSize || !data.startsWith('{')) return
+    if (n >= next && !buffered.has(n)) {
+      used += data.length
+      if (used > budget) { fail(); return }
+      buffered.set(n, data)
+    }
+    lane.send(encode('a', n))
+    while (buffered.has(next)) {
+      const text = buffered.get(next) as string
+      buffered.delete(next++); used -= text.length; deliver(text)
+    }
+  }
+  const hooks: Hooks = { receive, up: lane => {
+    if (stopped) { lane.stop(); return }
+    const state = { seenProbe: false, born: performance.now(), ping: 0, sent: 0, rtt: 0, last: 0, avoid: 0 }
+    lanes.set(lane, state)
+    if (active) ping(lane, state, performance.now())
+  }, down: lane => { lanes.delete(lane) } }
+  hooks.up(primary)
+  const regions = edges.map(edge => region(standby ? { origin: edge.origin, secret: edge.secret } : edge, hooks))
+  const direct = quic?.register(hooks)
+  const tick = setInterval(() => {
+    if (!active || stopped) return
+    const now = performance.now()
+    for (const [lane, s] of lanes) {
+      if ((lane.kind === 'udp' || lane.kind === 'tcp') && now - (s.last || s.born) > 30000) { lane.stop(); continue }
+      if (now - s.sent > (s.last ? 10000 : 1000)) ping(lane, s, now)
+    }
+    if (!best('') && now >= graceUntil) { fail(); return }
+    for (const entry of waiting.values()) {
+      if (now - entry.first > 12000) { fail(); return }
+      const s = lanes.get(entry.lane)
+      if (s && now - entry.at < Math.max(250, s.rtt * 3)) continue
+      const other = best(entry.packet, entry.lane) ?? (now - entry.at >= 1200 ? best(entry.packet) : undefined)
+      if (!other) continue
+      if (s) s.avoid = now + 10000
+      if (other.send(entry.packet)) { entry.lane = other; entry.at = now }
+    }
+  }, 100)
+  tick.unref()
+  return {
+    offer: { key: key.toString('base64url'), edges: regions.map(r => r.offer),
+      ...(direct ? { direct: direct.offer } : {}) },
+    receive: (packet: string) => receive(primary, packet),
+    detached: () => {
+      lanes.delete(primary)
+      if (!active || (!regions.length && !direct) || stopped) return false
+      if (!graceUntil) graceUntil = performance.now() + 3000
+      return true
+    },
+    send(text: string): boolean {
+      if (!active || stopped) return false
+      const n = ++outgoing, packet = encode('d', n, text)
+      used += packet.length
+      if (waiting.size >= windowSize || used > budget) { fail(); return true }
+      let lane = best(packet)
+      if (lane && !lane.send(packet)) { lane = best(packet, lane); if (lane && !lane.send(packet)) lane = undefined }
+      const now = performance.now()
+      if (!lane && now >= graceUntil) { fail(); return true }
+      waiting.set(n, { packet, first: now, at: now, lane: lane ?? primary })
+      return true
+    },
+    stop(): void {
+      if (stopped) return
+      stopped = true; clearInterval(tick); key.fill(0)
+      direct?.stop()
+      for (const r of regions) r.stop()
+      lanes.clear(); buffered.clear(); waiting.clear()
+    },
+  }
+}

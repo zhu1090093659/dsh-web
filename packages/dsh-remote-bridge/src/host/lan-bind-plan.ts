@@ -1,4 +1,5 @@
 
+import { privateIPv4 } from './lan.ts'
 import { isLoopbackBind } from './host-bind-capability.ts'
 
 export interface StartupFacts {
@@ -19,6 +20,12 @@ export type ForwardStopReason =
 export interface ForwardPlan {
   host: string | undefined
   reason: ForwardStopReason | undefined
+}
+
+export function privateLanCandidates(addresses: readonly string[], current?: string): string[] {
+  const eligible = addresses.filter(privateIPv4)
+  if (current === undefined || !eligible.includes(current)) return eligible
+  return [current, ...eligible.filter(ip => ip !== current)]
 }
 
 // Yield when the host already binds a non-loopback address; otherwise use one concrete LAN address, never a wildcard.

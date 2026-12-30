@@ -22,6 +22,10 @@ import { PairingService, createAeadSecretLookup } from './core/pairing.ts'
 import { LiveActivityNotifier } from './core/liveactivity.ts'
 import { PUSH_STARTUP_QUIET_MS, PlatformPushSender, PushNotifier, type PushRoute } from './core/push.ts'
 import { FcmSender, fcmConfigFromEnv } from './host/fcm.ts'
+import { createRouteCatalog } from './host/route-catalog.ts'
+import { startDirectQUIC, type DesktopQUIC } from './host/direct-quic.ts'
+import { advertiseRoute } from './host/route-mdns.ts'
+import { startMappedRoute, type MappedRoute } from './host/route-nat.ts'
 import { SessionFocusTracker } from './host/session-focus.ts'
 import { QuestionClaims } from './core/questions.ts'
 import { UiCards } from './core/ui.ts'
@@ -59,6 +63,7 @@ import { lanIPv4Addresses } from './host/lan.ts'
 import {
   firewallActionNeeded,
   forwardPlanOf,
+  privateLanCandidates,
   isLanReachableBind,
   type AppliedFirewallState,
   type ForwardPlan,
@@ -128,7 +133,7 @@ function localTimeZone(): string | undefined {
   }
 }
 
-function makeUpgradeHandler(hub: BridgeHub, roster: DeviceRoster, log: (message: string) => void, pairing: PairingService) {
+function makeUpgradeHandler(hub: BridgeHub, roster: DeviceRoster, log: (message: string) => void, pairing: PairingService, requireDeviceAead = false, quic?: DesktopQUIC) {
   return async (req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> => {
     if (!isWebSocketUpgrade(req)) {
       refuseUpgrade(socket, 400, 'Bad Request')
@@ -139,7 +144,7 @@ function makeUpgradeHandler(hub: BridgeHub, roster: DeviceRoster, log: (message:
       refuseUpgrade(socket, 400, 'Bad Request')
       return
     }
-    const publicIngress = isUntrustedRelayOrigin(edgeOriginOfHeaders(req.headers))
+    const publicIngress = requireDeviceAead || isUntrustedRelayOrigin(edgeOriginOfHeaders(req.headers))
     if (publicIngress && hasQueryToken(req.url)) {
       refuseUpgrade(socket, 403, 'Forbidden')
       return
@@ -156,6 +161,7 @@ function makeUpgradeHandler(hub: BridgeHub, roster: DeviceRoster, log: (message:
       let deviceId: string | undefined
       serveUpgrade({
         socket,
+        ...(quic ? { quic } : {}),
         secWebSocketKey: key,
         head,
         hub,
@@ -167,7 +173,7 @@ function makeUpgradeHandler(hub: BridgeHub, roster: DeviceRoster, log: (message:
             return match?.secret
           },
         },
-        resolveAeadAuth: () => (deviceId === undefined ? undefined : { deviceId }),
+        resolveAeadAuth: () => (deviceId === undefined ? undefined : { deviceId, aeadDevice: true }),
       })
       return
     }
@@ -178,6 +184,7 @@ function makeUpgradeHandler(hub: BridgeHub, roster: DeviceRoster, log: (message:
     let deviceIdFromAead: string | undefined
     serveUpgrade({
       socket,
+      ...(quic ? { quic } : {}),
       secWebSocketKey: key,
       head,
       hub,
@@ -190,7 +197,7 @@ function makeUpgradeHandler(hub: BridgeHub, roster: DeviceRoster, log: (message:
           return match?.secret
         },
       },
-      resolveAeadAuth: () => (deviceIdFromAead === undefined ? undefined : { deviceId: deviceIdFromAead }),
+      resolveAeadAuth: () => (deviceIdFromAead === undefined ? undefined : { deviceId: deviceIdFromAead, aeadDevice: true }),
     })
   }
 }
@@ -444,6 +451,8 @@ export interface Config {
   profile?: string
 
   lanBind?: boolean
+  transportMdns?: boolean
+  transportNat?: boolean
 
   ingressSync?: boolean
 
@@ -473,6 +482,8 @@ export interface ResolvedBridgeConfig {
   publicBaseUrl: string | undefined
   profile: string
   lanBind: boolean | undefined
+  transportMdns?: boolean
+  transportNat?: boolean
   ingressSync: boolean
   cfApiToken: string | undefined
   cfAccountId: string | undefined
@@ -519,6 +530,8 @@ export function resolveBridgeConfig(raw: unknown, env: NodeJS.ProcessEnv = proce
     publicBaseUrl: optionalTextField(fields, 'publicBaseUrl'),
     profile: optionalTextField(fields, 'profile') ?? (env.DSH_PROFILE?.trim() || 'desktop'),
     lanBind: optionalBooleanField(fields, 'lanBind'),
+    ...(booleanField(fields, 'transportMdns', false) ? { transportMdns: true } : {}),
+    ...(booleanField(fields, 'transportNat', false) ? { transportNat: true } : {}),
     ingressSync: booleanField(fields, 'ingressSync', false),
     cfApiToken: optionalTextField(fields, 'cfApiToken'),
     cfAccountId: optionalTextField(fields, 'cfAccountId'),
@@ -1320,7 +1333,19 @@ function applyImpl(ctx: Context, config?: unknown): void {
     liveIngress.armRelay?.()
   }
 
+  let mappedRoute: MappedRoute | undefined
+  const configuredDirect = process.env.DSH_REMOTE_DIRECT_ORIGINS ?? ''
+  const routeCatalog = createRouteCatalog({
+    file: join(dshHome(), 'remote-bridge', 'transport.pk8'),
+    lan: () => lanOriginOf(liveIngress.forward?.()),
+    get directOrigins() {
+      const mapped = mappedRoute?.origin()
+      return mapped === undefined ? configuredDirect : mapped + ',' + configuredDirect
+    },
+    log,
+  })
   const hub = new BridgeHub({
+    routeCatalog,
     extensions,
     gateway: ctx.typertGateway,
     pairing,
@@ -1381,7 +1406,9 @@ function applyImpl(ctx: Context, config?: unknown): void {
 
   const lanOrigin = (): { address: string; port: number } | undefined => lanOriginOf(liveIngress.forward?.())
 
+  let desktopQUIC: DesktopQUIC | undefined
   ctx.effect(() => {
+    desktopQUIC = startDirectQUIC(process.env, log)
     const upgradeRoute: Parameters<typeof ctx.webServer.registerUpgrade>[0] & {
       readonly auth?: 'anonymous' | 'required' | 'deny'
     } = {
@@ -1389,7 +1416,7 @@ function applyImpl(ctx: Context, config?: unknown): void {
 
 
       auth: 'anonymous',
-      handler: makeUpgradeHandler(hub, roster, log, pairing),
+      handler: makeUpgradeHandler(hub, roster, log, pairing, false, desktopQUIC),
     }
     const disposeUpgrade = ctx.webServer.registerUpgrade(upgradeRoute)
     const disposeRoute = ctx.webServer.register(makePairTokenRoute({
@@ -1419,6 +1446,8 @@ function applyImpl(ctx: Context, config?: unknown): void {
       watchers.dispose()
       turnEndQuiet.dispose()
       hub.dispose()
+      desktopQUIC?.stop()
+      desktopQUIC = undefined
       jobs.dispose()
     }
   }, 'remote-bridge: protocol v1 routes')
@@ -1591,11 +1620,33 @@ function applyImpl(ctx: Context, config?: unknown): void {
 
 
 
+    let stopDiscovery: (() => void) | undefined
+    let forwardEpoch = 0
+    let lanRenewal: NodeJS.Timeout | undefined
     const applyForward = (forward: ForwardPlan, wsPort: number, upstreamPort: number): void => {
+      const epoch = ++forwardEpoch
+      stopDiscovery?.()
+      stopDiscovery = undefined
+      mappedRoute?.stop()
+      mappedRoute = undefined
       if (forward.host === undefined) {
         void forwarder.stop()
       } else {
         void forwarder.start(forward.host, wsPort, upstreamPort).then((state) => {
+          if (disposed || epoch !== forwardEpoch) return
+          if (settings.transportNat && state.listening && state.address) {
+            mappedRoute = startMappedRoute({ address: state.address, env: process.env, log,
+              upgrade: makeUpgradeHandler(hub, roster, log, pairing, true, desktopQUIC),
+            })
+          }
+          if (settings.transportMdns && state.listening) {
+            const endpoint = lanOriginOf(state)
+            const directory = routeCatalog()
+            if (endpoint && typeof directory?.hostIdentity === 'string' && Array.isArray(directory.candidates) &&
+              directory.candidates.some(item => item.tier === 0)) {
+              stopDiscovery = advertiseRoute({ ...endpoint, identity: directory.hostIdentity }, log)
+            }
+          }
           log(state.listening
             ? 'LAN edge listening on ' + String(state.address) + ':' + String(state.port)
               + ' -> gate ' + String(state.upstreamPort)
@@ -1626,7 +1677,7 @@ function applyImpl(ctx: Context, config?: unknown): void {
         config: settings,
         gatePort: port,
         ...(startup?.host === undefined ? {} : { startupHost: startup.host }),
-        candidates: lanIPv4Addresses(),
+        candidates: privateLanCandidates(lanIPv4Addresses()),
         wildcardSupported: wildcardBindSupported(),
         remoteArmed: isRemoteArmed(),
       })
@@ -1665,6 +1716,19 @@ function applyImpl(ctx: Context, config?: unknown): void {
         relayHalf.off()
       }
       applyForward(next.forward, wsPort, port)
+      clearInterval(lanRenewal)
+      if (settings.lanBind && next.forward.reason !== 'host-bind') {
+        lanRenewal = setInterval(() => {
+          if (disposed) return
+          const current = forwarder.snapshot()
+          let candidates: string[]
+          try { candidates = privateLanCandidates(lanIPv4Addresses(), current.address) } catch { return }
+          const desired = forwardPlanOf(true, startup?.host, { candidates, wildcardSupported: false })
+          if (desired.host === (current.listening ? current.address : undefined)) return
+          applyForward(desired, wsPort, port)
+        }, 15_000)
+        lanRenewal.unref()
+      }
 
       ingress.schedule(next.ingress)
       liveIngress.pair = relayPair
@@ -1716,6 +1780,10 @@ function applyImpl(ctx: Context, config?: unknown): void {
 
     return () => {
       disposed = true
+      stopDiscovery?.()
+      mappedRoute?.stop()
+      mappedRoute = undefined
+      clearInterval(lanRenewal)
       retry.dispose()
       liveIngress.pair = undefined
       liveIngress.tunnel = undefined

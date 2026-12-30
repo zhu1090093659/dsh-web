@@ -16,6 +16,12 @@ Status: implemented
 2. **可选入口（`aead.required: false`）按先发生的传输方式只挂载一次。** 客户端先发 `aead.hi` 时，连接在 `ci` 确认时以 `resolveAeadAuth() ?? handoff.auth` 挂载：绑定到密钥已确认 AEAD 会话的 `tokenHash` `rid` 给出已登记设备的 `deviceId`，bootstrap token 的 `rid`（无对应名册行）回退到升级时的 Bearer/query 身份。若 AEAD 就绪前先到达明文协议帧，`carrier.onMessage` 立即以 `handoff.auth` 挂载（query/bearer 身份或未配对身份），因此明文 `hello`、`pair.begin`/`pair.finish` 与 `?token=` 客户端永远不必等待或遭受 AEAD 超时关闭。`direct`/`lan` 可选连接不启动 10 秒 AEAD 计时器；`attach` 幂等守卫与单一的 `carrier.onMessage` 监听保证即使 `aead.confirm` 与密封 `hello` 在同一个 TCP chunk 到达也至多执行一次 `hub.attach`。
 3. **Bootstrap token 与 nonce 仍只存于进程内存。** `PairingService` 及其 30 秒一次性 token 和 nonce 不变：重启 `dsh-web` 仍按设计作废未使用的配对码。跨重启保留的只有已签发的设备凭据（`remote-bridge/devices.json` 中的 `tokenHash` 行），且现在在所有入口分类下都能一致解析。
 
+签名 TCP 目录只在设备绑定的 AEAD 确认完成且双方声明 `transport.p2p.v1` 和 `transport.routes.v1` 时开放。即使在已加密的配对码连接上，升级请求 Bearer 兜底身份也不足以取得目录。使用带内目录而不是把只允许 WSEC 的 `transport.rendezvous.v1` 读取凭据塞进文本通道。公网码可附带真实监听的私网地址提示；提示不承担鉴权。局域网发现和网关映射分别显式开启。映射端口须独立终结 TLS 并强制 AEAD，不转发管理网页端口。
+
+进一步可选的 `transport.bond.v1` 只接受同一已确认设备通道上的请求。每个 AEAD 会话用单独的随机包密钥，独立区域节点只看到不透明包与分离的短期会合凭据，不接触设备令牌。物理 WebSocket 失效时，仍有已验证路径就能保留原连接的业务归属；策略关闭、吊销与销毁仍会终止。这样避免每条路径各建立业务写者，也无需在重连后重放应用调用。
+
+直连 QUIC 只承载同一已确认的 AEAD 会话，不建立第二个写者。宿主明确配置的同机子进程只监听 UDP，使用 TLS 1.3 与 `whale-v1` 或 HTTP/3 全双工流，按连接分配临时槽。监听端未通过校验或退出后不能发放新槽。控制口不暴露到网络，不允许降级到 HTTP/2，避免把区域 HTTPS 当成真正直连。
+
 ## Testing
 
 `packages/dsh-remote-bridge/tests/aead-reconnect-restart.spec.ts` 在临时 `DSH_HOME` 上，用真实回环 TCP、真实 `LanForwarder` 和真实 ingress gate 驱动挂载后的插件。测试先在进程 1 中配对一台设备，关闭并在同一 `DSH_HOME` 上以进程 2 重新挂载，断言在干净 URL 上用 `tokenHash(deviceToken)` 通过 `direct`、`lan` 和公网 gate 重连时，`hello` 回 `auth: "paired"` 且 `session.list` 成功。测试同时钉住：重启后 `?token=` 与 Bearer `deviceToken` 仍然可用、bootstrap secret 的 AEAD 回退到升级时的 Bearer 身份、未配对的明文请求收到 `unpaired` 拒绝且套接字不被关闭、LAN 可选 AEAD 内可完成 bootstrap 配对、confirm 加密封 hello 单 chunk 到达时恰好以名册 `deviceId` 挂载一次、以及公网未知 `rid` 即使带有效 Bearer 也回 `1008` 且无任何内层应答。

@@ -227,6 +227,7 @@ export interface HarnessOptions {
   readonly paired?: boolean
   readonly rosterFile?: string
   readonly roster?: DeviceRoster
+  readonly routeCatalog?: () => Record<string, unknown> | undefined
   readonly modelEfforts?: ModelEffortPreferences
   readonly busyEnter?: () => 'queue' | 'steer'
   readonly sessionMeta?: SessionMeta
@@ -436,6 +437,7 @@ export function makeBareHub(options: HarnessOptions = {}): BareHubHarness {
     gateway,
     pairing,
     roster,
+    ...(options.routeCatalog === undefined ? {} : { routeCatalog: options.routeCatalog }),
     modelEfforts: options.modelEfforts ?? effortTableOf(),
     approvals,
     questions,

@@ -1,6 +1,9 @@
 
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
+import type { DesktopQUIC } from './direct-quic.ts'
+import { createBond } from './bond.ts'
+import { configuredEdges, type Edge } from './bond-paths.ts'
 import type { BridgeTransport, ConnectionAuth } from '../core/connection.ts'
 import { AeadSession, CLOSE_AEAD_POLICY, MAX_FRAME_BYTES, outboundPayloadOf } from '../core/envelope.ts'
 import type { BridgeHub } from '../core/hub.ts'
@@ -114,6 +117,8 @@ export interface UpgradeHandoff {
   readonly aead?: WebSocketAeadOptions
   readonly resolveAeadAuth?: () => ConnectionAuth | undefined
   readonly aeadHandshakeTimeoutMs?: number
+  readonly edges?: Edge[]
+  readonly quic?: DesktopQUIC
 }
 
 
@@ -131,7 +136,11 @@ export interface UpgradeHandoff {
 export function serveUpgrade(handoff: UpgradeHandoff): WebSocketCarrier {
   const { socket, secWebSocketKey, head, hub } = handoff
   stopNagleDelay(socket)
-  const carrier = new WebSocketCarrier(socket, handoff.aead === undefined ? {} : { aead: handoff.aead })
+  const carrier = new WebSocketCarrier(socket, {
+    ...(handoff.aead === undefined ? {} : { aead: handoff.aead }),
+    edges: handoff.edges ?? configuredEdges(process.env.DSH_REMOTE_EDGES),
+    ...(handoff.quic ? { quic: handoff.quic } : {}),
+  })
   let connection: ReturnType<BridgeHub['attach']> | undefined
   let attached = false
   let listening = false
@@ -209,8 +218,26 @@ export class WebSocketCarrier implements BridgeTransport {
 
   readonly #aead: AeadSession | undefined
 
-  constructor(socket: Duplex, options: { readonly aead?: WebSocketAeadOptions } = {}) {
+  #bond: ReturnType<typeof createBond> | undefined
+  readonly openBond?: (standby: boolean, direct: boolean) => Record<string, unknown> | undefined
+  readonly hasRegions: boolean
+  readonly quicReady: () => boolean
+
+  constructor(socket: Duplex, options: { readonly aead?: WebSocketAeadOptions; readonly edges?: Edge[]; readonly quic?: DesktopQUIC } = {}) {
     this.#socket = socket
+    const edges = options.edges ?? []
+    this.hasRegions = edges.length > 0
+    this.quicReady = () => options.quic?.ready() === true
+    if (this.hasRegions || options.quic) this.openBond = (standby, direct) => {
+      if (this.#closed || !this.#aead?.ready || this.#bond) return undefined
+      const listener = direct && this.quicReady() ? options.quic : undefined
+      if (!this.hasRegions && !listener) return undefined
+      this.#bond = createBond(edges, { kind: 'primary', stop: () => {}, send: packet => {
+        if (this.#closed || !socket.writable) return false
+        socket.write(encodeTextFrame(packet)); return true
+      } }, text => this.#aead?.handleText(text), () => this.close(1011, 'all paths failed'), standby, listener)
+      return this.#bond.offer
+    }
     // Subscribe before the handshake so post-upgrade frames cannot remain unread in the socket buffer.
 
 
@@ -374,6 +401,7 @@ export class WebSocketCarrier implements BridgeTransport {
 
   #writeRawText(text: string): void {
     if (this.#closed) return
+    if (this.#bond?.send(text)) return
     this.#socket.write(encodeTextFrame(text))
   }
 
@@ -381,8 +409,10 @@ export class WebSocketCarrier implements BridgeTransport {
   close(code: number, reason: string): void {
     if (this.#closed) return
     this.#closed = true
-    this.#socket.write(encodeCloseFrame(code, reason))
-    this.#socket.end()
+    if (this.#socket.writable) {
+      this.#socket.write(encodeCloseFrame(code, reason))
+      this.#socket.end()
+    }
     this.#notifyClose()
   }
 
@@ -444,6 +474,7 @@ export class WebSocketCarrier implements BridgeTransport {
       return false
     }
     const text = payload.toString('utf8')
+    if (this.#bond && text.startsWith('W1.')) { this.#bond.receive(text); return !this.#closed }
     if (this.#aead !== undefined) {
       this.#aead.handleText(text)
       return !this.#closed
@@ -473,12 +504,13 @@ export class WebSocketCarrier implements BridgeTransport {
 
 
   #shut(): void {
-    if (this.#closed) return
+    if (this.#closed || this.#bond?.detached()) return
     this.#closed = true
     this.#notifyClose()
   }
 
   #notifyClose(): void {
+    this.#bond?.stop()
     const handler = this.#onClose
     this.#onClose = undefined
     handler?.()

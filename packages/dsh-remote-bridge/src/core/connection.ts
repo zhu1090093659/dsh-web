@@ -70,6 +70,10 @@ import {
   METHOD_CAPABILITY,
   METHOD_APPROVAL_RESOLVE,
   METHOD_HELLO,
+  CAP_TRANSPORT_P2P,
+  CAP_DIRECT_QUIC,
+  METHOD_TRANSPORT_BOND,
+  METHOD_TRANSPORT_ROUTES,
   METHOD_JOBS_LIST,
   METHOD_PAIR_BEGIN,
   METHOD_PAIR_FINISH,
@@ -163,6 +167,9 @@ export interface BridgeTransport {
   send(text: string): void
   close(code: number, reason: string): void
   frameDeflate?(declared: boolean): void
+  hasRegions?: boolean
+  quicReady?: () => boolean
+  openBond?: (standby: boolean, direct: boolean) => Record<string, unknown> | undefined
 }
 
 export interface RelayTierFace {
@@ -196,6 +203,7 @@ export interface BridgeConnectionOptions {
   readonly liveActivity?: LiveActivityNotifier
   readonly turnEndQuiet?: TurnEndQuietGate
   readonly relay?: RelayTierFace
+  readonly routeCatalog?: () => Record<string, unknown> | undefined
   readonly onPushRegistered?: () => void
   readonly onDeviceEnrolled?: () => void
   readonly onDeviceRevoked?: (deviceId: string) => void
@@ -206,6 +214,7 @@ export interface BridgeConnectionOptions {
 
 export interface ConnectionAuth {
   readonly deviceId: string
+  readonly aeadDevice?: boolean
 }
 
 export function sameSessionAddress(left: SessionAddress, right: SessionAddress): boolean {
@@ -643,6 +652,7 @@ export class BridgeConnection {
   readonly #id = `c${connectionSeq += 1}`
   readonly #options: BridgeConnectionOptions
   readonly #transport: BridgeTransport
+  readonly #aeadDevice: boolean
   readonly #sequence = new EventSequence()
   readonly #subscriptions = new Map<string, Subscription>()
   readonly #queueResumeStates = new Map<string, { epoch: number; state: 'in-flight' | 'attempted' }>()
@@ -725,6 +735,7 @@ export class BridgeConnection {
     this.#options = options
     this.#transport = transport
     this.#deviceId = auth?.deviceId
+    this.#aeadDevice = auth?.aeadDevice === true
     this.#lastSendAt = options.now()
     this.#connectedAt = options.now()
     this.#ops = new OpsService({
@@ -1066,6 +1077,17 @@ export class BridgeConnection {
     if (!builtIn) return await this.#extension(frame)
     switch (frame.m) {
       case METHOD_HELLO: return this.#hello(frame.p)
+      case METHOD_TRANSPORT_BOND: {
+        const offer = this.declares(METHOD_TRANSPORT_BOND) && this.#routes() !== undefined
+          ? this.#transport.openBond?.(frame.p.standby === true, this.declares(CAP_DIRECT_QUIC) && frame.p.direct === true) : undefined
+        return offer === undefined ? refusal(CODE_UNKNOWN_METHOD, `unknown method ${frame.m}`) : { ok: true, r: offer }
+      }
+      case METHOD_TRANSPORT_ROUTES: {
+        const transport = this.#routes()
+        return transport === undefined
+          ? refusal(CODE_UNKNOWN_METHOD, `unknown method ${frame.m}`)
+          : { ok: true, r: { transport } }
+      }
       case METHOD_PAIR_BEGIN: return this.#pairBegin(frame.p)
       case METHOD_PAIR_FINISH: return await this.#pairFinish(frame.p)
       case METHOD_SESSION_LIST: return await this.#sessionList(frame.p)
@@ -1201,6 +1223,11 @@ export class BridgeConnection {
 
 
 
+  #routes(): Record<string, unknown> | undefined {
+    if (!this.#aeadDevice || !this.paired || !this.declares(CAP_TRANSPORT_P2P) || !this.declares(METHOD_TRANSPORT_ROUTES)) return undefined
+    return this.#options.routeCatalog?.()
+  }
+
   #servedCapabilities(): string[] {
     const capabilities = [...SERVED_CAPABILITIES]
 
@@ -1226,13 +1253,22 @@ export class BridgeConnection {
 
 
     const relayOrigin = this.#options.relay?.origin()
+    const transport = this.#routes()
+    const capabilities = this.#servedCapabilities()
+    if (transport !== undefined) capabilities.push(CAP_TRANSPORT_P2P, METHOD_TRANSPORT_ROUTES)
+    if (transport !== undefined && this.declares(METHOD_TRANSPORT_BOND) && this.#transport.openBond) {
+      const direct = this.declares(CAP_DIRECT_QUIC) && this.#transport.quicReady?.() === true
+      if (direct || this.#transport.hasRegions) capabilities.push(METHOD_TRANSPORT_BOND)
+      if (direct) capabilities.push(CAP_DIRECT_QUIC)
+    }
     return {
       ok: true,
       r: {
         proto: PROTO,
         minor: MINOR,
         server: SERVER_ID,
-        capabilities: this.#servedCapabilities(),
+        capabilities,
+        ...(transport === undefined ? {} : { transport }),
         resume: 'snapshot',
         auth: this.paired ? 'paired' : 'unpaired',
         ...(relayOrigin === undefined ? {} : { relay: { origin: relayOrigin } }),

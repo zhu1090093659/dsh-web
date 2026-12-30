@@ -1,4 +1,0 @@
-# Bilingual-pair consistency record: the git blob hash of each side as of the
-# last confirmed-consistent state. Both languages carry equal authority.
-2026-12-29-dsh-0.4.0-rc.2-cohort-upgrade.md: 542ddfa0ff33cbd61ec505be87d9251fdc439344
-2026-12-29-dsh-0.4.0-rc.2-cohort-upgrade.zh.md: a1d743490053a67bcc48a3e947d2ff53d97d6fe3

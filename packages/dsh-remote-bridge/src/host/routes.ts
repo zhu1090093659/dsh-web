@@ -7,6 +7,7 @@ import { isLanOrigin } from '../core/pair-address.ts'
 import { PAIR_TOKEN_PATH, WS_PATH } from '../core/protocol.ts'
 import type { PairingService } from '../core/pairing.ts'
 import { discoverPairOrigin, type PairOriginFacts } from './pair-origin.ts'
+import { directCandidates } from './route-catalog.ts'
 
 export interface PairTokenRouteDeps {
   readonly pairing: PairingService
@@ -77,9 +78,14 @@ export function makePairTokenHandler(deps: PairTokenRouteDeps): WebRoute['handle
     })))()
     const onLan = discovered !== undefined && isLanOrigin(discovered.origin, discovered.source)
     // Loopback and LAN links keep ?token= for share-sheet clients without an Authorization header; public origins use the fragment so no intermediary receives it.
-    const pairingUrl = discovered === undefined
+    // Only a live, private listener may accompany a public origin. The hint never goes on the HTTP request line.
+    const primary = discovered === undefined
       ? undefined
       : pairingDialUrlOf(discovered.origin, ticket.value, { fragmentToken: !onLan })
+    const lan = !onLan && primary?.startsWith('wss://') ? directCandidates(deps.lan?.(), '')[0] : undefined
+    const pairingUrl = primary !== undefined && lan !== undefined
+      ? primary + '&lan=' + encodeURIComponent(lan.origin)
+      : primary
     // Never log a public hostname or LAN literal beside the one-shot token.
 
 

@@ -1,5 +1,6 @@
 // Advertise only non-internal IPv4 addresses on interfaces a LAN peer can route to.
 
+import { isIPv4 } from 'node:net'
 import { networkInterfaces } from 'node:os'
 
 // Exclude tunnel and VPN interfaces because their private endpoints are not LAN authorities.
@@ -29,6 +30,10 @@ function isUnreachableIPv4(octets: readonly number[]): boolean {
 export function isUnadvertisableInterface(name: string): boolean {
   const lower = name.toLowerCase()
   return [...TUNNEL_INTERFACE_PREFIXES, ...VIRTUAL_INTERFACE_PREFIXES].some(prefix => lower.startsWith(prefix))
+}
+
+export function privateIPv4(ip: string): boolean {
+  return isIPv4(ip) && /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(ip)
 }
 
 export function isAdvertisableIPv4(address: string): boolean {

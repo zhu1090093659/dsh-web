@@ -38,6 +38,8 @@ const WS_TEXT = 3
 
 export const BRIDGE_RETRY_BASE_MS = 1_000
 export const BRIDGE_RETRY_MAX_MS = 30_000
+export const BRIDGE_PING_MS = 15_000
+const BRIDGE_UPGRADE_TIMEOUT_MS = 12_000
 
 export const BRIDGE_NOT_FOUND_BODY = '{"error":"not-found"}'
 
@@ -142,45 +144,60 @@ export interface BridgeFrame {
 }
 
 export function createBridgeFrameParser(onFrame: (frame: BridgeFrame) => void): (incoming: Buffer) => void {
-  let buffer: Buffer = Buffer.alloc(0)
-  let continuation: Buffer | null = null
+  const empty = Buffer.alloc(0)
+  let buffer: Buffer = empty
+  let used = 0
+  let continuation: Buffer[] = []
   let continuationOpcode = 0x1
   return (incoming: Buffer): void => {
-    buffer = buffer.length === 0 ? incoming : Buffer.concat([buffer, incoming])
+    // TLS often delivers a large image in hundreds of slices. Grow geometrically,
+    // instead of copying the entire unfinished frame for every slice.
+    if (used === 0) buffer = incoming
+    else {
+      if (used + incoming.length > buffer.length) {
+        const grown = Buffer.allocUnsafe(Math.max(used * 2, used + incoming.length))
+        buffer.copy(grown, 0, 0, used)
+        buffer = grown
+      }
+      incoming.copy(buffer, used)
+    }
+    used += incoming.length
     for (;;) {
-      if (buffer.length < 2) return
+      if (used < 2) return
       const fin = (buffer[0] & 0x80) !== 0
       const opcode = buffer[0] & 0x0f
       const masked = (buffer[1] & 0x80) !== 0
       let length = buffer[1] & 0x7f
       let offset = 2
       if (length === 126) {
-        if (buffer.length < 4) return
+        if (used < 4) return
         length = buffer.readUInt16BE(2)
         offset = 4
       } else if (length === 127) {
-        if (buffer.length < 10) return
+        if (used < 10) return
         length = Number(buffer.readBigUInt64BE(2))
         offset = 10
       }
       const maskAt = offset
       if (masked) offset += 4
-      if (buffer.length < offset + length) return
-      let payload = Buffer.from(buffer.subarray(offset, offset + length))
+      if (used < offset + length) return
+      const payload = Buffer.from(buffer.subarray(offset, offset + length))
       if (masked) {
         const mask = buffer.subarray(maskAt, maskAt + 4)
         for (let index = 0; index < payload.length; index += 1) payload[index] ^= mask[index % 4]
       }
-      buffer = buffer.subarray(offset + length)
+      used -= offset + length
+      buffer = used === 0 ? empty : buffer.subarray(offset + length)
       if (opcode === 0x0) {
-        continuation = continuation === null ? payload : Buffer.concat([continuation, payload])
+        continuation.push(payload)
         if (!fin) continue
-        onFrame({ opcode: continuationOpcode, payload: continuation })
-        continuation = null
+        const message = Buffer.concat(continuation)
+        continuation = []
+        onFrame({ opcode: continuationOpcode, payload: message })
         continue
       }
       if ((opcode === 0x1 || opcode === 0x2) && !fin) {
-        continuation = payload
+        continuation = [payload]
         continuationOpcode = opcode
         continue
       }
@@ -243,7 +260,8 @@ interface BridgePeer {
 
 export class RelayBridgeConnector {
   private socket: import('node:net').Socket | undefined
-  private parser: ((incoming: Buffer) => void) | undefined
+  private upgrade: http.ClientRequest | undefined
+  private heartbeat: NodeJS.Timeout | undefined
   private timer: { unref?: () => void } | undefined
   private stateValue: RelayBridgeState = { state: 'idle' }
   private attempts = 0
@@ -282,6 +300,7 @@ export class RelayBridgeConnector {
   }
 
   private dial(): void {
+    if (this.disposed) return
     const { endpoint, id, secret } = this.options
     const url = relayBridgeDialUrl(endpoint, id)
     const target = new URL(url)
@@ -293,7 +312,21 @@ export class RelayBridgeConnector {
       method: 'GET',
       headers: bridgeUpgradeHeaders(endpoint, secret),
     })
+    this.upgrade = request
+    const deadline = setTimeout(() => {
+      if (this.upgrade !== request) return
+      request.destroy(new Error('relay upgrade timed out'))
+    }, BRIDGE_UPGRADE_TIMEOUT_MS)
+    deadline.unref?.()
+    request.once('close', () => { clearTimeout(deadline) })
+    const finish = (): boolean => {
+      clearTimeout(deadline)
+      if (this.upgrade !== request) return false
+      this.upgrade = undefined
+      return true
+    }
     request.on('upgrade', (response: http.IncomingMessage, socket: import('node:net').Socket, head: Buffer) => {
+      if (!finish()) { socket.destroy(); return }
       if (response.statusCode !== 101) {
         socket.destroy()
         this.fail('upgrade answered ' + String(response.statusCode))
@@ -303,26 +336,54 @@ export class RelayBridgeConnector {
     })
     request.on('response', (response: http.IncomingMessage) => {
       response.resume()
-      this.fail('refused with ' + String(response.statusCode))
+      if (finish()) this.fail('refused with ' + String(response.statusCode))
     })
-    request.on('error', (error: Error) => { this.fail(error.message) })
+    request.on('error', (error: Error) => { if (finish()) this.fail(error.message) })
     request.end()
   }
 
   private attach(socket: import('node:net').Socket, head: Buffer): void {
     this.socket = socket
-    this.attempts = 0
-    this.parser = createBridgeFrameParser((frame) => { this.onBridgeFrame(frame) })
-    socket.on('data', (incoming: Buffer) => { this.parser?.(incoming) })
-    socket.on('error', () => undefined)
+    socket.setNoDelay(true)
+    socket.setKeepAlive(true, BRIDGE_PING_MS)
+    let missed = 0
+    let closed = 'socket closed'
+    const parse = createBridgeFrameParser(frame => {
+      if (this.socket !== socket || socket.destroyed) return
+      if (frame.opcode === 0x8 && frame.payload.length >= 2) {
+        closed = 'relay closed (code ' + String(frame.payload.readUInt16BE(0)) + ')'
+      }
+      this.onBridgeFrame(frame)
+    })
+    socket.on('data', (incoming: Buffer) => {
+      if (this.socket !== socket) return
+      missed = 0
+      parse(incoming)
+    })
+    socket.on('error', (error: NodeJS.ErrnoException) => {
+      if (error.code !== undefined) closed = `socket error (${error.code})`
+    })
     socket.on('close', () => {
       if (this.socket !== socket) return
-      this.socket = undefined
       this.teardown()
-      this.fail('socket closed')
+      this.fail(closed)
     })
-    if (head.length > 0) this.parser(head)
+    // The upstream relay link exists even with no phone attached. WebSocket control
+    // frames do not enter the phone protocol or create a second application heartbeat.
+    this.heartbeat = setInterval(() => {
+      if (this.socket !== socket || socket.destroyed) return
+      if (missed >= 2) {
+        closed = 'relay heartbeat timeout'
+        socket.destroy()
+        return
+      }
+      this.attempts = 0
+      missed += 1
+      this.write(0x9, Buffer.alloc(0))
+    }, BRIDGE_PING_MS)
+    this.heartbeat.unref?.()
     this.setState({ state: 'connected', instance: this.options.id })
+    if (head.length > 0) parse(head)
   }
 
   private sendText(text: string): void {
@@ -465,6 +526,7 @@ export class RelayBridgeConnector {
         ...edgeMarkerHeaders('relay-bridge'),
       },
     }, (response: http.IncomingMessage) => {
+      if (this.requests.get(id) !== request) { response.destroy(); return }
       this.requests.delete(id)
       this.responses.set(id, response)
       this.sendText(JSON.stringify({
@@ -474,18 +536,23 @@ export class RelayBridgeConnector {
         statusText: response.statusMessage ?? '',
         headers: rawHeaderPairs(response.rawHeaders),
       }))
-      response.on('data', (chunk: Buffer) => { this.sendChunk(encodeChunk(HTTP_BODY, id, chunk)) })
-      response.on('close', () => { this.responses.delete(id) })
+      response.on('data', (chunk: Buffer) => {
+        if (this.responses.get(id) === response) this.sendChunk(encodeChunk(HTTP_BODY, id, chunk))
+      })
+      response.on('close', () => { if (this.responses.get(id) === response) this.responses.delete(id) })
       response.on('end', () => {
+        if (this.responses.get(id) !== response) return
         this.responses.delete(id)
         this.sendText(JSON.stringify({ t: 'fin', id }))
       })
       response.on('error', (error: Error) => {
+        if (this.responses.get(id) !== response) return
         this.responses.delete(id)
         this.sendText(JSON.stringify({ t: 'fail', id, message: error.message }))
       })
     })
     request.on('error', (error: Error) => {
+      if (this.requests.get(id) !== request) return
       this.requests.delete(id)
       this.sendText(JSON.stringify({ t: 'fail', id, message: error.message }))
     })
@@ -508,6 +575,7 @@ export class RelayBridgeConnector {
     headers.upgrade = 'websocket'
     headers['sec-websocket-key'] = randomBytes(16).toString('base64')
     headers['sec-websocket-version'] = '13'
+    const owner = this.socket
     try {
       const dialed = await new Promise<{ socket: import('node:net').Socket; head: Buffer }>((resolve, reject) => {
         const request = http.request({
@@ -525,8 +593,11 @@ export class RelayBridgeConnector {
           reject(new Error('upstream answered ' + String(response.statusCode) + ' instead of 101'))
         })
         request.on('error', (error: Error) => { reject(error) })
+        request.setTimeout(BRIDGE_UPGRADE_TIMEOUT_MS, () => { request.destroy(new Error('upstream upgrade timed out')) })
         request.end()
       })
+      if (this.socket !== owner || this.disposed) { dialed.socket.destroy(); return }
+      dialed.socket.setTimeout(0)
       this.sendText(JSON.stringify({ t: 'ws-accept', id }))
       const peer: BridgePeer = {
         socket: dialed.socket,
@@ -554,6 +625,7 @@ export class RelayBridgeConnector {
         resume: () => { dialed.socket.resume() },
       }
       const parse = createBridgeFrameParser((incoming) => {
+        if (this.peers.get(id) !== peer || peer.closed) return
         if (incoming.opcode === 0x1) {
           this.sendChunk(encodeChunk(WS_TEXT, id, incoming.payload))
           return
@@ -576,14 +648,15 @@ export class RelayBridgeConnector {
       dialed.socket.on('data', parse)
       dialed.socket.on('error', () => undefined)
       dialed.socket.on('close', () => {
-        if (!this.peers.delete(id)) return
-        if (peer.closed) return
+        if (this.peers.get(id) !== peer || peer.closed) return
+        this.peers.delete(id)
         peer.closed = true
         this.sendText(JSON.stringify({ t: 'ws-close', id, code: 1006, reason: 'upstream-closed' }))
       })
       this.peers.set(id, peer)
       if (dialed.head.length > 0) parse(dialed.head)
     } catch (error) {
+      if (this.socket !== owner || this.disposed) return
       this.sendText(JSON.stringify({ t: 'ws-fail', id, message: error instanceof Error ? error.message : String(error) }))
     }
   }
@@ -605,10 +678,12 @@ export class RelayBridgeConnector {
       timer.unref?.()
       return timer
     })
-    this.timer = timerFn(() => {
+    const attempt = timerFn(() => {
+      if (this.timer !== attempt || this.disposed) return
       this.timer = undefined
       this.dial()
     }, delay)
+    this.timer = attempt
     this.timer.unref?.()
   }
 
@@ -619,6 +694,14 @@ export class RelayBridgeConnector {
   }
 
   private teardown(): void {
+    const pending = this.upgrade
+    this.upgrade = undefined
+    pending?.destroy()
+    if (this.heartbeat !== undefined) clearInterval(this.heartbeat)
+    this.heartbeat = undefined
+    const socket = this.socket
+    this.socket = undefined
+    socket?.destroy()
     for (const [id, response] of this.responses) {
       this.responses.delete(id)
       response.destroy()

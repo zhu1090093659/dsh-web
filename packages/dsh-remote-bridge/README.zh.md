@@ -51,11 +51,13 @@
 | 方法 | 请求 `p` | 响应 `r` |
 | --- | --- | --- |
 | `hello` | `{proto:1, minor:17, client:"ios/0.1", cap:["session.snapshot.trim.v1","subagent.thread.v1"]}` | `{proto:1, minor:23, server:"dsh-remote-bridge", capabilities:["session.snapshot.trim.v1","session.snapshot.page.v1","questions.v1","questions.list.v1","subagent.thread.v1","jobs.v1","agents.v1","delta.v1","session.list.omit-archived.v1","session.deep-history.v1","frame.deflate.v1","session.list.compact.v1","session.snapshot.since.v1","session.fork.v1","commands.v1","workspace.v1","session.admin.v1","squads.v1","push.v1","usage.v1","usage.stats.v1","ui.v1","ui.list.v1","session.attachment.path.v1","approvals.query.v1","push.prefs.v1","push.fcm.v1","host.ops.v1","jobs.output.v1","jobs.kill.v1","schedule.v1","queue.v1","queue.edit.v1","search.v1","session.file-references.v1","prompt.file.v1","files.read.v1","diagnostics.v1","terminal.v1"], resume:"snapshot", auth:"paired" 或 "unpaired"}` |
+| `transport.routes.v1` | `{}` | `{transport}`：已配对设备 AEAD 连接同时声明两项传输能力后，可刷新签名地址目录 |
 | `session.list` | `{since?, cwd?, maxRows?, after?}` | `{mode, token, sessions:[{id, title, updatedAt, agentRunning, cwd?, parentSessionId?, origin?, blank, archived?}]}`；紧凑页为 `{mode:"reset", token:"", compact:true, sessions:[...], nextAfter?}` |
 | `session.titles` | `{ids:[<sessionId>, ...]}` | `{titles:{"<id>":"<title>", ...}}` |
 | `session.snapshot` | `{sessionId, sinceSeq?, maxBytes?}` | `{turns:[...], lastSeq:<uint>, hasMore?}`；增量另加 `mode:"since", reset:false`，替换客户端副本的基线另加 `mode:"full", reset:true` |
 | `session.history` | `{sessionId, before?, maxBytes?}` | `{turns:[...], nextBefore?:<uint>, hasMore:<bool>}` |
 | `session.history.deep` | `{sessionId, before?, maxBytes?}` | `{turns:[...], nextBefore?:<uint>, hasMore:<bool>}` |
+| `session.attachment` | `{sessionId, attachmentId}` | `{attachment, data:"<base64>"}`——桥从本会话中查出完整的图片引用后才调用宿主。查不到 ID 时返回 `attachment-not-referenced`。并发冷读共享一次历史遍历，只缓存元数据。 |
 | `session.attachment.path` | `{sessionId, path}` | `{image:{path, mediaType?, bytes?, width?, height?}, data:"<base64>"}`——该会话自身持久记录点过的图像引用及该路径对应的文件字节。路径必须为绝对路径且与会话记录逐字节一致；否则返回 `path-not-in-session`、`not-found`、`not-an-image` 或 `frame-too-large` |
 | `session.prompt` | `{sessionId, text, requestId, attachments?, files?}`（有 `prompt.file.v1` 且带文件 receipt 时 `text` 可省略） | `{accepted:true}`（子代理 prompt 为 `{accepted:true, messageId?}`） |
 | `session.interrupt` | `{sessionId}` | `{ok:true}`——已知子代理路由到 `subagents/interruptByUser`；未知会话在 `session/agent-busy` 或 `session/not-found` 时复核血缘后才回退（普通会话 `not-found` 原样透传） |
@@ -136,7 +138,7 @@ fork 的方法同样什么都不解释。`session.fork` 把 `sessionId` 与客�
 
 用量通道读的是两件属于宿主、而不属于某台设备的事实，因此一个实例服务所有连接。`usage.session` 点名一条会话并回 `{contextWindow?, composition?}`：窗口是本进程看到宿主广播的最近一次 `request/context` 里的 `RequestContext.contextWindow`，组成则是本桥对「下一次请求由什么构成」的估算，分三格——`tools` 取最近一次 `request/header` 的 tools schema 原文，`system` 取最近一条 `system/message` 的文本，`messages` 取此后观察到的每一条 `user/message`、`assistant/message` 与 `tool/result` 的文本——每一格都是 UTF-8 字节数除以四再向下取整，并恒带 `estimated: true`，因为手机绝不能把估算当成宿主的读数。宿主没广播过的键是缺席而不是 0；会话存在而两项读数都取不到时回 `{}`——存在有三处证词：宿主自己的会话名册（与名册方法服务的是同一个 `session/list`，因此本桥从未观察过、当前也不 live 的会话同样算存在）、活会话存储，以及本进程折过的事件——三处都不认这条 id 时才回 `unknown-session`。名册只在另外两处都答不上时才读，且它的答案在五秒内复用，所以一次开屏连问几条只花一次读取；读不到名册的桥退回活会话存储与折叠两条证词。折叠从这一行挂载时开始，且从不读会话日志：挂载之前广播的事件不算读数，因此整段都跑在挂载之前的会话回 `{}`，而不是回一份全是 0 的组成。`usage.balance` 点名一条 provider 路由，回 `{provider, currency, total, toppedUp, granted, updatedAt}`（元口径的金额，取自 `balance_infos[0]`），或回 `{provider, unsupported, reason?}`，取值 `no-credential`、`not-deepseek-route`、`probe-failed`。这条路由必须是官方 DeepSeek 的 id（`deepseek`、`deepseek-official` 或 `deepseek-account`），并且它配置的 `baseURL` 缺席或落在 `https://api.deepseek.com`：余额端点报的是某一个 origin 的账户，拿它去查一个只是复用了 `deepseek` 这个 id 的转售 profile，会把官方账户的钱印在那条路由名下。对于 `deepseek-account`，桥直接经宿主 `ctx.deepseekAccount.getBalance` 读取钱包余额；对于官方 API 路由，在 DSH 0.2.3-alpha.2+ 上优先调用 `ctx.deepseekAuth.authorize(...)`，否则按宿主用量插件的同一套顺序解析凭据——先 pi-ai 记录 `llm-pi-ai/<provider>`，再 profile 的 `apiKeyEnv`，最后 DeepSeek 适配器自己的引用（默认 `DEEPSEEK_API_KEY`）——OAuth grant 在这里不算凭据，因为官方端点只认 API key。同一条读数按 provider + 凭据缓存 60 秒，并发调用合并成一次上游请求；401、超时与认不出的应答体都回 `probe-failed`，绝不把上一轮的读数当成当前值发出去。从未声明 `usage.v1` 的客户端，这两个方法都回 `unknown-method`，桥也不会替它折一条事件、更不会替它打一次上游请求。`usage.stats` 读的是另一个插件记的台账，所以它是 `usage.stats.v1` 背后独立的一个能力、也是独立的一条读路：一条 `GET /api/dsh-usage/overview`，外加——只在请求的窗口比那份文档自带的 30 天更深时——对台账确实记过的每一天各一条 `GET /api/dsh-usage/day?date=YYYY-MM-DD`。台账里没有条目的日子按真实的 0 过线（宿主自己对那些日期答的也是全 0 的一天），而路由不存在（`no-usage-plugin`）、连接不上、形状不符或太慢都回 `probe-failed` 并带一句短原因，绝不拿上一轮的读数顶上。同一个 `days` 窗口在本桥这一侧缓存 30 秒，并发调用合并进去，所以两台手机同时问只让宿主读一次。`usage.session` 在窗口旁边多了一个可选键：宿主没广播过 `request/context` 窗口时，应答可以带上 `modelContextWindow`，取自这条会话当前路由的 `GET {baseURL}/models`——按模型 id 精确匹配后依次取 `context_length`、`context_window`、`max_input_tokens` 里第一个可用值，按路由缓存十分钟，并带上这条路由自己的凭据。两个数字永不混用：`contextWindow` 恒为宿主实测，`modelContextWindow` 恒为模型声明，后者也永不与前者同时出现。
 
-`hello` 还携带客户端的能力声明，而能力是公告而非协商：无论 `cap` 里是什么，握手都回同一个帧，未知名字被忽略；单帧上限在两个方向上都是同一个常量——约束接收帧的 10 MiB，同时也是拟合快照、以及丢弃超限出站事件的同一份预算。本桥自己服务四十个内置能力，并在 `hello` 的 `capabilities` 里公告它们：`session.snapshot.trim.v1`、`session.snapshot.page.v1`、`questions.v1`、`questions.list.v1`、`subagent.thread.v1`、`jobs.v1`、`agents.v1`、`delta.v1`、`session.list.omit-archived.v1`、`session.deep-history.v1`、`frame.deflate.v1`、`session.list.compact.v1`、`session.snapshot.since.v1`、`session.fork.v1`、`commands.v1`、`workspace.v1`、`session.admin.v1`、`squads.v1`、`push.v1`、`usage.v1`、`usage.stats.v1`、`ui.v1`、`ui.list.v1`、`session.attachment.path.v1`、`approvals.query.v1`、`push.prefs.v1`、`push.fcm.v1`、`host.ops.v1`、`jobs.output.v1`、`jobs.kill.v1`、`schedule.v1`、`queue.v1`、`queue.edit.v1`、`search.v1`、`session.file-references.v1`、`prompt.file.v1`、`files.read.v1`、`diagnostics.v1` 与 `terminal.v1`——插件注册的能力不在其中，因为桥不是它的作者。`ui.v1` 是这里唯一一个「只有真实现了另一半的桥才敢公告」的能力：它背后整页以 `ui.request` 到达，用户的动作以 `ui.event` 回来，而早于这条通道的宿主一帧都不发。`ui.list.v1` 是它的对账读，与 `questions.list.v1` 同一种公告形状：只有标了 `complete` 的应答才允许客户端退休它手里的卡。`approvals.v1` 也不在其中，它由客户端声明、本桥刻意从不公告：它门控的是一次重放而不是通道本身，因此握手对每个客户端都是同一个帧（见下文审批通道）。`questions.list.v1` 是这里唯一「公告一个方法而不是改变一条通道」的能力：`question.list` 回答本桥此刻仍持有的提问，而只有标了 `complete` 的应答才允许客户端退休它手里的卡。第一个就是裁剪基线。未声明它的客户端——包括该能力出现之前写下的所有客户端——拿到的基线与协议 v1 一直以来提供的逐字节一致。声明了它的客户端拿到的是裁剪过的基线：每个回合内部只保留它能渲染的 entry（`user/message`、`assistant/message`、`tool/call`、`tool/result`、`subagent/catalog`），宿主自己的记账记录（`system/message`、`request/header` 之类）在量帧大小之前就被剔除。快照的其余部分不变：保留哪些回合、它们的顺序，以及每个回合的 `seq`、`endSeq`、`reason`、`time` 都是投影自己的取值；一个回合的 entry 若全是记账记录，该回合仍保留为 `entries` 为空的回合；`lastSeq` 仍是宿主游标。帧预算在其后生效——先裁 entry，再丢最旧的整回合，仍然装不下才回 `snapshot-too-large`。
+`hello` 还携带客户端的能力声明，而能力是公告而非协商：基础能力不随 `cap` 变化，私有线路目录则需明确声明，未知名字被忽略；单帧上限在两个方向上都是同一个常量——约束接收帧的 10 MiB，同时也是拟合快照、以及丢弃超限出站事件的同一份预算。本桥自己服务四十个内置能力，并在 `hello` 的 `capabilities` 里公告它们：`session.snapshot.trim.v1`、`session.snapshot.page.v1`、`questions.v1`、`questions.list.v1`、`subagent.thread.v1`、`jobs.v1`、`agents.v1`、`delta.v1`、`session.list.omit-archived.v1`、`session.deep-history.v1`、`frame.deflate.v1`、`session.list.compact.v1`、`session.snapshot.since.v1`、`session.fork.v1`、`commands.v1`、`workspace.v1`、`session.admin.v1`、`squads.v1`、`push.v1`、`usage.v1`、`usage.stats.v1`、`ui.v1`、`ui.list.v1`、`session.attachment.path.v1`、`approvals.query.v1`、`push.prefs.v1`、`push.fcm.v1`、`host.ops.v1`、`jobs.output.v1`、`jobs.kill.v1`、`schedule.v1`、`queue.v1`、`queue.edit.v1`、`search.v1`、`session.file-references.v1`、`prompt.file.v1`、`files.read.v1`、`diagnostics.v1` 与 `terminal.v1`——插件注册的能力不在其中，因为桥不是它的作者。`ui.v1` 是这里唯一一个「只有真实现了另一半的桥才敢公告」的能力：它背后整页以 `ui.request` 到达，用户的动作以 `ui.event` 回来，而早于这条通道的宿主一帧都不发。`ui.list.v1` 是它的对账读，与 `questions.list.v1` 同一种公告形状：只有标了 `complete` 的应答才允许客户端退休它手里的卡。`approvals.v1` 也不在其中，它由客户端声明、本桥刻意从不公告：它门控的是一次重放而不是通道本身，因此握手对每个客户端都是同一个帧（见下文审批通道）。`questions.list.v1` 是这里唯一「公告一个方法而不是改变一条通道」的能力：`question.list` 回答本桥此刻仍持有的提问，而只有标了 `complete` 的应答才允许客户端退休它手里的卡。第一个就是裁剪基线。未声明它的客户端——包括该能力出现之前写下的所有客户端——拿到的基线与协议 v1 一直以来提供的逐字节一致。声明了它的客户端拿到的是裁剪过的基线：每个回合内部只保留它能渲染的 entry（`user/message`、`assistant/message`、`tool/call`、`tool/result`、`subagent/catalog`），宿主自己的记账记录（`system/message`、`request/header` 之类）在量帧大小之前就被剔除。快照的其余部分不变：保留哪些回合、它们的顺序，以及每个回合的 `seq`、`endSeq`、`reason`、`time` 都是投影自己的取值；一个回合的 entry 若全是记账记录，该回合仍保留为 `entries` 为空的回合；`lastSeq` 仍是宿主游标。帧预算在其后生效——先裁 entry，再丢最旧的整回合，仍然装不下才回 `snapshot-too-large`。
 
 第二个能力 `session.snapshot.page.v1` 给首屏本身加上页预算。不声明时，一次快照仍是整个开帧窗口，逐字节与今天一致。声明之后，`session.snapshot` 只回最新一页，按 `maxBytes`（默认 524288，即 512 KiB；不是可用预算就拒绝，而不是悄悄夹取）衡量，并用 `session.history` 那同一套按 entry 的切片来切：一个回合的 entry 可以跨在这一页与下一页之间，而该回合保留自己的字段；比整页预算还大的单条 entry 独占一页；`snapshot-too-large` 再也不会回给这样的连接。预算按整个编码后的应答计量、从不按回合计量，因此它约束的是页而不是 entry：除最新那条 entry 自己就超过预算的情况之外，一页都在 `maxBytes` 之内，而那种情况下这一页就等于该 entry 的大小——一条 2.2 MB 的最新消息对着 512 KiB 的默认预算，回的是 2.2 MB 的一页，而一窗普通 entry 只回 513794 字节。这是分页快照仍可能付出的唯一代价。这一页带 `lastSeq` 与 `hasMore`，而它继续往回的游标就是它自己最旧那条 entry 的 `seq`——正是 `session.history` 的 `before` 所取的值，所以不再用 `nextBefore` 重述一遍。于是打开一个会话只需一页，`session.history` 以同样的 512 KiB 页把窗口其余部分往回走完。 让重连变便宜的能力是 `session.snapshot.since.v1`，而它要两处声明同时成立才改变任何东西：握手里的能力，以及请求里的 `sinceSeq`；缺任何一处，应答逐字节等于该能力出现之前的协议 v1，且不加任何字段，因此客户端可以先接受这个名字，再逐项依赖它。两处都成立时，客户端报出它已持有的那份快照的持久 `lastSeq`——宿主 cursor，从不是本连接自己的事件序号——桥则对着当前 follow 窗口证明连续性：只有当该窗口最旧那条 entry 的 seq 小于等于 `sinceSeq + 1`，或窗口为空时，应答才是增量 `{turns:[...], lastSeq, mode:"since", reset:false}`，只携带该水位之上被发出的 entry，且每个回合保留自己原本的 `seq`、`endSeq`、`reason` 与 `time`，与基线所呈现的形状一致。客户端从不渲染的 entry 仍是窗口持有的 entry，所以这个证明读的是未裁剪的窗口，只可能更保守。窗口若已经滚过该水位，就无法证明链条没断，此时——以及增量装不进一帧 10 MiB 时——应答是本连接本来就会收到的那份基线，另加 `mode:"full"` 与 `reset:true`，这是唯一让客户端丢弃自己副本的应答。裁剪、分页预算与单帧上限都没有动：增量切自同一份投影，而 reset 应答就是今天的应答加上这两个字段。
 
@@ -151,6 +153,8 @@ fork 的方法同样什么都不解释。`session.fork` 把 `sessionId` 与客�
 `session.list` 除名册自身字段外还带上手机用来分组与命名的元数据：`cwd`、`parentSessionId`、`origin` 只在宿主确实上报时才出现，`blank` 始终存在，`archived` 只在本次进程能读到宿主归档集时出现——读不到就省略该键，而不是回 `false`。已归档的会话根本不是一行：归档集每次列出只读一次，其中的 id 在构造该行之前就被跳过，因此真正穿过去的标记永远是 `false`，而手机本来要藏起来的那些行一个字节都不再花。`title` 就是该行自己带来的名字：宿主自己的 `projections.values.title`，冷会话与活跃会话都由它同步从投影缓存里折出；取不到才退回本连接已经通过 `session.titles` 解析过的值，再取不到才是 `""`。因此列名册仍然只是一次调用，不会给每一行挂上一次标题读取；而 `session.titles` 依旧是活跃会话的即时来源——改名之后最先刷新的就是它——手机要给冷会话命名，两个方法都不必调用。`session.titles` 用宿主自己的标题服务回答一批 1 到 100 个 id——读的是本进程的活跃会话，绝不为每个会话各开一条 follow 流——且每个被请求的 id 都是键：本宿主没有活跃持有的 id、或标题尚未落地的 id，一律回 `""`。一个已解析的标题会在 10 秒内被直接复用，之后才再问服务，因此重命名最多要等这么久才可见。与其它会话方法一样，没有设备令牌时两者都回 `unpaired`。
 
 紧凑名册是同一份名册的另一种形态，需要两半同时出现：`session.list.compact.v1` 能力，以及请求里至少一个紧凑参数。`cwd` 是布尔值，决定绝对目录是否过线；`maxRows` 把名册切成每页这么多行；`after` 是上一页最后一行的 id，因此是续页而不是重取。行按最近优先排序、id 作平手判据，这正是 `after` 成为游标而不是位置的原因；`nextAfter` 只在后面还有行时出现，而指不到任何行的游标回第一页——就像本窗口从未签发过的 delta 令牌回 reset。`updatedAt` 只在本连接尚未把该 id 的这个值发给该客户端时出现，因此重复列出时一个都不带；`compact:true` 表明这些行就在这个 schema 下，于是缺失的 `updatedAt` 永远不会被误读成宿主从来没有的值。不带任何紧凑参数的请求，以及未声明该能力的客户端发出的每一次请求，都按上面的 schema 得到整份名册，逐字节相同。紧凑页与 `since` 令牌是两个不同问题各自的答案，同时出现的请求以 `invalid-args` 拒绝。
+
+移动客户端可在 `session.snapshot`、`session.history` 和 `session.history.deep` 上指定 `includeWork: true`。此时会在分页前和对应跟随流中，将嵌套的待办与文件操作（`todo_write`、`read`、`read_image`、`edit`、`write`、`apply_patch`）投影为调用与结果记录。保留真实子调用 ID、路径、任务状态与有界文件差异，不附加程序源码或原始子工具输出。实时 `tool-result` 事件可带含 `path`、`operation`、`diffs` 的可选 `meta`。未传标记的请求保持原行为。
 
 ## 事件
 
@@ -312,6 +316,7 @@ curl -s http://127.0.0.1:3080/remote-bridge/pair/token
 `@linxin666/dsh-remote-bridge` 拥有完整的公网与局域网接入栈：
 - **中继身份与租约**：`relay-registry` 在 `$DSH_HOME/remote-web-ui-registry/<profile>.json` 下持久化中继身份（id 与 secret）；改 relay 配置会重挂载插件行。在未配置隧道（`tunnel.mode === 'off'`）且尚无已配对设备时，插件启动保持静默，不铸造身份也不申领租约；仅当名册读出已配对设备、本机打开配对面板取码、新设备完成配对或开启隧道时才按需触发申领（同时过滤 `idle`/`claiming`/`dialing` 过渡态日志并对连续相同的失败日志去重）。当以 `relay=false` 挂载且盘上存在身份时，挂载时撤销上一次留下的注册行并 `pair.release()` 释放租约各一次（失败各记一行；卸载时不释放也不撤行，保留手机收藏地址由服务端 GC 回收；`relay=false` 挂载绝不铸造新身份，盘上无身份时零副作用、不写盘）。
 - **中继连接器**：`relay-connector` 并行维护快速隧道与命名隧道连接器；`relay-bridge-connector` 经 WSS 连接 Cloudflare Durable Object 会合点，并将连接状态记录在 `$DSH_HOME/remote-web-ui-relay-bridge.json`（状态文件写入经行为级验证，缺省落到 `$DSH_HOME`，非源码文本断言）。
+- **中继保活**：出站 WebSocket 升级限时 12 秒。连接器每 15 秒发一次控制帧 ping，收到任何入站数据即清零漏答次数。连续两次未获回应时在下一个检查点断开并退避重拨（默认 1–30 秒）。控制帧独立于手机心跳，不进入会话消息。
 - **隧道生命周期**：`tunnel`、`tunnel-plan` 与 `tunnel-orphan` 管理平台原生 `cloudflared` 子进程，具备指数退避重启机制并自动清理崩溃遗留的孤儿进程。
 - **命名隧道端口同步**：`ingress-sync` 在宿主监听端口变化时，把 Cloudflare 命名隧道的 ingress 规则原子收敛到本机闸门端口。
 - **局域网转发与防火墙**：`lan`、`lan-bind`、`lan-bind-plan`、`lan-forward`、`host-bind-capability` 与 `firewall` 管理局域网边缘转发器与操作系统防火墙规则（Windows Defender 与 Linux firewalld/ufw/iptables），宿主 webserver 本身始终严格保持回环绑定。
@@ -335,7 +340,9 @@ curl -s http://127.0.0.1:3080/remote-bridge/pair/token
 | `relayControlUrl` | string | `'https://dsh-market.com/api/relay'` | 中继控制面基址，claim/release/register/unregister 都从它派生。 |
 | `relayPublicSuffix` | string | `'.dsh-market.com'` | 稳定主机名后缀。 |
 | `autoTunnel` | boolean | `false` | 是否启动指向入站网关的 Cloudflare 快速隧道。 |
-| `lanBind` | boolean | `undefined`（关） | 是否启动监听本机局域网 IPv4 地址的局域网转发器。 |
+| `lanBind` | boolean | `undefined`（关） | 仅在私网 IPv4 地址上启动转发器。每 15 秒检查一次，保留仍可用的地址，原地址消失后重新绑定或停止。 |
+| `transportMdns` | boolean | `false` | 仅在私网 IPv4 转发器正在监听时公告 `_whale-remote._tcp` 和公开身份提示。 |
+| `transportNat` | boolean | `false` | 显式开启独立 TLS 监听的 NAT-PMP 租约。需同时启用 `lanBind` 并完成下方网络配置。 |
 | `tunnelToken` | string | `undefined` | 运行 Cloudflare 命名隧道所需的隧道令牌。 |
 | `publicBaseUrl` | string | `undefined` | 命名隧道的固定公网 HTTPS 基地址。 |
 | `ingressSync` | boolean | `false` | 是否自动将命名隧道 ingress 服务端口同步至 Cloudflare。 |
@@ -345,6 +352,28 @@ curl -s http://127.0.0.1:3080/remote-bridge/pair/token
 | `profile` | string | `'desktop'` | 受管 profile 名称（缺省读取 `$DSH_PROFILE` 或 `'desktop'`）。 |
 
 本文中的协议级取值——30 秒一次性 bootstrap token、仅 loopback 的 token 端点、10 MiB 单帧上限、固定的 `/ios/v1` 路径——都是协议 v1 常量而非可配置项。配对与吊销保存在 `$DSH_HOME/remote-bridge/devices.json` 设备名册中。
+
+### 自适应连接
+
+在可信网络保留 `relay`，并设置 `lanBind: true`。两条线路同时就绪时，公网配对二维码在 fragment 里附加可选的 `&lan=`，存放经 URL 编码的私网 IPv4 WebSocket 地址，不进入升级请求。若码中只有局域网地址而需要外网访问，等公网租约就绪后重新取码。请勿公开二维码或复制的链接。
+
+手机用设备身份完成 AEAD 确认后重新连接，同时声明 `transport.p2p.v1` 和 `transport.routes.v1` 时，能从 `hello.r.transport` 取得签名的 TCP 地址目录。原连接可刷新目录，无需重复 `hello`。只有 Bearer 或只有配对码的连接不下发目录。`$DSH_HOME/remote-bridge/transport.pk8` 是跨重启保留的宿主签名身份，需妥善保密；若身份变更，请先核实宿主再重新配对。
+
+可设置 `DSH_REMOTE_DIRECT_ORIGINS`，以逗号分隔直连 WSS 地址（域名、IPv4 或带方括号的 IPv6，不带路径、凭据或查询串）。最多考虑 16 项，包含自动映射。请配置证书，仅将 `/ios/v1` 转给桥接服务。这些地址只作为候选，并不保证网络可达。
+
+如需 NAT-PMP 租约，仅在自己管理的网络开启 `transportNat: true`。将 `DSH_REMOTE_NAT_GATEWAY` 设为私网 IPv4 路由器，将 `DSH_REMOTE_NAT_HOST` 设为唯一 A 记录与网关公网地址一致的域名，`DSH_REMOTE_NAT_CERT_FILE` / `DSH_REMOTE_NAT_KEY_FILE` 分别设为仓外 TLS 证书链和私钥的绝对路径。这会额外开放独立的 WSS 监听，**不映射** DSH 网页端口。只接收 `/ios/v1`，强制设备或配对码 AEAD，在租期过半时续约，失败撤回地址公告。系统防火墙也须允许该监听。运营商级 NAT、网关不支持、DNS 不一致或证书缺失时，已配置的中继仍然可用。这不是 UDP 打洞。
+
+### 可选多路径与区域中继
+
+部署 Whale 的 `Server/edge`（Go 1.26+）后，在宿主进程通过密钥管理器设置 `DSH_REMOTE_EDGES`。值为最多三个对象的 JSON 数组，每个对象含唯一 `origin`（规范 `https://域名[:端口]`，无路径）、`secret`（与相应 `WHALE_EDGE_SECRET` 配对的独立 32 字节随机值，无填充 base64url），可选 `match`（`公网IPv4:端口`，1024–65535）。未设置或无效时关闭。不要把密钥放进二维码、配置仓库或日志。各区域使用独立域名和密钥；同区的 WSS、HTTPS、HTTP/3 和观测流量须到同一实例。
+
+仅已配对且设备 AEAD 确认的连接可在两个目录能力之外再协商 `transport.bond.v1`。自动模式可并行维护多个区域，已有合格备用入口的直连只预热中继；中继连接还可请求 UDP 与 TCP 同时打开。路径需通过双向认证，丢包只补发该会话的同一密文，序号去重；不会把未决写操作作为新 RPC 重放。区域出口为 HTTPS（系统可协商 HTTP/3），不是手机到宿主的原生 QUIC 直连。故障期间仍可能延迟、回退或重连。请保留原有配对和公网入口；不保证穿透所有运营商网络。
+
+### 原生 QUIC 直达本机
+
+手机要直达宿主，请将配套 Whale `Server/edge` 可执行文件安装在**同一台宿主电脑**。配置五个环境变量：绝对路径 `DSH_REMOTE_QUIC_BIN`、`DSH_REMOTE_QUIC_CERT`（受信 PEM 证书链）、`DSH_REMOTE_QUIC_KEY`（PEM 私钥），以及 `DSH_REMOTE_QUIC_ADDR`（UDP 绑定地址，例如 `0.0.0.0:7443`）和 `DSH_REMOTE_QUIC_ORIGIN`（规范公网 HTTPS 源，例如 `https://pc.example.org:7443`，不带路径）。域名必须匹配证书，UDP 须能直达本机。桥以 `direct` 模式启动程序并通过本地管道通信，不要公开控制通道。不需要区域服务。
+
+仅在完成配对设备 AEAD 确认、签名目录协商及 `transport.bond.v1` 且监听端已就绪时，兼容手机才可协商 `transport.direct-quic.v1`。iOS 使用原生 `whale-v1` QUIC 流。Android 使用单条全双工 HTTP/3 流，确认实际协商 `h3` 后才发送槽标识。只有已认证的业务确认才计作 QUIC 交付。请保留 WSS 引导与回退，不能保证 UDP 必然可达。旧目录保留的 `transport.quic.v1` 候选未放开。
 
 ## Web GUI 配对面板
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { firewallActionNeeded, forwardPlanOf, isLanReachableBind, resolveManagedProfile, type LanBindCapability } from '../src/host/lan-bind-plan.ts'
+import { firewallActionNeeded, forwardPlanOf, privateLanCandidates, isLanReachableBind, resolveManagedProfile, type LanBindCapability } from '../src/host/lan-bind-plan.ts'
 
 describe('resolveManagedProfile', () => {
   it('operator: an explicit config wins over the launched profile and the environment', () => {
@@ -33,6 +33,19 @@ const CONCRETE_HOST: LanBindCapability = { wildcardSupported: false, candidates:
 const NO_CANDIDATE_HOST: LanBindCapability = { wildcardSupported: false, candidates: [] }
 
 describe('forwardPlanOf', () => {
+  it('operator keeps a live interface on reorder but rebinds after Wi-Fi changes without exposing a public interface', () => {
+    // Given a host with a public interface and two private ones
+    const addresses = ['203.0.113.1', '10.0.0.7', '192.168.0.6']
+    // When the current interface persists, disappears, or all private addresses disappear
+    const stable = privateLanCandidates(addresses, '192.168.0.6')
+    const moved = privateLanCandidates(addresses.slice(0, 2), '192.168.0.6')
+    const away = privateLanCandidates(addresses.slice(0, 1), '10.0.0.7')
+    // Then only private interfaces are selected and reordering does not tear down an active listener
+    expect(stable).toEqual(['192.168.0.6', '10.0.0.7'])
+    expect(moved).toEqual(['10.0.0.7'])
+    expect(away).toEqual([])
+  })
+
   it('operator: the toggle off leaves the LAN edge off', () => {
     // Given the toggle off, or never flipped at all
     // When the LAN edge is planned

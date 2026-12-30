@@ -1,6 +1,6 @@
 
 import { isAbsolute } from 'node:path'
-import { attachmentPathsOf, oldestSeqOf, readAttachment, type AttachmentFacts } from './attachment-paths.ts'
+import { attachmentPathsOf, oldestSeqOf, readAttachment, sessionImages, type AttachmentFacts, type SessionImageRef } from './attachment-paths.ts'
 import type { ApprovalRegistry } from './approvals.ts'
 import { commandItems, commandsUnavailable } from './commands.ts'
 import type { DeviceRoster, PushEnvironment, PushLiveActivityToken, PushRegistration } from './devices.ts'
@@ -70,6 +70,10 @@ import {
   METHOD_CAPABILITY,
   METHOD_APPROVAL_RESOLVE,
   METHOD_HELLO,
+  CAP_TRANSPORT_P2P,
+  CAP_DIRECT_QUIC,
+  METHOD_TRANSPORT_BOND,
+  METHOD_TRANSPORT_ROUTES,
   METHOD_JOBS_LIST,
   METHOD_PAIR_BEGIN,
   METHOD_PAIR_FINISH,
@@ -163,6 +167,9 @@ export interface BridgeTransport {
   send(text: string): void
   close(code: number, reason: string): void
   frameDeflate?(declared: boolean): void
+  hasRegions?: boolean
+  quicReady?: () => boolean
+  openBond?: (standby: boolean, direct: boolean) => Record<string, unknown> | undefined
 }
 
 export interface RelayTierFace {
@@ -196,6 +203,7 @@ export interface BridgeConnectionOptions {
   readonly liveActivity?: LiveActivityNotifier
   readonly turnEndQuiet?: TurnEndQuietGate
   readonly relay?: RelayTierFace
+  readonly routeCatalog?: () => Record<string, unknown> | undefined
   readonly onPushRegistered?: () => void
   readonly onDeviceEnrolled?: () => void
   readonly onDeviceRevoked?: (deviceId: string) => void
@@ -206,6 +214,7 @@ export interface BridgeConnectionOptions {
 
 export interface ConnectionAuth {
   readonly deviceId: string
+  readonly aeadDevice?: boolean
 }
 
 export function sameSessionAddress(left: SessionAddress, right: SessionAddress): boolean {
@@ -237,6 +246,8 @@ interface Subscription {
   opened: Promise<Opening>
   advanced: boolean
   watermark: number
+  includeWork?: boolean
+  images?: Map<string, SessionImageRef>
 }
 
 interface CallFailure {
@@ -250,7 +261,10 @@ type DispatchOutcome = { readonly ok: true; readonly r: unknown } | CallFailure
 interface AttachmentWhitelist {
   readonly asOfSeq: number
   readonly facts: ReadonlyMap<string, AttachmentFacts>
+  readonly images: ReadonlyMap<string, SessionImageRef>
 }
+
+type AttachmentLookup = { readonly ok: true; readonly index: AttachmentWhitelist } | CallFailure
 
 type BaselineAnswer =
   | { readonly ok: true; readonly r: { readonly turns: readonly SnapshotTurn[]; readonly lastSeq: number; readonly hasMore?: boolean } }
@@ -638,6 +652,7 @@ export class BridgeConnection {
   readonly #id = `c${connectionSeq += 1}`
   readonly #options: BridgeConnectionOptions
   readonly #transport: BridgeTransport
+  readonly #aeadDevice: boolean
   readonly #sequence = new EventSequence()
   readonly #subscriptions = new Map<string, Subscription>()
   readonly #queueResumeStates = new Map<string, { epoch: number; state: 'in-flight' | 'attempted' }>()
@@ -667,6 +682,7 @@ export class BridgeConnection {
 
 
   readonly #attachmentWhitelists = new Map<string, AttachmentWhitelist>()
+  readonly #attachmentLookups = new Map<string, Promise<AttachmentLookup>>()
   #capabilities: ReadonlySet<string> = new Set()
 
   readonly #lineage = new Map<string, string>()
@@ -719,6 +735,7 @@ export class BridgeConnection {
     this.#options = options
     this.#transport = transport
     this.#deviceId = auth?.deviceId
+    this.#aeadDevice = auth?.aeadDevice === true
     this.#lastSendAt = options.now()
     this.#connectedAt = options.now()
     this.#ops = new OpsService({
@@ -875,6 +892,8 @@ export class BridgeConnection {
     }
     for (const subscription of this.#subscriptions.values()) subscription.controller.abort()
     this.#subscriptions.clear()
+    this.#attachmentWhitelists.clear()
+    this.#attachmentLookups.clear()
     this.#deltaHolds.clear()
     this.#queueResumeStates.clear()
     this.#queueResumeEpochs.clear()
@@ -1058,6 +1077,17 @@ export class BridgeConnection {
     if (!builtIn) return await this.#extension(frame)
     switch (frame.m) {
       case METHOD_HELLO: return this.#hello(frame.p)
+      case METHOD_TRANSPORT_BOND: {
+        const offer = this.declares(METHOD_TRANSPORT_BOND) && this.#routes() !== undefined
+          ? this.#transport.openBond?.(frame.p.standby === true, this.declares(CAP_DIRECT_QUIC) && frame.p.direct === true) : undefined
+        return offer === undefined ? refusal(CODE_UNKNOWN_METHOD, `unknown method ${frame.m}`) : { ok: true, r: offer }
+      }
+      case METHOD_TRANSPORT_ROUTES: {
+        const transport = this.#routes()
+        return transport === undefined
+          ? refusal(CODE_UNKNOWN_METHOD, `unknown method ${frame.m}`)
+          : { ok: true, r: { transport } }
+      }
       case METHOD_PAIR_BEGIN: return this.#pairBegin(frame.p)
       case METHOD_PAIR_FINISH: return await this.#pairFinish(frame.p)
       case METHOD_SESSION_LIST: return await this.#sessionList(frame.p)
@@ -1193,6 +1223,11 @@ export class BridgeConnection {
 
 
 
+  #routes(): Record<string, unknown> | undefined {
+    if (!this.#aeadDevice || !this.paired || !this.declares(CAP_TRANSPORT_P2P) || !this.declares(METHOD_TRANSPORT_ROUTES)) return undefined
+    return this.#options.routeCatalog?.()
+  }
+
   #servedCapabilities(): string[] {
     const capabilities = [...SERVED_CAPABILITIES]
 
@@ -1218,13 +1253,22 @@ export class BridgeConnection {
 
 
     const relayOrigin = this.#options.relay?.origin()
+    const transport = this.#routes()
+    const capabilities = this.#servedCapabilities()
+    if (transport !== undefined) capabilities.push(CAP_TRANSPORT_P2P, METHOD_TRANSPORT_ROUTES)
+    if (transport !== undefined && this.declares(METHOD_TRANSPORT_BOND) && this.#transport.openBond) {
+      const direct = this.declares(CAP_DIRECT_QUIC) && this.#transport.quicReady?.() === true
+      if (direct || this.#transport.hasRegions) capabilities.push(METHOD_TRANSPORT_BOND)
+      if (direct) capabilities.push(CAP_DIRECT_QUIC)
+    }
     return {
       ok: true,
       r: {
         proto: PROTO,
         minor: MINOR,
         server: SERVER_ID,
-        capabilities: this.#servedCapabilities(),
+        capabilities,
+        ...(transport === undefined ? {} : { transport }),
         resume: 'snapshot',
         auth: this.paired ? 'paired' : 'unpaired',
         ...(relayOrigin === undefined ? {} : { relay: { origin: relayOrigin } }),
@@ -1518,12 +1562,12 @@ export class BridgeConnection {
     if (sessionId === undefined) return refusal(CODE_INVALID_ARGS, 'session.snapshot requires sessionId')
     const unfollowable = await this.#unfollowable(sessionId)
     if (unfollowable !== undefined) return refusal(CODE_SESSION_NOT_FOLLOWABLE, unfollowable)
-    const opening = await this.#openingForBaseline(sessionId)
+    const opening = await this.#openingForBaseline(sessionId, payload.includeWork === true)
     if (!opening.ok) return refusal(opening.code, `session ${sessionId} produced no opening frame (${opening.msg})`)
 
 
 
-    const window = turnsOfRecords(opening.baseline.records)
+    const window = turnsOfRecords(opening.baseline.records, payload.includeWork === true)
     const projection = this.#trimmedFor(window)
     const lastSeq = opening.baseline.cursor
 
@@ -1692,9 +1736,9 @@ export class BridgeConnection {
     if (!budget.ok) return budget
     const unfollowable = await this.#unfollowable(sessionId)
     if (unfollowable !== undefined) return refusal(CODE_SESSION_NOT_FOLLOWABLE, unfollowable)
-    const opening = await this.#openingForBaseline(sessionId)
+    const opening = await this.#openingForBaseline(sessionId, payload.includeWork === true)
     if (!opening.ok) return refusal(opening.code, `session ${sessionId} produced no opening frame (${opening.msg})`)
-    const page = pageTurns(this.#projectionOf(opening.baseline.records), before, budget.maxBytes, (turns, nextBefore, hasMore) =>
+    const page = pageTurns(this.#trimmedFor(turnsOfRecords(opening.baseline.records, payload.includeWork === true)), before, budget.maxBytes, (turns, nextBefore, hasMore) =>
       Buffer.byteLength(JSON.stringify(responseFrame(id, { turns, ...(nextBefore === undefined ? {} : { nextBefore }), hasMore })), 'utf8'))
     return {
       ok: true,
@@ -1738,7 +1782,8 @@ export class BridgeConnection {
     if (!cut.ok) return cut
     const store = await this.#storePageOf(sessionId, cut.cut, before)
     if (!store.ok) return store
-    const projection = turnsOfRecords(store.records)
+    this.#rememberImages(this.#subscriptions.get(sessionId), store.records)
+    const projection = turnsOfRecords(store.records, payload.includeWork === true)
     const oldestOf = (turns: readonly SnapshotTurn[]): number | undefined => turns[0]?.entries[0]?.seq
     const page = pageTurns(projection, before, budget.maxBytes, (turns, nextBefore, hasMore) => {
 
@@ -1825,10 +1870,6 @@ export class BridgeConnection {
     })
   }
 
-
-  #projectionOf(records: readonly unknown[]): readonly SnapshotTurn[] {
-    return this.#trimmedFor(turnsOfRecords(records))
-  }
 
 
   #trimmedFor(turns: readonly SnapshotTurn[]): readonly SnapshotTurn[] {
@@ -1968,9 +2009,21 @@ export class BridgeConnection {
     if (sessionId === undefined || attachmentId === undefined) {
       return refusal(CODE_INVALID_ARGS, 'session.attachment requires sessionId and attachmentId')
     }
-    const call = await this.#unary('session', 'attachment', { sessionId, attachmentId })
+    let attachment = this.#subscriptions.get(sessionId)?.images?.get(attachmentId)
+    if (attachment === undefined) {
+      const lookup = await this.#sessionAttachments(sessionId)
+      if (!lookup.ok) return lookup
+      attachment = lookup.index.images.get(attachmentId)
+    }
+    if (attachment === undefined) return refusal('attachment-not-referenced', 'no matching image reference in this session')
+    if (4 * Math.ceil(attachment.bytes / 3) >= MAX_FRAME_BYTES) {
+      return refusal(FRAME_TOO_LARGE, 'the image cannot fit one response frame')
+    }
+    const call = await this.#unary('session', 'attachment', { sessionId, attachment })
     if (!call.ok) return call
-    if (!isRecord(call.value)) return refusal(CODE_INTERNAL, 'session/attachment returned no attachment')
+    if (!isRecord(call.value) || !isRecord(call.value.attachment) || call.value.attachment.attachmentId !== attachmentId) {
+      return refusal(CODE_INTERNAL, 'session/attachment returned a mismatched image reference')
+    }
     const bytes = Buffer.byteLength(JSON.stringify(responseFrame(id, call.value)), 'utf8')
     if (bytes > MAX_FRAME_BYTES) {
       return refusal(FRAME_TOO_LARGE, `attachment ${attachmentId} needs ${bytes} bytes, past the ${MAX_FRAME_BYTES} byte frame`)
@@ -2011,9 +2064,9 @@ export class BridgeConnection {
     if (!isAbsolute(path)) {
       return refusal(CODE_INVALID_ARGS, `session.attachment.path requires an absolute path, got ${path}`)
     }
-    const whitelist = await this.#sessionAttachmentPaths(sessionId)
+    const whitelist = await this.#sessionAttachments(sessionId)
     if (!whitelist.ok) return whitelist
-    const facts = whitelist.facts.get(path)
+    const facts = whitelist.index.facts.get(path)
     if (facts === undefined) {
       return refusal(CODE_PATH_NOT_IN_SESSION, `${path} is not an image session ${sessionId} offloaded`)
     }
@@ -2038,9 +2091,33 @@ export class BridgeConnection {
 
 
 
-  async #sessionAttachmentPaths(
-    sessionId: string,
-  ): Promise<{ readonly ok: true; readonly facts: ReadonlyMap<string, AttachmentFacts> } | CallFailure> {
+  #rememberImages(subscription: Subscription | undefined, records: readonly unknown[]): void {
+    if (subscription === undefined || subscription.controller.signal.aborted) return
+    for (const image of sessionImages(records)) {
+      const refs = subscription.images ??= new Map<string, SessionImageRef>()
+      refs.delete(image.attachmentId)
+      refs.set(image.attachmentId, image)
+      if (refs.size > 512) {
+        const oldest = refs.keys().next().value
+        if (oldest !== undefined) refs.delete(oldest)
+      }
+    }
+  }
+
+  // A screenful of cold thumbnails should cost one history walk, not one per image.
+  async #sessionAttachments(sessionId: string): Promise<AttachmentLookup> {
+    const existing = this.#attachmentLookups.get(sessionId)
+    if (existing !== undefined) return existing
+    const lookup = this.#loadAttachmentIndex(sessionId)
+    this.#attachmentLookups.set(sessionId, lookup)
+    try {
+      return await lookup
+    } finally {
+      this.#attachmentLookups.delete(sessionId)
+    }
+  }
+
+  async #loadAttachmentIndex(sessionId: string): Promise<AttachmentLookup> {
     const unfollowable = await this.#unfollowable(sessionId)
     if (unfollowable !== undefined) return refusal(CODE_SESSION_NOT_FOLLOWABLE, unfollowable)
     const projections = await this.#unary('session', 'projections', { sessionId })
@@ -2055,12 +2132,14 @@ export class BridgeConnection {
     }
     const remembered = this.#attachmentWhitelists.get(sessionId)
     if (remembered !== undefined && remembered.asOfSeq === cut) {
-      this.#rememberAttachmentWhitelist(sessionId, cut, remembered.facts)
-      return { ok: true, facts: remembered.facts }
+      this.#rememberAttachmentWhitelist(sessionId, remembered)
+      return { ok: true, index: remembered }
     }
     const facts = new Map<string, AttachmentFacts>()
+    const images = new Map<string, SessionImageRef>()
     let before: number | undefined
     for (;;) {
+      if (this.#disposed) return refusal(CODE_SNAPSHOT_UNAVAILABLE, 'connection closed')
       const store = await this.#storePageOf(sessionId, cut, before)
       if (!store.ok) {
         return store.code === CODE_HOST_SESSION_NOT_FOUND
@@ -2068,26 +2147,21 @@ export class BridgeConnection {
           : store
       }
       for (const [named, entry] of attachmentPathsOf(store.records)) facts.set(named, entry)
+      for (const image of sessionImages(store.records)) images.set(image.attachmentId, image)
       const oldest = oldestSeqOf(store.records)
 
 
       if (!store.hasMore || oldest === undefined || (before !== undefined && oldest >= before)) break
       before = oldest
     }
-    this.#rememberAttachmentWhitelist(sessionId, cut, facts)
-    return { ok: true, facts }
+    const index = { asOfSeq: cut, facts, images }
+    if (!this.#disposed) this.#rememberAttachmentWhitelist(sessionId, index)
+    return { ok: true, index }
   }
 
-
-
-
-
-
-
-
-  #rememberAttachmentWhitelist(sessionId: string, asOfSeq: number, facts: ReadonlyMap<string, AttachmentFacts>): void {
+  #rememberAttachmentWhitelist(sessionId: string, index: AttachmentWhitelist): void {
     this.#attachmentWhitelists.delete(sessionId)
-    this.#attachmentWhitelists.set(sessionId, { asOfSeq, facts })
+    this.#attachmentWhitelists.set(sessionId, index)
     while (this.#attachmentWhitelists.size > ATTACHMENT_WHITELIST_SESSIONS) {
       const oldest = this.#attachmentWhitelists.keys().next().value
       if (oldest === undefined) break
@@ -3291,6 +3365,7 @@ export class BridgeConnection {
 
 
       this.#authorized.add(subscription.sessionId)
+      this.#rememberImages(subscription, baseline.records)
       subscription.watermark = Math.max(subscription.watermark, baseline.cursor)
       void this.#drain(subscription, iterator)
       return { ok: true, baseline }
@@ -3304,6 +3379,7 @@ export class BridgeConnection {
 
 
     const memory = {
+      get includeWork() { return subscription.includeWork === true },
       subagentThread: this.declares(CAP_SUBAGENT_THREAD),
       spawnCalls: new SpawnCallIndex(),
     }
@@ -3319,6 +3395,7 @@ export class BridgeConnection {
         const watermarkBefore = subscription.watermark
         if (eventSeq !== undefined && eventSeq <= watermarkBefore) continue
         if (eventSeq !== undefined) subscription.watermark = eventSeq
+        if (isRecord(next.value) && next.value.type === 'event') this.#rememberImages(subscription, [next.value])
         const delta = deltaOfFollowFrame(next.value, this.#toolCalls, this.#messages, memory)
         if (delta === undefined) continue
         this.#emitSessionDelta(subscription.sessionId, { sessionId: subscription.sessionId, ...delta }, eventSeq)
@@ -3402,12 +3479,15 @@ export class BridgeConnection {
 
 
 
-  async #openingForBaseline(sessionId: string): Promise<Opening> {
-    const subscription = this.#ensureSubscription(sessionId)
-    if (!subscription.advanced) return this.#awaitOpening(subscription)
-    this.#forget(subscription)
-    subscription.controller.abort()
-    return this.#awaitOpening(this.#ensureSubscription(sessionId))
+  async #openingForBaseline(sessionId: string, includeWork: boolean): Promise<Opening> {
+    let subscription = this.#ensureSubscription(sessionId)
+    if (subscription.advanced) {
+      this.#forget(subscription)
+      subscription.controller.abort()
+      subscription = this.#ensureSubscription(sessionId)
+    }
+    subscription.includeWork = includeWork
+    return this.#awaitOpening(subscription)
   }
 
 

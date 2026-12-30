@@ -382,9 +382,19 @@ export function apply(ctx: Context, config?: Config): void {
       const disposeNativeService = tryProvideService(ctx, AGENTS_HARNESS_NATIVE_SERVICE, createAgentsHarnessNativeFace({ harness: harnessService, mirror: nativeMirror }))
       if (disposeNativeService !== undefined) disposers.push(disposeNativeService)
       disposers.push(() => { nativeMirror.dispose() })
+      const tracksLeadReport = (leadSessionId: string): boolean => {
+        try {
+          const agent = resolveAgents(ctx)?.get(leadSessionId)
+          if (agent === undefined) return false
+          return resolveTeamMode(ctx)?.isEnabled(agent) === true
+        } catch {
+          return false
+        }
+      }
       const leadMonitor = new LeadReportMonitor({
         agents: () => resolveAgents(ctx),
         subagents: () => readService<LeadSubagentsFace>(ctx, 'subagents', true),
+        tracksLead: tracksLeadReport,
         log: (message, detail) => warn(ctx, '[dsh-agents] ' + message, detail),
       })
       disposers.push(() => { leadMonitor.dispose() })

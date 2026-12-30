@@ -89,7 +89,10 @@ const FULL_REPORT = [
   'What I did not verify: production rollout',
 ].join('\n')
 
-function makeMonitor(options: { labelFor?: (id: string) => string | undefined } = {}) {
+function makeMonitor(options: {
+  labelFor?: (id: string) => string | undefined
+  tracksLead?: (id: string) => boolean
+} = {}) {
   const timers = new ManualTimers()
   const agents = new Map<string, FakeAgentState>()
   const lead = makeFakeAgent('lead-1')
@@ -109,6 +112,7 @@ function makeMonitor(options: { labelFor?: (id: string) => string | undefined } 
     now: () => timers.now,
     uuid: () => `ask-${String(++uuidSeq)}`,
     labelFor: options.labelFor ?? (id => `thread-${id.slice(-1)}`),
+    ...(options.tracksLead === undefined ? {} : { tracksLead: options.tracksLead }),
   })
   return { monitor, timers, agents, lead, reworks }
 }
@@ -198,6 +202,28 @@ describe('Lead thread reporting and unified Ask', () => {
     expect(lead.sent[0]?.wakeup).toBe(true)
     expect(lead.wakes.count).toBe(1)
     expect(lead.inbox.nextTurn).toHaveLength(1)
+  })
+
+  it('operator ignores subagent reports until the root Lead enables Team mode', () => {
+    // Given a root Lead whose Team mode is off and a completed child with no evidence sections
+    let tracked = false
+    const { monitor, timers, lead, reworks } = makeMonitor({ tracksLead: () => tracked })
+    monitor.handleSubagentStart(startInfo('r-1', 'child-1', 'lead-1'))
+    monitor.handleSubagentEnd(endInfo('r-1', 'child-1', 'lead-1', 'Done without the report sections.'))
+
+    // When the digest window elapses, Then the host neither sends evidence rework nor queues a Lead digest
+    timers.advance(8_000)
+    expect(reworks).toHaveLength(0)
+    expect(lead.sent).toHaveLength(0)
+    expect(monitor.groupsFor('lead-1')).toEqual({ needsYou: [], completed: [], running: [] })
+
+    // When the same root enables Team mode, a new child is tracked and receives the normal report protocol
+    tracked = true
+    monitor.handleSubagentStart(startInfo('r-2', 'child-2', 'lead-1'))
+    monitor.handleSubagentEnd(endInfo('r-2', 'child-2', 'lead-1', 'Done without the report sections.'))
+    expect(reworks.map(item => item.targetId)).toEqual(['child-2'])
+    timers.advance(8_000)
+    expect(lead.sent).toHaveLength(1)
   })
 
   it('operator sees an evidence-free report rejected and sent back to the child thread until evidence is supplied', () => {

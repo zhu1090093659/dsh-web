@@ -1,4 +1,4 @@
-import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto'
+import { createPublicKey, generateKeyPairSync, sign as cryptoSign, verify } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import http from 'node:http'
 import type { IncomingMessage } from 'node:http'
@@ -14,6 +14,8 @@ import { createAeadSecretLookup } from '../src/core/pairing.ts'
 import { PAIR_TOKEN_PATH, WS_PATH } from '../src/core/protocol.ts'
 import { createIngressGate, type IngressGate } from '../src/host/ingress-gate.ts'
 import { LanForwarder } from '../src/host/lan-forward.ts'
+import { createRouteCatalog } from '../src/host/route-catalog.ts'
+import { discoveryPacket } from '../src/host/route-mdns.ts'
 import { serveUpgrade } from '../src/host/websocket.ts'
 import { ROSTER_PATH, apply } from '../src/index.ts'
 import { makeBareHub, requestFrame } from './support/harness.ts'
@@ -301,6 +303,86 @@ async function makeTempHome(): Promise<string> {
 }
 
 describe('paired device reconnect across dsh-web restarts', () => {
+  it('user receives a renewable signed directory only after device-key confirmation and explicit opt-in', async () => {
+    // Given one device paired through a public gate and one plain LAN connection with the same credentials
+    const home = await makeTempHome()
+    const host = await bootHost(home)
+    const device = await pairWithBootstrap(host.gatePort, await host.mintBootstrap())
+    const plain = await connectPlain(host.lanPort, WS_PATH, { Authorization: 'Bearer ' + device.deviceToken })
+    const encrypted = await connectAead(host.gatePort, tokenHash(device.deviceToken))
+    const hello = { proto: 1, cap: ['transport.p2p.v1', 'transport.routes.v1', 'transport.bond.v1', 'transport.direct-quic.v1'] }
+    // When the same client requests the directory over different paths
+    expect((await plain.call(1, 'hello', hello))?.r?.transport).toBeUndefined()
+    expect((await plain.call(2, 'transport.routes.v1'))?.ok).toBe(false)
+    expect((await plain.call(3, 'transport.bond.v1'))?.ok).toBe(false)
+    expect((await encrypted.call(1, 'hello', { proto: 1, cap: ['transport.p2p.v1'] }))?.r?.transport).toBeUndefined()
+    const response = await encrypted.call(2, 'hello', hello)
+    const bundle = response?.r?.transport as Record<string, unknown>
+    // Then a restart preserves the signing identity but changes the boot epoch
+    expect(response?.r?.capabilities).toContain('transport.routes.v1')
+    expect(response?.r?.capabilities).not.toContain('transport.bond.v1')
+    expect(response?.r?.capabilities).not.toContain('transport.direct-quic.v1')
+    expect((await encrypted.call(4, 'transport.bond.v1'))?.ok).toBe(false)
+    expect(bundle.sig).toMatch(/^[A-Za-z0-9_-]{86}$/)
+    expect((await encrypted.call(3, 'transport.routes.v1'))?.r?.transport).toEqual(bundle)
+    plain.close()
+    encrypted.close()
+    await host.close()
+    const after = await bootHost(home)
+    const lan = await connectAead(after.lanPort, tokenHash(device.deviceToken))
+    const resumed = (await lan.call(1, 'hello', hello))?.r?.transport as Record<string, unknown>
+    expect(resumed.hostIdentity).toBe(bundle.hostIdentity)
+    expect(resumed.bootId).not.toBe(bundle.bootId)
+    lan.close()
+  })
+
+  it('user discovers only the service, LAN endpoint, version and public identity in DNS-SD records', () => {
+    // Given an opted-in private listener with an identity bound to the device roster
+    const endpoint = { address: '192.168.1.2', port: 8099, identity: 'a'.repeat(43) }
+    // When the LAN forwarder advertises and withdraws its records
+    const packet = discoveryPacket(endpoint)
+    const goodbye = discoveryPacket(endpoint, 0)
+    // Then no pairing or rendezvous secret is included and the TTL is cleared on withdrawal
+    expect(packet.readUInt16BE(6)).toBe(4)
+    expect(packet.includes(Buffer.from('_whale-remote'))).toBe(true)
+    expect(packet.includes(Buffer.from('hostIdentity=' + endpoint.identity))).toBe(true)
+    expect(packet.subarray(-4)).toEqual(Buffer.from([192, 168, 1, 2]))
+    expect(packet.readUInt32BE(packet.length - 10)).toBe(60)
+    expect(goodbye.readUInt32BE(goodbye.length - 10)).toBe(0)
+    expect(packet.toString('ascii')).not.toMatch(/token|pubkey|secret/i)
+  })
+
+  it('operator advertises only listening LAN and configured secure origins with bounded leases', async () => {
+    // Given a local listener and optional IPv6 and DNS direct origins
+    const file = join(await makeTempHome(), 'transport.pk8')
+    let now = 1_800_000_000_000
+    let lan: { address: string; port: number } | undefined = { address: '192.168.1.7', port: 8099 }
+    const directory = createRouteCatalog({ file, now: () => now, lan: () => lan, log: () => undefined,
+      directOrigins: 'wss://[2001:db8::7],wss://direct.example.org:8443,wss://direct.example.org:8443,ws://insecure.test,wss://loop.test/path,wss://127.0.0.1,wss://[::],wss://u@bad.test',
+    })
+    const first = directory()!
+    // When the same lease renews, then the LAN listener is withdrawn
+    now += 45_000
+    const renewed = directory()!
+    lan = undefined
+    const withdrawn = directory()!
+    // Then the identity and immutable projection survive renewals, not address changes
+    expect(first.candidates).toMatchObject([
+      { origin: 'ws://192.168.1.7:8099', tier: 0 },
+      { origin: 'wss://[2001:db8::7]:443', tier: 1 },
+      { origin: 'wss://direct.example.org:8443', tier: 1 },
+    ])
+    expect(renewed.generation).toBe(first.generation)
+    expect(renewed.expiresAt).toBe(now + 90_000)
+    expect(withdrawn.generation).toBe(2)
+    expect(withdrawn.candidates).toHaveLength(2)
+    const { sig, ...unsigned } = first
+    const keys = Object.keys(unsigned).concat(Object.keys((first.candidates as object[])[0]!)).sort()
+    const key = createPublicKey({ key: Buffer.from(String(first.hostPublicKey), 'base64url'), type: 'spki', format: 'der' })
+    expect(verify('sha256', Buffer.from('WhaleTransportBundleV1\n' + JSON.stringify(unsigned, keys)),
+      { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(String(sig), 'base64url'))).toBe(true)
+  })
+
   it('user reconnects by tokenHash AEAD rid over loopback, LAN and public ingress after a restart', async () => {
     // Given an enrolled device on one host process
     const home = await makeTempHome()

@@ -62,6 +62,8 @@ export interface LeadSubagentsFace {
 export interface LeadReportMonitorOptions {
   agents: () => { get(sessionId: string): Agent | undefined } | undefined
   subagents?: () => LeadSubagentsFace | undefined
+  /** Only roots with Team mode enabled opt into Lead digest tracking. */
+  tracksLead?: (leadSessionId: string) => boolean
   timers?: LeadTimers
   now?: () => number
   uuid?: () => string
@@ -219,7 +221,7 @@ export class LeadReportMonitor {
   ): Promise<LeadQuestionAnswer> {
     const sessionId = request.agent?.id
     const record = sessionId === undefined ? undefined : this.#threads.get(sessionId)
-    if (record === undefined || this.#disposed) return await next()
+    if (record === undefined || this.#disposed || !this.#tracksLead(record.leadSessionId)) return await next()
 
     const ask = buildUnifiedAskFromRequest(request, {
       askId: this.#uuid(),
@@ -293,6 +295,7 @@ export class LeadReportMonitor {
   handleSubagentStart(info: SubagentRunInfo): void {
     if (this.#disposed) return
     const leadSessionId = this.#resolveLeadSessionId(String(info.parentSessionId))
+    if (!this.#tracksLead(leadSessionId)) return
     const key = String(info.id)
     const existing = this.#threads.get(key)
     if (existing !== undefined) this.#closeThreadAsk(existing, 'superseded')
@@ -314,8 +317,10 @@ export class LeadReportMonitor {
     const key = String(info.id)
     const runId = String(info.runId)
     let record = this.#threads.get(key)
+    if (record !== undefined && !this.#tracksLead(record.leadSessionId)) return
     if (record === undefined) {
       const leadSessionId = this.#resolveLeadSessionId(String(info.parentSessionId))
+      if (!this.#tracksLead(leadSessionId)) return
       record = {
         sessionId: key,
         leadSessionId,
@@ -348,7 +353,7 @@ export class LeadReportMonitor {
 
   markCiFailed(childSessionId: string, failed: boolean): void {
     const record = this.#threads.get(childSessionId)
-    if (record === undefined) return
+    if (record === undefined || !this.#tracksLead(record.leadSessionId)) return
     record.ciFailed = failed
     this.#scheduleFlush(record.leadSessionId)
   }
@@ -379,7 +384,7 @@ export class LeadReportMonitor {
     }
     if (this.#disposed) return
     const agent = this.#options.agents()?.get(leadSessionId)
-    if (agent === undefined) return
+    if (agent === undefined || !this.#tracksLead(leadSessionId)) return
     const digest = buildLeadDigest(this.groupsFor(leadSessionId))
     if (state?.lastText === digest.text) return
 
@@ -422,6 +427,16 @@ export class LeadReportMonitor {
     return current
   }
 
+  #tracksLead(leadSessionId: string): boolean {
+    const tracksLead = this.#options.tracksLead
+    if (tracksLead === undefined) return true
+    try {
+      return tracksLead(leadSessionId)
+    } catch {
+      return false
+    }
+  }
+
   #closeThreadAsk(record: ThreadRecord, reason: 'withdrawn' | 'superseded'): void {
     if (record.askId === undefined) return
     this.asks.close(record.askId, reason)
@@ -434,7 +449,7 @@ export class LeadReportMonitor {
   }
 
   #scheduleFlush(leadSessionId: string): void {
-    if (this.#disposed) return
+    if (this.#disposed || !this.#tracksLead(leadSessionId)) return
     const state = this.#digests.get(leadSessionId) ?? {}
     if (state.timer !== undefined) {
       this.#digests.set(leadSessionId, state)

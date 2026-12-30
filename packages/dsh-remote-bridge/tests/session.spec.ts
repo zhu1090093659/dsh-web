@@ -418,6 +418,43 @@ describe('session methods over protocol v1', () => {
     expect(answerOf(harness, 23).ok).toBe(true)
   })
 
+  it('user receives structured program work only on request, without raw commands or read output', async () => {
+    // Given both clients have the same session and trim preference
+    const step = { name: 'todo_write', subCallId: 'p:1', arguments: { todos: [{ content: 'check', status: 'completed' }], extra: 'private' } }
+    const records = [
+      record('tool/ptc-dispatch-start', 2, 101, step),
+      record('tool/ptc-dispatch', 3, 102, { ...step, isError: false, content: [{ text: 'private' }] }),
+      record('tool/ptc-dispatch', 4, 103, { name: 'bash', subCallId: 'p:2', arguments: { command: 'private' } }),
+    ]
+    const harness = makeConnection({ paired: true })
+    const legacy = makeConnection({ paired: true })
+    const follow = new ControllableStream()
+    harness.gateway.follow = call => follow.attach(call.signal).iterable()
+    for (const client of [harness, legacy]) await client.connection.handleText(requestFrame(1, 'hello', { proto: 1, cap: ['session.snapshot.trim.v1'] }))
+    // When one client opts in and a real file action follows the baseline
+    await snapshot(legacy, 2, records, 4)
+    const pending = harness.connection.handleText(requestFrame(2, 'session.snapshot', { sessionId: 's-1', includeWork: true }))
+    follow.push({ type: 'snapshot', header: {}, cursor: 4, hasMore: false, projections: {}, records })
+    await pending
+    const call = { name: 'edit', subCallId: 'p:3', arguments: { file_path: 'a.ts', replacement: 'private' } }
+    const diffs = [{ path: '/project/a.ts', oldText: 'a', newText: 'b' }]
+    follow.push(record('tool/ptc-dispatch-start', 5, 104, call))
+    follow.push(record('tool/ptc-dispatch', 6, 105, { ...call, isError: false, meta: { diffs, lines: ['private'] } }))
+    follow.push(record('tool/result', 7, 106, { message: { toolCallId: 'outer', content: [] }, meta: { diffs, secret: 'private' } }))
+    await settle()
+    // Then ids and seq survive, only the explicit fields cross, and old clients are unchanged
+    expect(turnsOf(legacy, 2).flatMap(turn => turn.entries)).toEqual([])
+    expect(turnsOf(harness, 2).flatMap(turn => turn.entries)).toEqual([
+      { seq: 2, time: 101, type: 'tool/call', data: { name: 'todo_write', callId: 'p:1', arguments: JSON.stringify({ todos: step.arguments.todos }) } },
+      { seq: 3, time: 102, type: 'tool/result', data: { message: { role: 'tool', toolCallId: 'p:1', isError: false, content: [] } } },
+    ])
+    expect(harness.transport.ofType('ev').filter(frame => frame.m === 'session.delta').map(frame => frame.p)).toEqual([
+      { sessionId: 's-1', kind: 'tool-call', callId: 'p:3', name: 'edit', argumentsDelta: '{"file_path":"a.ts"}' },
+      { sessionId: 's-1', kind: 'tool-result', callId: 'p:3', output: '', isError: false, meta: { diffs } },
+      { sessionId: 's-1', kind: 'tool-result', callId: 'outer', output: '', isError: false, meta: { diffs } },
+    ])
+  })
+
   it('user declaring the snapshot trim capability receives only the entries the client renders', async () => {
     // Given a client that announces the trim capability beside the capability it already declared
     const harness = makeConnection({ paired: true })

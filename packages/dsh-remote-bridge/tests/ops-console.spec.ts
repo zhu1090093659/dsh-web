@@ -63,8 +63,10 @@ describe('ops console protocol surface and capability gates', () => {
     const hello = await helloCaps(harness, [])
     expect(hello.minor).toBe(23)
     expect(hello.capabilities).toEqual(expect.arrayContaining(expectedCaps))
-    expect(KNOWN_METHODS.size).toBe(82)
-    expect(METHOD_CAPABILITY.size).toBe(38)
+    expect(KNOWN_METHODS.size).toBe(84)
+    expect(METHOD_CAPABILITY.get('transport.routes.v1')).toBe('transport.routes.v1')
+    expect(METHOD_CAPABILITY.get('transport.bond.v1')).toBe('transport.bond.v1')
+    expect(METHOD_CAPABILITY.size).toBe(40)
   })
 
   it('operator refuses every gated method with unknown-method and zero host RPC when the client never declared the capability', async () => {
@@ -100,6 +102,8 @@ describe('ops console protocol surface and capability gates', () => {
     await helloCaps(harness, [...METHOD_CAPABILITY.values()])
     await harness.connection.handleText(requestFrame(5, 'host.readiness', {}))
     expect(answerOf(harness, 5).e?.code).toBe('unpaired')
+    await harness.connection.handleText(requestFrame(6, 'transport.routes.v1', {}))
+    expect(answerOf(harness, 6).e?.code).toBe('unpaired')
     expect(harness.gateway.invocations).toEqual([])
   })
 })

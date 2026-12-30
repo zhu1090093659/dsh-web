@@ -19,6 +19,7 @@ interface FakeHost {
   readonly routes: string[]
   readonly warnings: string[]
   readonly events: string[]
+  emit(name: string, ...args: unknown[]): void
   readonly contexts: Array<{ name: string; text: (context: never) => string }>
   readonly sections: Array<{ name: string; text: (context: never) => string }>
   release(): void
@@ -31,6 +32,7 @@ function createFakeHost(services: Record<string, unknown> = {}, options: FakeHos
   const contexts: Array<{ name: string; text: (context: never) => string }> = []
   const sections: Array<{ name: string; text: (context: never) => string }> = []
   const disposers: Array<() => unknown> = []
+  const listeners = new Map<string, Array<(...args: unknown[]) => unknown>>()
   const available = new Map<string, unknown>(Object.entries(services))
 
   const systemPrompt = {
@@ -57,9 +59,15 @@ function createFakeHost(services: Record<string, unknown> = {}, options: FakeHos
       if (typeof dispose === 'function') disposers.push(dispose as () => unknown)
       return () => undefined
     },
-    on: (name: string) => {
+    on: (name: string, listener: (...args: unknown[]) => unknown) => {
       events.push(name)
-      return () => undefined
+      const registered = listeners.get(name) ?? []
+      registered.push(listener)
+      listeners.set(name, registered)
+      return () => {
+        const index = registered.indexOf(listener)
+        if (index >= 0) registered.splice(index, 1)
+      }
     },
     get: (name: string) => available.get(name),
     logger: { warn: (message: unknown) => { warnings.push(String(message)) } },
@@ -95,6 +103,9 @@ function createFakeHost(services: Record<string, unknown> = {}, options: FakeHos
     routes,
     warnings,
     events,
+    emit: (name, ...args) => {
+      for (const listener of [...(listeners.get(name) ?? [])]) listener(...args)
+    },
     contexts,
     sections,
     release: () => {
@@ -166,6 +177,52 @@ function fakeAgent(id: string, parentSession?: string): unknown {
 function announceAgent(root: Context, agent: unknown): void {
   (root as unknown as { emit(name: string, payload: unknown): void }).emit('agent/created', { agent, source: 'startup' })
 }
+
+describe('Lead report scope', () => {
+  it('operator keeps unrelated subagents out of report monitoring until the Lead enables Team mode', () => {
+    // Given a deployment serving live agents and Team mode, When dsh-agents applies, Then it filters subagent reports by the root Lead's Team mode before monitoring them.
+    let tracked = false
+    const agents = new Map<string, unknown>([
+      ['lead-session', fakeAgent('lead-session')],
+      ['child-session', fakeAgent('child-session', 'lead-session')],
+    ])
+    const reworks: Array<{ targetId: string; text: string }> = []
+    const host = createFakeHost({
+      agents: { get: (id: string) => agents.get(id) },
+      agentTeams: { isEnabled: (agent: { id: string }) => tracked && agent.id === 'lead-session', setEnabled: async () => undefined },
+      subagents: {
+        sendMessage: async (_sender: unknown, targetId: string, content: Array<{ type: string; text?: string }>) => {
+          reworks.push({ targetId, text: content.map(block => block.text ?? '').join('') })
+          return 'msg-1'
+        },
+        startActivation: async () => ({ name: 'agent-1' }),
+        getProvider: () => undefined,
+        resolveMaxDepth: () => 1,
+        rootOf: (agent: unknown) => agent,
+      },
+    }, { strictPropertyReads: true })
+    const startInfo = { runId: 'run-1', parentSessionId: 'lead-session', id: 'child-session', provider: 'spawn', local: true }
+    const endInfo = {
+      ...startInfo,
+      stopReason: 'completed',
+      lastAssistantMessage: [{ type: 'text', text: 'Done without report sections.' }],
+    }
+    try {
+      apply(host.ctx, { enabled: true })
+      host.emit('subagent/start', startInfo)
+      host.emit('subagent/end', endInfo)
+      expect(reworks).toEqual([])
+
+      tracked = true
+      host.emit('subagent/start', { ...startInfo, runId: 'run-2' })
+      host.emit('subagent/end', { ...endInfo, runId: 'run-2' })
+      expect(reworks.map(item => item.targetId)).toEqual(['child-session'])
+      expect(reworks[0]?.text).toContain('What I ran')
+    } finally {
+      host.release()
+    }
+  })
+})
 
 describe('native Team mode for a squad Lead', () => {
   it('operator enables Team mode on the run record and leaves every other session alone', async () => {

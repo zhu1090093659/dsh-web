@@ -5,6 +5,55 @@ import { lstat, readFile } from 'node:fs/promises'
 import { FRAME_TOO_LARGE, MAX_FRAME_BYTES } from './envelope.ts'
 import { CODE_ATTACHMENT_NOT_FOUND, CODE_NOT_AN_IMAGE, CODE_PATH_NOT_IN_SESSION } from './protocol.ts'
 
+export interface SessionImageRef {
+  readonly attachmentId: string
+  readonly mediaType: string
+  readonly bytes: number
+  readonly width: number
+  readonly height: number
+  readonly name?: string
+  readonly originalDimensions?: { width: number; height: number }
+  readonly coordinateSpace?: { width: number; height: number }
+}
+
+function positive(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
+function dimensions(value: unknown): { width: number; height: number } | undefined {
+  return isRecord(value) && positive(value.width) && positive(value.height)
+    ? { width: value.width, height: value.height } : undefined
+}
+
+// SessionId scopes the gateway permission, not the stored bytes. Only trust an actual image
+// block from this session, never a request-supplied ref, a file attachment or JSON in prose.
+export function* sessionImages(records: readonly unknown[]): Iterable<SessionImageRef> {
+  for (const record of records) {
+    const entry = entryOf(record)
+    if (entry === undefined || !isRecord(entry.data)) continue
+    const { type, data } = entry
+    if (type !== 'user/message' && type !== 'tool/result' && type !== 'tool/ptc-dispatch') continue
+    const content = type === 'tool/result' && isRecord(data.message) ? data.message.content : data.content
+    if (!Array.isArray(content)) continue
+    for (const block of content) {
+      if (!isRecord(block) || block.type !== 'image' || !isRecord(block.attachment)) continue
+      const ref = block.attachment
+      const { attachmentId, mediaType, bytes, name } = ref
+      const size = dimensions(ref)
+      if (typeof attachmentId !== 'string' || !attachmentId || typeof mediaType !== 'string'
+        || !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(mediaType) || !positive(bytes) || size === undefined) continue
+      const originalDimensions = dimensions(ref.originalDimensions)
+      const coordinateSpace = dimensions(ref.coordinateSpace)
+      yield {
+        attachmentId, mediaType, bytes, ...size,
+        ...(typeof name === 'string' ? { name } : {}),
+        ...(originalDimensions ? { originalDimensions } : {}),
+        ...(coordinateSpace ? { coordinateSpace } : {}),
+      }
+    }
+  }
+}
+
 export interface AttachmentFacts {
   readonly path: string
   readonly mediaType?: string

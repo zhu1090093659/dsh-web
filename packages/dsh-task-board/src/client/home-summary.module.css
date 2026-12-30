@@ -24,7 +24,7 @@
   padding: 12px 16px;
   background: var(--dsw-alias-bg-layer-2);
   border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: 12px;
+  border-radius: var(--dsw-radius-lg, 12px);
   color: var(--dsw-alias-label-primary);
   font-family: var(--dsw-font-family);
 }
@@ -63,7 +63,7 @@
   padding: 2px;
   background: var(--dsw-alias-bg-base);
   border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md, 8px);
 }
 
 .scopeButton {
@@ -75,7 +75,7 @@
   color: var(--dsw-alias-label-secondary);
   background: transparent;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--dsw-radius-sm, 6px);
   cursor: pointer;
   white-space: nowrap;
 }
@@ -104,7 +104,7 @@
   color: var(--dsw-alias-label-primary);
   background: transparent;
   border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md, 8px);
   cursor: pointer;
   white-space: nowrap;
 }
@@ -143,6 +143,7 @@
 .statusDot,
 .countDot {
   border-radius: 50%;
+  corner-shape: round;
   flex: none;
 }
 
@@ -204,7 +205,7 @@
   font-family: inherit;
   background: transparent;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--dsw-radius-sm, 6px);
   cursor: pointer;
 }
 
@@ -264,7 +265,7 @@
   color: var(--dsw-alias-state-business-primary);
   background: transparent;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--dsw-radius-sm, 6px);
   cursor: pointer;
   white-space: nowrap;
 }

@@ -36,12 +36,6 @@ const BUCKETED_SCROLLBAR_PARTS = new Set([
 
 const BASELINE_FINDINGS = [
   'packages/dsh-agents/src/client/model-menu.module.css | has-outside-subject | button:has([data-dsh-part]) > span[class]',
-  'packages/dsh-remote-bridge/src/client/panel.module.css | has-outside-subject | [class]:has(:scope > [data-dsh-remote-bridge-seat][data-wide]) > [data-slot] > [class]',
-  'packages/dsh-remote-bridge/src/client/panel.module.css | has-outside-subject | [class]:has(:scope > [data-dsh-remote-bridge-seat][data-wide]) > [data-slot] > [class] > span',
-  'packages/dsh-remote-bridge/src/client/panel.module.css | has-outside-subject | [class]:has(:scope > [data-dsh-remote-bridge-seat][data-wide]) > [data-slot] button[data-collapsed]',
-  'shared/client/settings/settings-card.module.css | unkeyed-costly-subject | .field > :not(.head,.hint,.invalid)',
-  'shared/client/settings/settings-card.module.css | unkeyed-costly-subject | .field > :not(.head,.hint,.invalid)',
-  'shared/client/settings/settings-card.module.css | unkeyed-costly-subject | .fieldWide > :not(.head,.hint,.invalid)',
 ].sort()
 
 const FORBIDDEN_REGRESSIONS = [
@@ -214,4 +208,35 @@ test('authoritative CSS matches the shrink-only Blink selector baseline and bloc
     BASELINE_FINDINGS,
     'CSS selector findings changed; fix new violations, or shrink BASELINE_FINDINGS when removing an old one',
   )
+})
+
+function scanCornerShapeGaps() {
+  const files = [...walkCss(join(ROOT, 'shared')), ...walkCss(join(ROOT, 'packages'))]
+    .sort((a, b) => a.rel.localeCompare(b.rel))
+  const gaps = []
+  for (const { full, rel } of files) {
+    const text = readFileSync(full, 'utf8')
+    const re = /\{([^{}]+)\}/g
+    let match
+    while ((match = re.exec(text)) !== null) {
+      const body = match[1]
+      if (/(?:^|[;\s])border-radius\s*:\s*(?:50%|100%|999px|9999px)(?:\s*!important)?\s*(?:;|$)/m.test(body)
+        && !/(?:^|[;\s])corner-shape\s*:\s*round(?:\s*!important)?\s*(?:;|$)/m.test(body)) {
+        gaps.push(`${rel} | full-round missing corner-shape: round`)
+      }
+      if (/(?:^|[;\s])border-radius\s*:\s*inherit(?:\s*!important)?\s*(?:;|$)/m.test(body)
+        && !/(?:^|[;\s])corner-shape\s*:\s*inherit(?:\s*!important)?\s*(?:;|$)/m.test(body)) {
+        gaps.push(`${rel} | border-radius: inherit missing corner-shape: inherit`)
+      }
+    }
+  }
+  return gaps
+}
+
+test('authoritative CSS pairs corner-shape with every full-round or inherited border-radius', () => {
+  // Given all authoritative stylesheets under shared/ and packages/
+  // When checking full-round and inherited border-radius declarations under Chromium superellipse(1.5)
+  const gaps = scanCornerShapeGaps()
+  // Then zero rules lack the matching corner-shape declaration
+  assert.deepEqual(gaps, [])
 })

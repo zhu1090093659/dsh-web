@@ -30,7 +30,7 @@
   place-items: center;
   width: 24px;
   height: 24px;
-  border-radius: 6px;
+  border-radius: var(--dsw-radius-sm, 6px);
   color: var(--dsw-alias-label-secondary);
   transition: background-color 120ms ease, color 120ms ease;
 }

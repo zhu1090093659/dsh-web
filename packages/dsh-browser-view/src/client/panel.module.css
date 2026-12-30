@@ -205,7 +205,7 @@
   margin: auto;
   overflow: hidden;
   line-height: 0;
-  border-radius: 4px;
+  border-radius: var(--dsw-radius-sm, 4px);
   isolation: isolate;
 }
 
@@ -223,6 +223,7 @@
   z-index: 5;
   pointer-events: none;
   border-radius: inherit;
+  corner-shape: inherit;
   box-shadow:
     inset 0 0 0 2px #6aa7ff,
     inset 0 0 20px rgba(67, 142, 255, 0.42),
@@ -237,6 +238,7 @@
   overflow: hidden;
   pointer-events: none;
   border-radius: inherit;
+  corner-shape: inherit;
 }
 
 .targetHighlight {
@@ -244,7 +246,7 @@
   box-sizing: border-box;
   z-index: 2;
   border: 2px solid #6aa7ff;
-  border-radius: 6px;
+  border-radius: var(--dsw-radius-sm, 6px);
   background: rgba(76, 139, 255, 0.12);
   box-shadow:
     0 0 0 1px rgba(255, 255, 255, 0.86),
@@ -298,6 +300,7 @@
   margin-left: -12px;
   border: 2px solid rgba(106, 167, 255, 0.92);
   border-radius: 50%;
+  corner-shape: round;
   box-shadow:
     0 0 12px rgba(67, 142, 255, 0.72),
     inset 0 0 8px rgba(67, 142, 255, 0.36);
@@ -314,6 +317,7 @@
   margin-left: -9px;
   border: 2px solid rgba(255, 255, 255, 0.96);
   border-radius: 50%;
+  corner-shape: round;
   box-shadow:
     0 0 0 2px rgba(48, 121, 255, 0.9),
     0 0 16px rgba(69, 140, 255, 0.82);

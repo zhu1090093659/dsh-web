@@ -48,7 +48,7 @@
   width: max-content;
   padding: 10px 12px;
   border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 10px;
+  border-radius: var(--dsw-radius-md, 10px);
   background: var(--dsw-alias-bg-base);
   box-shadow: var(--dsw-shadow-lv3, 0 8px 24px rgb(0 0 0 / 12%));
   color: var(--dsw-alias-label-primary);

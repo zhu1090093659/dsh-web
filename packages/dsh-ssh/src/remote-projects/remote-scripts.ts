@@ -630,13 +630,15 @@ try {
       }
       if (indent <= configIndent) break;
       if (indent !== configIndent + 2) continue;
-      const m = trimmed.match(/^(id|name|description|order):\s*(.+)$/);
+      const m = trimmed.match(/^(id|name|description|order|availability):\s*(.+)$/);
       if (!m) continue;
       const key = m[1];
       const value = unquoteYaml(m[2]);
       if (key === 'order') {
         const order = Number(value);
         if (isFinite(order)) meta.order = order;
+      } else if (key === 'availability') {
+        if (value === 'legacy' || value === 'hidden') meta.availability = value;
       } else if (value !== '') {
         meta[key] = value;
       }
@@ -661,7 +663,7 @@ try {
               dirs.push(path.join(path.dirname(req.resolve(pkgName + '/package.json')), 'presets'));
             } catch {}
           }
-          for (const id of ['standard', 'chat', 'ptc', 'minimal', 'cordis']) {
+          for (const id of ['standard', 'chat', 'ptc', 'minimal']) {
             for (const dir of dirs) {
               const file = path.join(dir, id + '.patch.yml');
               if (!fs.existsSync(file)) continue;

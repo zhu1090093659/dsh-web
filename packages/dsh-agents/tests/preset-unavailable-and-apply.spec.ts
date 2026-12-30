@@ -50,7 +50,7 @@ describe('dsh-agents 0.4.1-alpha.1 unavailable preset resolution and applyAgentP
     expect(recompose).not.toHaveBeenCalled()
 
     // Given presets.select rejects with agent-preset/locked
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const warnLog = vi.fn()
     const lockedSelect = vi.fn(async () => {
       throw Object.assign(new Error('locked'), { code: 'agent-preset/locked' })
     })
@@ -60,11 +60,12 @@ describe('dsh-agents 0.4.1-alpha.1 unavailable preset resolution and applyAgentP
         : name === 'agentPresets'
           ? { select: lockedSelect }
           : undefined,
-      logger: () => ({ warn: warnSpy }),
+      logger: { warn: warnLog },
     }
     // When applying a preset on a locked session
     await expect(applyAgentPreset(ctxLocked as never, 's1', 'ptc')).resolves.toBeUndefined()
-    warnSpy.mockRestore()
+    // Then a locked warning is recorded instead of rejecting
+    expect(warnLog.mock.calls[0]?.[0]).toContain('locked')
 
     // Given an older host exposing only presets.recompose
     const legacyRecompose = vi.fn(async () => 'standard')

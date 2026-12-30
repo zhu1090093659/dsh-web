@@ -443,7 +443,7 @@ export class ArchiveService {
     return this.withLock(async () => {
       const results: OpResult[] = []
       const now = Date.now()
-      const built = await buildInventory(this.sources(), AbortSignal.timeout(30_000))
+      const built = await buildInventory(this.sources(), combineAbortSignals(AbortSignal.timeout(30_000), readFiberSignal(this.ctx)) ?? AbortSignal.timeout(30_000))
       const byId = new Map(built.rows.map((row) => [row.id, row]))
       for (const id of ids) {
         const row = byId.get(id)
@@ -489,7 +489,7 @@ export class ArchiveService {
   async unarchive(ids: readonly string[]): Promise<BatchResponse> {
     return this.withLock(async () => {
       const results: OpResult[] = []
-      const built = await buildInventory(this.sources(), AbortSignal.timeout(30_000))
+      const built = await buildInventory(this.sources(), combineAbortSignals(AbortSignal.timeout(30_000), readFiberSignal(this.ctx)) ?? AbortSignal.timeout(30_000))
       const byId = new Map(built.rows.map((row) => [row.id, row]))
       const toUnarchive: string[] = []
       for (const id of ids) {
@@ -527,7 +527,7 @@ export class ArchiveService {
 
   async deleteSessions(ids: readonly string[], options: { currentSessionId?: string; expectedTotal?: number; source?: 'manual' | 'auto' } = {}): Promise<BatchResponse> {
     return runAsFiberTask(this.ctx, () => this.withLock(async () => {
-      const built = await buildInventory(this.sources(), AbortSignal.timeout(30_000))
+      const built = await buildInventory(this.sources(), combineAbortSignals(AbortSignal.timeout(30_000), readFiberSignal(this.ctx)) ?? AbortSignal.timeout(30_000))
       const protectedMap = this.protectedReason(options.currentSessionId, built.rows)
       const plan = planDelete(built.rows, ids, protectedMap)
       // A mismatch only matters when the host would delete MORE than the user
@@ -913,7 +913,7 @@ export class ArchiveService {
 
 
   async autoPreview(): Promise<AutoPreviewView> {
-    const built = await buildInventory(this.sources(), AbortSignal.timeout(30_000))
+    const built = await buildInventory(this.sources(), combineAbortSignals(AbortSignal.timeout(30_000), readFiberSignal(this.ctx)) ?? AbortSignal.timeout(30_000))
     const now = Date.now()
     const protectedSet = new Set(this.protectedReason(undefined, built.rows).keys())
     const pinned = this.pinnedSessionIds()
@@ -953,7 +953,7 @@ export class ArchiveService {
       const startedAt = Date.now()
       try {
         if (kind === 'archive') {
-          const built = await buildInventory(this.sources(), AbortSignal.timeout(30_000))
+          const built = await buildInventory(this.sources(), combineAbortSignals(AbortSignal.timeout(30_000), readFiberSignal(this.ctx)) ?? AbortSignal.timeout(30_000))
           const protectedSet = new Set(this.protectedReason(currentSessionId, built.rows).keys())
           const pinned = this.pinnedSessionIds()
           if (pinned === undefined) {
@@ -974,7 +974,7 @@ export class ArchiveService {
           await this.flushState()
           return stats
         }
-        const built = await buildInventory(this.sources(), AbortSignal.timeout(30_000))
+        const built = await buildInventory(this.sources(), combineAbortSignals(AbortSignal.timeout(30_000), readFiberSignal(this.ctx)) ?? AbortSignal.timeout(30_000))
         const protectedMap = this.protectedReason(currentSessionId, built.rows)
         const protectedSet = new Set(protectedMap.keys())
         const observed = await this.recordObservedArchives(built, startedAt)
@@ -1001,7 +1001,7 @@ export class ArchiveService {
   private cycleObservedArchives(): Promise<number> {
     return this.withLock(async () => {
       const now = Date.now()
-      const built = await buildInventory(this.sources(), AbortSignal.timeout(30_000))
+      const built = await buildInventory(this.sources(), combineAbortSignals(AbortSignal.timeout(30_000), readFiberSignal(this.ctx)) ?? AbortSignal.timeout(30_000))
       return (await this.recordObservedArchives(built, now)).length
     })
   }
@@ -1133,7 +1133,7 @@ export class ArchiveService {
     let messageCount = 0
     if (controller !== undefined && typeof controller.inspect === 'function') {
       try {
-        const inspect = await controller.inspect(built.nativeIds[id] ?? id, AbortSignal.timeout(15_000))
+        const inspect = await controller.inspect(built.nativeIds[id] ?? id, combineAbortSignals(AbortSignal.timeout(15_000), readFiberSignal(this.ctx)) ?? AbortSignal.timeout(15_000))
         if (meta.createdAt === undefined && inspect.meta?.createdAt !== undefined) meta = { ...meta, createdAt: inspect.meta.createdAt }
         if (meta.cwd === undefined && inspect.meta?.cwd !== undefined) meta = { ...meta, cwd: inspect.meta.cwd }
         const messages = extractMessages(inspect.events ?? [])

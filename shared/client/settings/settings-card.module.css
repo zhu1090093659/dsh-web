@@ -1,7 +1,7 @@
 /* Token, radius, typography, and state choices mirror the official settings cards. */
 
 .card {
-  --settings-card-radius: 12px;
+  --settings-card-radius: var(--dsw-radius-lg, 12px);
   --settings-card-header-pad: 16px;
   --settings-card-header-gap: 13px;
   --settings-card-title-size: 15px;
@@ -87,7 +87,7 @@
   place-items: center;
   width: 34px;
   height: 34px;
-  border-radius: 10px;
+  border-radius: var(--dsw-radius-md, 10px);
   background: var(--dsw-alias-bg-module-platform);
   color: var(--dsw-alias-label-secondary);
   transition: color 0.16s;
@@ -217,7 +217,7 @@
   min-width: 0;
 }
 
-.field > :not(.head, .hint, .invalid) {
+.field > :is(.input, .inputInvalid, .select, .selectWrap, .rangeAnchor, .segmentGroup, .toggle) {
   grid-area: control;
   justify-self: end;
   max-width: 100%;
@@ -240,7 +240,7 @@
   grid-row: 3;
 }
 
-.fieldWide > :not(.head, .hint, .invalid) {
+.fieldWide > :is(.input, .inputInvalid, .select, .selectWrap, .rangeAnchor, .segmentGroup, .toggle) {
   justify-self: stretch;
   width: 100%;
 }
@@ -300,7 +300,7 @@
   cursor: pointer;
   background: transparent;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--dsw-radius-sm, 4px);
   padding: 0;
   font-size: 12px;
   line-height: 20px;
@@ -332,7 +332,7 @@
   max-width: 100%;
   gap: 2px;
   padding: 3px;
-  border-radius: 10px;
+  border-radius: var(--dsw-radius-md, 10px);
   corner-shape: round;
   background: var(--dsw-alias-interactive-bg-hover, color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent));
 }
@@ -346,7 +346,7 @@
   justify-content: center;
   padding: 3px 12px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--dsw-radius-md, 7px);
   corner-shape: round;
   background: transparent;
   color: var(--dsw-alias-label-secondary);
@@ -389,7 +389,7 @@
   top: 0;
   width: var(--segment-pill-w, 0px);
   height: var(--segment-pill-h, 0px);
-  border-radius: 7px;
+  border-radius: var(--dsw-radius-md, 7px);
   corner-shape: round;
   transform: translate(var(--segment-pill-x, 0px), var(--segment-pill-y, 0px));
   pointer-events: none;
@@ -424,7 +424,7 @@
   height: 34px;
   font: inherit;
   color: var(--dsw-alias-label-primary);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md, 8px);
   padding: 0 12px;
   font-size: 13px;
   line-height: 1.5;
@@ -453,7 +453,7 @@
   height: 34px;
   font: inherit;
   color: var(--dsw-alias-label-primary);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md, 8px);
   padding: 0 12px;
   font-size: 13px;
   line-height: 1.5;
@@ -497,7 +497,7 @@
     grid-row: 3;
   }
 
-  .field > :not(.head, .hint, .invalid) {
+  .field > :is(.input, .inputInvalid, .select, .selectWrap, .rangeAnchor, .segmentGroup, .toggle) {
     justify-self: start;
   }
 
@@ -562,7 +562,7 @@
   max-height: 240px;
   overflow-y: auto;
   border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md, 8px);
   background: var(--dsw-alias-bg-layer-3);
   box-shadow: 0 8px 24px var(--dsw-alias-bg-mask-2);
   padding: 4px;
@@ -597,7 +597,7 @@
   width: 220px;
   padding: 10px 12px 6px;
   border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 10px;
+  border-radius: var(--dsw-radius-md, 10px);
   background: var(--dsw-alias-bg-layer-3);
   box-shadow: 0 8px 24px var(--dsw-alias-bg-mask-2);
   opacity: 0;
@@ -635,6 +635,7 @@
 .rangeSlider::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 999px;
+  corner-shape: round;
   background: linear-gradient(to right,
     var(--dsw-alias-brand-primary) var(--range-fill, 0%),
     color-mix(in srgb, var(--dsw-alias-label-primary) 12%, transparent) var(--range-fill, 0%));
@@ -643,12 +644,14 @@
 .rangeSlider::-moz-range-track {
   height: 4px;
   border-radius: 999px;
+  corner-shape: round;
   background: color-mix(in srgb, var(--dsw-alias-label-primary) 12%, transparent);
 }
 
 .rangeSlider::-moz-range-progress {
   height: 4px;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--dsw-alias-brand-primary);
 }
 
@@ -659,6 +662,7 @@
   margin-top: -5px;
   border: 0;
   border-radius: 50%;
+  corner-shape: round;
   background: #fff;
   box-shadow: 0 0 0 1px rgb(0 0 0 / 12%), 0 1px 3px rgb(0 0 0 / 25%);
   transition: transform 0.12s ease;
@@ -669,6 +673,7 @@
   height: 14px;
   border: 0;
   border-radius: 50%;
+  corner-shape: round;
   background: #fff;
   box-shadow: 0 0 0 1px rgb(0 0 0 / 12%), 0 1px 3px rgb(0 0 0 / 25%);
 }
@@ -702,7 +707,7 @@
 .selectOption {
   /* Options keep their natural height inside the scrollable flex popover. */
   flex-shrink: 0;
-  border-radius: 6px;
+  border-radius: var(--dsw-radius-sm, 6px);
   padding: 6px 10px;
   font-size: 13px;
   line-height: 1.5;
@@ -746,6 +751,7 @@
   background: transparent;
   border: 0;
   border-radius: 999px;
+  corner-shape: round;
   margin: 0;
   padding: 0;
   cursor: pointer;

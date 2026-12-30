@@ -127,7 +127,7 @@
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-specific-input-major);
   border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md, 8px);
   outline: none;
 }
 
@@ -141,7 +141,7 @@
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-specific-input-major);
   border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md, 8px);
   outline: none;
 }
 
@@ -166,7 +166,7 @@
   flex: none;
   padding: 8px 10px;
   border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md, 8px);
 }
 
 .facetRow {
@@ -194,6 +194,7 @@
   background: transparent;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 999px;
+  corner-shape: round;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -229,7 +230,7 @@
   color: var(--dsw-alias-label-primary);
   background: transparent;
   border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md, 8px);
   cursor: pointer;
   white-space: nowrap;
 }
@@ -256,7 +257,7 @@
   color: var(--dsw-alias-label-primary-foreground);
   background: var(--dsw-alias-button-primary-fill);
   border: none;
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md, 8px);
   cursor: pointer;
   white-space: nowrap;
   align-self: flex-start;
@@ -298,7 +299,7 @@
   padding: 8px 12px;
   font-size: 12.5px;
   line-height: 1.5;
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md, 8px);
   border: 1px solid var(--dsw-alias-border-l2);
   color: var(--dsw-alias-label-secondary);
   overflow-wrap: anywhere;
@@ -330,7 +331,7 @@
   min-height: 0;
   overflow-y: auto;
   border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: 10px;
+  border-radius: var(--dsw-radius-md, 10px);
   padding: 8px 12px 10px;
 }
 
@@ -351,7 +352,7 @@
   color: var(--dsw-alias-label-primary);
   background: transparent;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--dsw-radius-sm, 6px);
   cursor: pointer;
   text-align: left;
 }
@@ -428,6 +429,7 @@
   font-size: 11px;
   line-height: 1.6;
   border-radius: 999px;
+  corner-shape: round;
   border: 1px solid var(--dsw-alias-border-l2);
   color: var(--dsw-alias-label-secondary);
   white-space: nowrap;
@@ -517,7 +519,7 @@
   margin-top: 8px;
   padding: 8px 10px;
   border: 1px solid var(--dsw-alias-state-error-primary);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md, 8px);
 }
 
 .deleteConfirmText {
@@ -645,7 +647,7 @@
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-specific-input-major);
   border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md, 8px);
   outline: none;
   resize: vertical;
   font-family: inherit;

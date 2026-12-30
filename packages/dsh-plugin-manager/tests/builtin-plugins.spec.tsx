@@ -73,7 +73,6 @@ function deployment(config: {
   plugins?: unknown
   bundles?: unknown
   change?: unknown
-  presets?: readonly AgentPreset[]
   answer?: unknown
   failure?: unknown
   noManager?: boolean
@@ -93,7 +92,6 @@ function deployment(config: {
         value: {
           managementAvailable: true,
           entries,
-          ...config.presets === undefined ? {} : { agentPresets: config.presets },
         },
       }
     },

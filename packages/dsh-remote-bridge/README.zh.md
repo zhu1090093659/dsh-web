@@ -348,7 +348,7 @@ curl -s http://127.0.0.1:3080/remote-bridge/pair/token
 
 ## Web GUI 配对面板
 
-浏览器半区存在的理由，是让从不开终端的操作者也有一条发起配对的路径。侧栏配对入口不占用 `sidebar.footer.action` 槽位，而是由 `pair-entry-seat.tsx` 挂载自有 React 根容器到侧栏账户行（`settingsArea` 内的 `triggerRow`）末尾，渲染 `PairEntry` 圆形图标按钮（保留 `data-dsh-plugin="remote-bridge"`、`data-dsh-part="entry"`）：宽栏下容器以 `margin-inline-start: auto` 落在行右端，并以 `:has()` 作用域 CSS 把同行账户按钮宽度收窄为内容宽度（不影响弹出菜单宽度）；窄栏折叠或该行缺失时容器移回上方 `footerActions` 行右端并沿用窄栏样式，复用共享 `body-mutations` 失效订阅随壳层变化重挂，全程不搬运官方 React 节点，插件停用时容器卸载并移除；悬停提示与无障碍名称均为「配对手机」。官方「设置 → 远程连接」扩展槽位 `settings.remoteConnection.extensions`（`id: 'remote-bridge-ios'`，`order: 20`）渲染带「配对手机」文字标签的 `RemoteConnectionExtension` 配对卡。两处各自维护独立的开关与取码状态，共用 `usePairPanel` 与同一张官方 `Modal` 面板组件，这张无头卡片由本包填充。它渲染的每个控件都是库里已有的 primitive——弹窗、三个动作与它们的字形——因此遮罩、卡片、焦点圈定、Esc、焦点归还，以及每个 hover/focus/disabled 状态都是官方壳自己的行为，而不是本包的一份复制品。它由同一插件行承载：产物是 `exports["./client"]`，`dsh.client` 声明必须先就位的 client 模块。
+浏览器半区存在的理由，是让从不开终端的操作者也有一条发起配对的路径。侧栏配对入口直接注册到官方 `sidebar.footer.action` 槽位（`id: 'remote-bridge'`、`order: 30`），渲染 `PairEntry` 圆形图标按钮（保留 `data-dsh-plugin="remote-bridge"`、`data-dsh-part="entry"`），直接接收侧栏传入的 `{ wide }`，不再依赖 DOM 观察器或哈希类名选择器；悬停提示与无障碍名称均为「配对手机」。官方「设置 → 远程连接」扩展槽位 `settings.remoteConnection.extensions`（`id: 'remote-bridge-ios'`，`order: 20`）渲染带「配对手机」文字标签的 `RemoteConnectionExtension` 配对卡。两处各自维护独立的开关与取码状态，共用 `usePairPanel` 与同一张官方 `Modal` 面板组件，这张无头卡片由本包填充。它渲染的每个控件都是库里已有的 primitive——弹窗、三个动作与它们的字形——因此遮罩、卡片、焦点圈定、Esc、焦点归还，以及每个 hover/focus/disabled 状态都是官方壳自己的行为，而不是本包的一份复制品。它由同一插件行承载：产物是 `exports["./client"]`，`dsh.client` 声明必须先就位的 client 模块。
 
 面板只做一件事——把活着的那个一次性配对码摆到操作者面前，且只有这一个阅读顺序：
 

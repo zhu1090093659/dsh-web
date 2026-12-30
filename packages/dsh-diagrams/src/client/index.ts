@@ -5,6 +5,7 @@ import { FENCE_LAYER_ID, FENCE_SLOT_NAME, RENDERED_LANGUAGE } from '../core/cont
 import { startEnhancement } from './enhance.ts'
 import { MermaidFenceLayer } from './MermaidFenceLayer.tsx'
 import { sharedMermaidRenderer } from './render.ts'
+import { registerMermaidDocumentPreview } from './document-preview.tsx'
 
 export const inject = {
   slots: { required: false },
@@ -18,6 +19,7 @@ export function apply(ctx: ClientContext): void {
       key: RENDERED_LANGUAGE,
       id: FENCE_LAYER_ID,
     }, MermaidFenceLayer))
+    registerMermaidDocumentPreview(ctx, slots)
   }
   ctx.effect(() => startEnhancement({ renderer: sharedMermaidRenderer }), 'diagrams: render mermaid fences')
 }

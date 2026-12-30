@@ -6,7 +6,7 @@
   max-inline-size: 100%;
   padding: 10px 12px;
   border: 1px solid var(--dsw-alias-border-l2, #d0d7de);
-  border-radius: 10px;
+  border-radius: var(--dsw-radius-md, 10px);
   background: var(--dsw-alias-bg-layer-2, transparent);
   color: var(--dsw-alias-label-primary, #1f2328);
   font-size: 12px;
@@ -43,6 +43,7 @@
   padding: 1px 6px;
   border: 1px solid var(--dsw-alias-border-l2, #d0d7de);
   border-radius: 999px;
+  corner-shape: round;
   font-size: 11px;
   line-height: 1.4;
   color: var(--dsw-alias-label-tertiary, #6b7280);
@@ -98,7 +99,7 @@
   gap: 2px;
   min-inline-size: 0;
   padding: 4px 6px;
-  border-radius: 6px;
+  border-radius: var(--dsw-radius-sm, 6px);
   overflow-wrap: anywhere;
 }
 
@@ -133,7 +134,7 @@
   min-inline-size: 0;
   padding: 4px 6px;
   border: 1px solid var(--dsw-alias-border-l2, #d0d7de);
-  border-radius: 6px;
+  border-radius: var(--dsw-radius-sm, 6px);
 }
 
 .toolHead {
@@ -192,7 +193,7 @@
   padding: 4px 6px;
   max-block-size: 160px;
   overflow: auto;
-  border-radius: 4px;
+  border-radius: var(--dsw-radius-sm, 4px);
   background: var(--dsw-alias-bg-layer-1, rgba(127, 127, 127, 0.06));
   font-family: var(--dsw-font-family-mono, ui-monospace, monospace);
   font-size: 11px;
@@ -221,7 +222,7 @@
   min-inline-size: 0;
   padding: 8px;
   border: 1px solid var(--dsw-alias-state-warning-primary, #b45309);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md, 8px);
   background: var(--dsw-alias-bg-layer-1, rgba(127, 127, 127, 0.06));
 }
 
@@ -258,7 +259,7 @@
   min-block-size: 56px;
   padding: 6px 8px;
   border: 1px solid var(--dsw-alias-border-l2, #d0d7de);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md, 8px);
   background: var(--dsw-alias-bg-base, transparent);
   color: inherit;
   font: inherit;
@@ -285,7 +286,7 @@
   min-block-size: 30px;
   padding: 0 10px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md, 8px);
   background: var(--dsw-alias-button-primary-fill, #1f2328);
   color: var(--dsw-alias-label-primary-foreground, #ffffff);
   font: inherit;
@@ -310,7 +311,7 @@
   min-block-size: 30px;
   padding: 0 10px;
   border: 1px solid var(--dsw-alias-border-l2, #d0d7de);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md, 8px);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -335,7 +336,7 @@
   min-block-size: 30px;
   padding: 0 10px;
   border: 1px solid var(--dsw-alias-state-error-primary, #b91c1c);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md, 8px);
   background: transparent;
   color: var(--dsw-alias-state-error-primary, #b91c1c);
   font: inherit;
@@ -379,7 +380,7 @@
   min-inline-size: 0;
   padding: 4px 8px;
   border: 1px solid var(--dsw-alias-border-l2, #d0d7de);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md, 8px);
   background: transparent;
   color: inherit;
   font: inherit;

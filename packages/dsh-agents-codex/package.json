@@ -55,5 +55,8 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/zhu1090093659/dsh-web.git"
+  },
+  "engines": {
+    "dsh": ">=0.4.0-rc.2"
   }
 }

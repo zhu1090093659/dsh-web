@@ -5,6 +5,7 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
+import { createElement } from 'react'
 import { ArchiveController } from './archive-controller.ts'
 import { mainViewSessionId } from './main-session.ts'
 import { SessionArchiveCard, type SessionArchiveFace } from './SessionArchiveCard.tsx'
@@ -105,6 +106,32 @@ export function apply(ctx: ClientContext): void {
       return () => {
         unregister()
       }
+    } catch {
+      return () => {}
+    }
+  })
+
+  ctx.slots.inject('settings.section.icon', () => {
+    try {
+      return ctx.slots.register({
+        name: 'settings.section.icon',
+        id: SECTION_ID,
+      }, ({ size = 16 }: { readonly size?: number }) => createElement(
+        'svg',
+        {
+          width: size,
+          height: size,
+          viewBox: '0 0 16 16',
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1.4,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': true,
+        },
+        createElement('rect', { x: 2, y: 2.5, width: 12, height: 3, rx: 0.8 }),
+        createElement('path', { d: 'M3 5.5v7a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-7M6.5 8.5h3' }),
+      ))
     } catch {
       return () => {}
     }

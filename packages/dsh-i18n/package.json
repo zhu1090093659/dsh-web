@@ -62,5 +62,8 @@
     "icon.svg",
     "locale"
   ],
-  "license": "Apache-2.0"
+  "license": "Apache-2.0",
+  "engines": {
+    "dsh": ">=0.4.0-rc.2"
+  }
 }

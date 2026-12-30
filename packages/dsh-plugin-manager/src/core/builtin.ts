@@ -18,27 +18,9 @@ export interface LoaderEntry {
   readonly fiberPhase: FiberPhase
 }
 
-export interface AgentPresetRow {
-  readonly entryId: string | null
-  readonly moduleName: string
-  readonly meta?: EntryMeta
-  readonly enabled: boolean | 'conditional'
-  readonly condition?: string
-  readonly fiberPhase: FiberPhase
-}
-
-export interface AgentPreset {
-  readonly id: string
-  readonly name?: string
-  readonly isDefault: boolean
-  readonly broken?: string
-  readonly rows: readonly AgentPresetRow[]
-}
-
 export interface PluginInventory {
   readonly managementAvailable?: boolean
   readonly entries: readonly LoaderEntry[]
-  readonly agentPresets?: readonly AgentPreset[]
 }
 
 export interface BundleFacts {

@@ -46,6 +46,7 @@
   gap: 4px;
   border: 1px solid var(--dsw-alias-border-secondary);
   border-radius: 999px;
+  corner-shape: round;
   padding: 0 6px;
   font-size: 11px;
   line-height: 18px;
@@ -121,7 +122,7 @@
 .primaryButton {
   padding: 4px 14px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md, 8px);
   background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-label-primary));
   color: var(--dsw-alias-label-primary-foreground, var(--dsw-alias-bg-layer-3));
   font: inherit;
@@ -143,7 +144,7 @@
 .button {
   padding: 4px 12px;
   border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md, 8px);
   background: transparent;
   color: var(--dsw-alias-label-primary);
   font: inherit;

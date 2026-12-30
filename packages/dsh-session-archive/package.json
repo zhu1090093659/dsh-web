@@ -7,7 +7,8 @@
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
   "engines": {
-    "node": "^24.22.3 || >=26.13.1"
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": ">=0.4.0-rc.2"
   },
   "packageManager": "pnpm@11.7.0",
   "license": "Apache-2.0",

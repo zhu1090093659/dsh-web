@@ -15,7 +15,7 @@
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-bg-layer-1);
   border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 6px;
+  border-radius: var(--dsw-radius-sm, 6px);
   padding: 6px 10px;
 }
 .search::placeholder { color: var(--dsw-alias-label-tertiary); }
@@ -34,7 +34,7 @@
   min-width: 0;
   padding: 12px;
   border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md, 8px);
   background: var(--dsw-alias-bg-layer-1);
 }
 .card:hover { border-color: var(--dsw-alias-label-dimmed); }
@@ -42,7 +42,7 @@
   width: 72px;
   height: 72px;
   object-fit: cover;
-  border-radius: 6px;
+  border-radius: var(--dsw-radius-sm, 6px);
   background: var(--dsw-alias-bg-layer-2);
   flex: none;
   display: grid;
@@ -69,6 +69,7 @@
   background: var(--dsw-alias-bg-module-platform);
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 999px;
+  corner-shape: round;
   padding: 0 8px;
   white-space: nowrap;
 }
@@ -106,6 +107,7 @@
   background: var(--dsw-alias-bg-module-platform);
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 999px;
+  corner-shape: round;
   padding: 1px 10px;
   cursor: pointer;
   text-decoration: none;
@@ -129,7 +131,7 @@
   color: var(--dsw-alias-label-primary);
   background: transparent;
   border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 6px;
+  border-radius: var(--dsw-radius-sm, 6px);
   min-height: 30px;
   padding: 4px 14px;
   cursor: pointer;
@@ -171,7 +173,7 @@
   font-size: 12px;
   line-height: 1.6;
   padding: 3px 10px;
-  border-radius: 6px;
+  border-radius: var(--dsw-radius-sm, 6px);
   border: 1px solid var(--dsw-alias-border-l2);
   background: transparent;
   color: var(--dsw-alias-label-primary);
@@ -204,6 +206,7 @@
   background: var(--dsw-alias-bg-layer-1);
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 999px;
+  corner-shape: round;
   padding: 2px 10px;
   cursor: pointer;
   white-space: nowrap;

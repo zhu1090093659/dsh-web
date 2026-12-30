@@ -84,6 +84,7 @@
   line-height: 1;
   white-space: nowrap;
   border-radius: 999px;
+  corner-shape: round;
   border: 1px solid var(--dsw-alias-border-l2);
   color: var(--dsw-alias-label-secondary);
 }
@@ -98,6 +99,7 @@
   height: 6px;
   flex: none;
   border-radius: 50%;
+  corner-shape: round;
   border: 1.5px solid var(--ssh-run-tone, currentColor);
   box-sizing: border-box;
 }
@@ -288,7 +290,7 @@
   color: var(--dsw-alias-label-secondary);
   background: transparent;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--dsw-radius-sm, 6px);
   transition: background-color 120ms var(--ssh-ease);
 }
 
@@ -460,6 +462,7 @@
   color: var(--dsw-alias-state-business-primary);
   border: 1px dashed var(--dsw-alias-state-business-primary);
   border-radius: 999px;
+  corner-shape: round;
 }
 
 .actionRow .primaryButton {

@@ -86,6 +86,7 @@ export function MermaidFenceLayer({
       className={DIAGRAM_CLASS}
       data-dsh-plugin={PLUGIN_NAME}
       data-dsh-part={PART_NAME}
+      style={{ borderRadius: 'var(--dsw-radius-md, 9px)', boxShadow: 'var(--dsh-markdown-image-stroke, none)' }}
       {...{
         [DATA_STATE]: 'done',
         [DATA_SOURCE]: code,

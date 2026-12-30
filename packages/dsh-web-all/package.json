@@ -187,5 +187,8 @@
     "@linxin666/dsh-client-ui-preset-center": "0.4.43",
     "@linxin666/dsh-client-ui-skin-center": "0.4.43",
     "@linxin666/dsh-pet": "0.4.43"
+  },
+  "engines": {
+    "dsh": ">=0.4.0-rc.2"
   }
 }

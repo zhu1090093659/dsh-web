@@ -69,16 +69,16 @@ describe('sidebar footer pairing entry', () => {
     expect(document.querySelector('[data-dsh-part="panel"]')).toBeNull()
   })
 
-  it('operator seats the wide trigger on the trailing edge and stacks it in the rail', () => {
+  it('operator seats the wide trigger on the trailing edge with round corners and no footerActions selector', () => {
     // Given the stylesheet that positions the footer trigger
     const base = ruleBody('.trigger')
     const wide = ruleBody(".trigger[data-wide='wide']")
-    const rail = ruleBody("[class*='footerActions']:has([data-dsh-plugin='remote-bridge'][data-wide='rail'])")
-    // When the three seat rules are read by selector
-    // Then the wide seat pushes the icon to the trailing edge while the rail centers a vertical stack
+    // When the seat rules and stylesheet are inspected
+    // Then the trigger stays circular under superellipse curvature, wide pushes trailing, and no :has() hack remains
     expect(base).toContain('border-radius: 50%')
+    expect(base).toContain('corner-shape: round')
     expect(wide).toContain('order: 1')
     expect(wide).toContain('margin-inline-start: auto')
-    expect(rail).toContain('flex-direction: column')
+    expect(css).not.toContain("[class*='footerActions']:has")
   })
 })

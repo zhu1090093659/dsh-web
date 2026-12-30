@@ -37,6 +37,7 @@
   height: var(--pair-seat);
   border: none;
   border-radius: 50%;
+  corner-shape: round;
   padding: 0;
   background: transparent;
   color: var(--dsw-alias-label-secondary);
@@ -51,6 +52,7 @@
   position: absolute;
   inset: calc((var(--pair-hit) - var(--pair-seat)) / -2);
   border-radius: 50%;
+  corner-shape: round;
 }
 
 .trigger:hover:not(:disabled) {
@@ -72,37 +74,6 @@
 .trigger[data-wide='wide'] {
   order: 1;
   margin-inline-start: auto;
-}
-
-/* Stack the rail seat in its 36px column; the selector stays global because CSS Modules scope class names. */
-[class*='footerActions']:has([data-dsh-plugin='remote-bridge'][data-wide='rail']) {
-  flex-direction: column;
-  align-items: center;
-  gap: var(--pair-space-1, 4px);
-}
-
-.seat {
-  display: flex;
-  flex: none;
-  align-items: center;
-  margin-inline-start: auto;
-}
-
-[class*='triggerRow']:has(> [data-dsh-remote-bridge-seat][data-wide='wide']) > [data-slot='settings.launcher'] > [class*='root'] {
-  flex: 0 1 auto;
-  width: fit-content;
-  min-width: 0;
-  max-width: calc(100% - 44px);
-}
-
-[class*='triggerRow']:has(> [data-dsh-remote-bridge-seat][data-wide='wide']) > [data-slot='settings.launcher'] > [class*='root'] > span {
-  width: fit-content;
-  max-width: 100%;
-}
-
-[class*='triggerRow']:has(> [data-dsh-remote-bridge-seat][data-wide='wide']) > [data-slot='settings.launcher'] button[data-collapsed='false'] {
-  width: auto;
-  max-width: 100%;
 }
 
 /* Repeat the class to win over the library dialog rule regardless of stylesheet order. */
@@ -180,6 +151,7 @@
   position: absolute;
   inset: calc((var(--pair-hit) - var(--pair-close)) / -2);
   border-radius: 50%;
+  corner-shape: round;
 }
 
 
@@ -376,7 +348,7 @@
   justify-content: space-between;
   gap: 16px;
   padding: 16px;
-  border-radius: 12px;
+  border-radius: var(--dsw-radius-lg, 12px);
   border: 1px solid var(--dsw-alias-border-l2);
   background: var(--dsw-alias-bg-layer-2);
 }

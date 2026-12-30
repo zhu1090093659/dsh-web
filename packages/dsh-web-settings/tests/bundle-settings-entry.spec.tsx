@@ -26,7 +26,7 @@ describe('BundleSettingsEntry', () => {
     // Then the heading, description, and interactive telemetry switch are displayed
     expect(view.container.textContent).toContain(en['bundle.settings.heading'])
     expect(view.container.textContent).toContain(en['bundle.settings.description'])
-    expect(view.container.querySelector('input[role="switch"], button[role="switch"]')).not.toBeNull()
+    expect(view.container.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true')
   })
 
   it('user sees the bundle settings entry on the aggregate dsh-web-all page only when its row is enabled', () => {
@@ -53,8 +53,8 @@ describe('BundleSettingsEntry', () => {
     const hidden = render(<BundleSettingsEntry subject={disabled} t={key => zh[key]} />)
 
     // Then only the enabled aggregate row renders the entry and telemetry toggle
-    expect(shown.container.querySelector('[data-dsh-web-settings-bundle-entry]')).not.toBeNull()
-    expect(shown.container.querySelector('[data-dsh-part="telemetry"]')).not.toBeNull()
+    expect(shown.container.querySelector('[data-dsh-web-settings-bundle-entry]')?.getAttribute('data-dsh-web-settings-bundle-entry')).toBe('')
+    expect(shown.container.querySelector('[data-dsh-part="telemetry"]')?.textContent).toContain(zh['telemetry.title'])
     expect(hidden.container.innerHTML).toBe('')
   })
 })

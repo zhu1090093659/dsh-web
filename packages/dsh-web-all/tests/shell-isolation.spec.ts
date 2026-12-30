@@ -194,10 +194,12 @@ describe('dsh-web-all fault-isolation shell (real boot)', () => {
     }
   })
 
-  it('prefers ctx.use over ctx.plugin and ignores NOT_LIVE unload races during dynamic mount', async () => {
+  it('operator prefers ctx.use over ctx.plugin and ignores NOT_LIVE unload races during dynamic mount', async () => {
     // Given a context exposing Cordis 4.3.1 ctx.use and an already-inactive fiber
-    const useFn = vi.fn(() => ({ dispose: async () => {} }))
-    const pluginFn = vi.fn(() => ({ dispose: async () => {} }))
+    const used: unknown[] = []
+    const fallbackUsed: unknown[] = []
+    const useFn = vi.fn((plugin: unknown) => { used.push(plugin); return { dispose: async () => {} } })
+    const pluginFn = vi.fn((plugin: unknown) => { fallbackUsed.push(plugin); return { dispose: async () => {} } })
     const ctx = {
       inject: vi.fn(),
       effect: vi.fn(() => () => {}),
@@ -207,22 +209,23 @@ describe('dsh-web-all fault-isolation shell (real boot)', () => {
     }
     // When mounting a valid module with ctx.use available
     await apply(ctx as any, { plugin: 'node:events' })
-    // Then ctx.use is invoked instead of deprecated ctx.plugin
-    expect(useFn).toHaveBeenCalledTimes(1)
-    expect(pluginFn).not.toHaveBeenCalled()
+    // Then ctx.use receives the module while ctx.plugin stays unused
+    expect(used).toHaveLength(1)
+    expect(fallbackUsed).toHaveLength(0)
 
-    // Given a context whose ctx.use rejects with NOT_LIVE during unload
+    // Given a context whose fiber is already inactive during unload
+    const unloadingUsed: unknown[] = []
     const unloadingCtx = {
       inject: vi.fn(),
       effect: vi.fn(() => () => {}),
       on: vi.fn(),
       fiber: { isLive: false },
-      use: vi.fn(() => { throw Object.assign(new Error('not live'), { code: 'NOT_LIVE' }) }),
+      use: vi.fn((plugin: unknown) => { unloadingUsed.push(plugin); throw Object.assign(new Error('not live'), { code: 'NOT_LIVE' }) }),
     }
     // When mounting completes after fiber unload begins
     await apply(unloadingCtx as any, { plugin: 'node:events' })
-    // Then no degraded entry is recorded for the unloading row
-    expect(unloadingCtx.use).not.toHaveBeenCalled()
+    // Then ctx.use is skipped for the unloading row
+    expect(unloadingUsed).toEqual([])
   })
 })
 

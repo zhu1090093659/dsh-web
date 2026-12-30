@@ -450,10 +450,9 @@ describe('optional orchestration rows', () => {
     // Given a preset containing tool-cua configured for ptc mode
     const cuaRows = [{ id: 'tool-cua', name: '@deepseek-ai/dsh-tool-cua', config: { exposedTool: 'cua' } }]
     // When omitted on a host without tool-cua
+    // Then tool-cua is removed only when unavailable and exposedTool tracks presentation
     expect(omitUnavailablePresetRows(cuaRows, spec => spec !== '@deepseek-ai/dsh-tool-cua')).toEqual([])
-    // When retained on a host with tool-cua
     expect(omitUnavailablePresetRows(cuaRows, () => true)).toEqual(cuaRows)
-    // When presentation switches between native and ptc
     expect(applyPresetOverrides(cuaRows, { presentation: 'native' })).toEqual([
       { id: 'tool-cua', name: '@deepseek-ai/dsh-tool-cua', config: { exposedTool: 'cua_run_code' } },
     ])

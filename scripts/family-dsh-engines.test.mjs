@@ -27,9 +27,14 @@ function readManifest(pkgPath) {
 
 /** Returns the declared floor after asserting its shape. */
 function assertSupportedMinimum(pkgPath) {
-  const minimum = readManifest(pkgPath)?.dsh?.engines?.dsh
+  const manifest = readManifest(pkgPath)
+  const minimum = manifest?.dsh?.engines?.dsh
   assert.equal(typeof minimum, 'string', `${relative(ROOT, pkgPath)} must declare dsh.engines.dsh`)
   assert.match(minimum, SUPPORTED_MINIMUM, `${relative(ROOT, pkgPath)} must use the supported >=<semver> form`)
+  const topLevel = manifest?.engines?.dsh
+  assert.equal(typeof topLevel, 'string', `${relative(ROOT, pkgPath)} must declare top-level engines.dsh`)
+  assert.match(topLevel, SUPPORTED_MINIMUM, `${relative(ROOT, pkgPath)} top-level engines.dsh must use the supported >=<semver> form`)
+  assert.equal(topLevel, minimum, `${relative(ROOT, pkgPath)} engines.dsh must match dsh.engines.dsh`)
   return minimum
 }
 

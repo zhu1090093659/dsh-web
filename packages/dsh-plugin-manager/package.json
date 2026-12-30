@@ -86,5 +86,8 @@
   "dependencies": {
     "semver": "^7.8.5",
     "yaml": "^2.8.2"
+  },
+  "engines": {
+    "dsh": ">=0.4.0-rc.2"
   }
 }

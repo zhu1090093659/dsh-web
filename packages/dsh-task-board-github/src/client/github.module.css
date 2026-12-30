@@ -41,6 +41,7 @@
   overflow: hidden;
   border: 1px solid var(--dsh-task-tag-border);
   border-radius: 999px;
+  corner-shape: round;
   background: var(--dsh-task-tag-fill);
   color: var(--dsw-alias-label-primary);
   font-size: 10px;
@@ -61,6 +62,7 @@
   white-space: nowrap;
   padding: 2px 6px;
   border-radius: 999px;
+  corner-shape: round;
   color: var(--dsw-alias-label-secondary);
   background: var(--dsw-alias-interactive-bg-hover);
 }
@@ -85,6 +87,7 @@
   padding: 2px 10px;
   font-size: 12px;
   border-radius: 999px;
+  corner-shape: round;
   border: 1px solid var(--dsw-alias-border-l2);
   color: var(--dsw-alias-label-secondary);
 }
@@ -134,7 +137,7 @@
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-specific-input-major);
   border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md, 8px);
   outline: none;
   resize: vertical;
   font-family: inherit;
@@ -169,7 +172,7 @@
   color: var(--dsw-alias-label-primary-foreground);
   background: var(--dsw-alias-button-primary-fill);
   border: none;
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md, 8px);
   cursor: pointer;
   white-space: nowrap;
 }
@@ -189,7 +192,7 @@
   color: var(--dsw-alias-label-primary);
   background: transparent;
   border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md, 8px);
   cursor: pointer;
   white-space: nowrap;
 }
@@ -252,7 +255,7 @@
   padding: 18px;
   background: var(--dsw-alias-bg-base);
   border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 14px;
+  border-radius: var(--dsw-radius-xl, 14px);
   box-shadow: var(--dsw-shadow-lv3);
   color: var(--dsw-alias-label-primary);
 }
@@ -356,7 +359,7 @@
   text-align: left;
   background: transparent;
   border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md, 8px);
   cursor: pointer;
 }
 
@@ -429,6 +432,7 @@
   background: transparent;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 999px;
+  corner-shape: round;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -460,7 +464,7 @@
   color: var(--dsw-alias-label-tertiary);
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--dsw-radius-sm, 6px);
   cursor: pointer;
 }
 
@@ -536,6 +540,7 @@
   background: transparent;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 999px;
+  corner-shape: round;
   cursor: pointer;
   white-space: nowrap;
   transition: background-color 120ms ease, color 120ms ease;
@@ -562,7 +567,7 @@
   gap: 6px;
   padding: 10px 12px;
   border: 1px solid var(--dsw-alias-border-l1, var(--dsw-alias-border-l2));
-  border-radius: 10px;
+  border-radius: var(--dsw-radius-md, 10px);
 }
 
 .issueRow {
@@ -633,7 +638,7 @@ a.issueLink:focus-visible {
 .promptSummary:focus-visible {
   outline: 2px solid var(--dsw-alias-state-business-primary);
   outline-offset: 2px;
-  border-radius: 4px;
+  border-radius: var(--dsw-radius-sm, 4px);
 }
 
 .promptChevron {
@@ -702,7 +707,7 @@ a.issueLink:focus-visible {
   gap: 4px;
   padding: 8px;
   border: 1px solid var(--dsh-task-tag-border);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-md, 8px);
   background: var(--dsh-task-tag-fill);
 }
 

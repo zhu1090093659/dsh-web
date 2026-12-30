@@ -65,5 +65,8 @@
     "README.zh.md",
     "README.i18n.yaml"
   ],
-  "license": "BSD-3-Clause"
+  "license": "BSD-3-Clause",
+  "engines": {
+    "dsh": ">=0.4.0-rc.2"
+  }
 }

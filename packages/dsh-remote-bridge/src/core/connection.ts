@@ -71,6 +71,7 @@ import {
   METHOD_APPROVAL_RESOLVE,
   METHOD_HELLO,
   CAP_TRANSPORT_P2P,
+  CAP_AUTO_DIRECT,
   CAP_DIRECT_QUIC,
   METHOD_TRANSPORT_BOND,
   METHOD_TRANSPORT_ROUTES,
@@ -169,7 +170,9 @@ export interface BridgeTransport {
   frameDeflate?(declared: boolean): void
   hasRegions?: boolean
   quicReady?: () => boolean
-  openBond?: (standby: boolean, direct: boolean) => Record<string, unknown> | undefined
+  hasAuto?: boolean
+  exchangeDirect?: (payload: Record<string, unknown>) => Promise<Record<string, unknown>>
+  openBond?: (standby: boolean, direct: boolean, auto: boolean) => Record<string, unknown> | undefined
 }
 
 export interface RelayTierFace {
@@ -1078,8 +1081,14 @@ export class BridgeConnection {
     switch (frame.m) {
       case METHOD_HELLO: return this.#hello(frame.p)
       case METHOD_TRANSPORT_BOND: {
-        const offer = this.declares(METHOD_TRANSPORT_BOND) && this.#routes() !== undefined
-          ? this.#transport.openBond?.(frame.p.standby === true, this.declares(CAP_DIRECT_QUIC) && frame.p.direct === true) : undefined
+        const paired = this.declares(METHOD_TRANSPORT_BOND) && this.#routes() !== undefined
+        const auto = paired && this.declares(CAP_AUTO_DIRECT) && this.#transport.hasAuto === true
+        if (auto && isRecord(frame.p.exchange) && this.#transport.exchangeDirect) {
+          return { ok: true, r: await this.#transport.exchangeDirect(frame.p.exchange) }
+        }
+        const offer = paired && frame.p.exchange === undefined
+          ? this.#transport.openBond?.(frame.p.standby === true, this.declares(CAP_DIRECT_QUIC) && frame.p.direct === true,
+            auto && frame.p.auto === true) : undefined
         return offer === undefined ? refusal(CODE_UNKNOWN_METHOD, `unknown method ${frame.m}`) : { ok: true, r: offer }
       }
       case METHOD_TRANSPORT_ROUTES: {
@@ -1258,7 +1267,9 @@ export class BridgeConnection {
     if (transport !== undefined) capabilities.push(CAP_TRANSPORT_P2P, METHOD_TRANSPORT_ROUTES)
     if (transport !== undefined && this.declares(METHOD_TRANSPORT_BOND) && this.#transport.openBond) {
       const direct = this.declares(CAP_DIRECT_QUIC) && this.#transport.quicReady?.() === true
-      if (direct || this.#transport.hasRegions) capabilities.push(METHOD_TRANSPORT_BOND)
+      const auto = this.declares(CAP_AUTO_DIRECT) && this.#transport.hasAuto === true
+      if (direct || this.#transport.hasRegions || auto) capabilities.push(METHOD_TRANSPORT_BOND)
+      if (auto) capabilities.push(CAP_AUTO_DIRECT)
       if (direct) capabilities.push(CAP_DIRECT_QUIC)
     }
     return {

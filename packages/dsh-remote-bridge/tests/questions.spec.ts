@@ -391,7 +391,8 @@ describe('user question bridge', () => {
     const harness = makeHub()
     await declareQuestions(harness.connection)
     const desktop = desktopCard()
-    const pending = harness.hub.question(hostRequest(), desktop.next)
+    const request = hostRequest()
+    const pending = harness.hub.question(request, desktop.next)
     await settle()
     // When the connection closes, and the grace window it leaves behind runs out
     harness.hub.detach(harness.connection)
@@ -399,6 +400,7 @@ describe('user question bridge', () => {
     // Then the question went back to that panel rather than being refused or left
     expect(harness.questions.size).toBe(0)
     expect(harness.logs).toContain('1 user question(s) released: no paired device is connected')
+    expect(request.signal?.aborted).toBe(false)
     desktop.answer({ answers: [] })
     expect(await pending).toEqual({ answers: [] })
   })
@@ -481,6 +483,39 @@ describe('user question bridge', () => {
     expect(outcome).toEqual({ answers: [] })
     expect(harness.questions.size).toBe(0)
     expect(harness.transport.ofType('ev')).toEqual([])
+  })
+
+  it('user answering one phone question retires just that desktop card without cancelling the turn', async () => {
+    // Given a blocking form and a timed question sharing the same turn signal
+    const harness = makeHub()
+    await declareQuestions(harness.connection)
+    const turn = new AbortController()
+    const timed = hostRequest({ signal: turn.signal })
+    const blocking = hostRequest({ wait: undefined, signal: turn.signal })
+    const visible = new Set<UserQuestionRequestLike>()
+    const ask = (request: UserQuestionRequestLike) => harness.hub.question(request, () => new Promise((_, reject) => {
+      visible.add(request)
+      request.signal?.addEventListener('abort', () => {
+        visible.delete(request)
+        reject(new Error('card withdrawn'))
+      }, { once: true })
+    }))
+    const first = ask(timed)
+    const second = ask(blocking)
+    await settle()
+    expect(visible.size).toBe(2)
+    const other = questionPayloads(harness.transport).find(card => card.callId !== 'c-1')
+    // When the phone submits the timed question, the other form stays actionable
+    await harness.connection.handleText(requestFrame(2, 'question.answer', { sessionId: 's-1', callId: 'c-1', answers: ANSWER.answers }))
+    expect(await first).toEqual(ANSWER)
+    expect([...visible]).toEqual([blocking])
+    // Then a second answer retires the blocking card, not the shared turn
+    await harness.connection.handleText(requestFrame(3, 'question.answer', { sessionId: 's-1', callId: other?.callId, answers: ANSWER.answers }))
+    expect(await second).toEqual(ANSWER)
+    expect(visible.size).toBe(0)
+    expect(turn.signal.aborted).toBe(false)
+    expect(timed.signal).toBe(turn.signal)
+    expect(blocking.signal).toBe(turn.signal)
   })
 
   it('user the phone answers first and the panel answer that arrives afterwards is ignored', async () => {
@@ -897,4 +932,3 @@ describe('held question list', () => {
   })
 
 })
-

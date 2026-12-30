@@ -3,6 +3,7 @@ import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import type { DesktopQUIC } from './direct-quic.ts'
 import { createBond } from './bond.ts'
+import { autoOptions, type AutoOptions } from './auto-direct.ts'
 import { configuredEdges, type Edge } from './bond-paths.ts'
 import type { BridgeTransport, ConnectionAuth } from '../core/connection.ts'
 import { AeadSession, CLOSE_AEAD_POLICY, MAX_FRAME_BYTES, outboundPayloadOf } from '../core/envelope.ts'
@@ -119,6 +120,7 @@ export interface UpgradeHandoff {
   readonly aeadHandshakeTimeoutMs?: number
   readonly edges?: Edge[]
   readonly quic?: DesktopQUIC
+  readonly auto?: AutoOptions | false
 }
 
 
@@ -139,6 +141,7 @@ export function serveUpgrade(handoff: UpgradeHandoff): WebSocketCarrier {
   const carrier = new WebSocketCarrier(socket, {
     ...(handoff.aead === undefined ? {} : { aead: handoff.aead }),
     edges: handoff.edges ?? configuredEdges(process.env.DSH_REMOTE_EDGES),
+    auto: handoff.auto ?? autoOptions(process.env.DSH_REMOTE_AUTO_DIRECT),
     ...(handoff.quic ? { quic: handoff.quic } : {}),
   })
   let connection: ReturnType<BridgeHub['attach']> | undefined
@@ -219,23 +222,33 @@ export class WebSocketCarrier implements BridgeTransport {
   readonly #aead: AeadSession | undefined
 
   #bond: ReturnType<typeof createBond> | undefined
-  readonly openBond?: (standby: boolean, direct: boolean) => Record<string, unknown> | undefined
+  readonly openBond?: (standby: boolean, direct: boolean, auto: boolean) => Record<string, unknown> | undefined
   readonly hasRegions: boolean
   readonly quicReady: () => boolean
+  readonly hasAuto: boolean
 
-  constructor(socket: Duplex, options: { readonly aead?: WebSocketAeadOptions; readonly edges?: Edge[]; readonly quic?: DesktopQUIC } = {}) {
+  exchangeDirect(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.#bond?.exchange?.(payload) ?? Promise.resolve({})
+  }
+
+  constructor(socket: Duplex, options: {
+    readonly aead?: WebSocketAeadOptions; readonly edges?: Edge[]; readonly quic?: DesktopQUIC
+    readonly auto?: AutoOptions | false | undefined
+  } = {}) {
     this.#socket = socket
     const edges = options.edges ?? []
     this.hasRegions = edges.length > 0
     this.quicReady = () => options.quic?.ready() === true
-    if (this.hasRegions || options.quic) this.openBond = (standby, direct) => {
+    this.hasAuto = !!options.auto
+    if (this.hasRegions || options.quic || this.hasAuto) this.openBond = (standby, direct, auto) => {
       if (this.#closed || !this.#aead?.ready || this.#bond) return undefined
       const listener = direct && this.quicReady() ? options.quic : undefined
-      if (!this.hasRegions && !listener) return undefined
+      const discovery = auto && !standby && options.auto ? options.auto : undefined
+      if (!this.hasRegions && !listener && !discovery) return undefined
       this.#bond = createBond(edges, { kind: 'primary', stop: () => {}, send: packet => {
         if (this.#closed || !socket.writable) return false
         socket.write(encodeTextFrame(packet)); return true
-      } }, text => this.#aead?.handleText(text), () => this.close(1011, 'all paths failed'), standby, listener)
+      } }, text => this.#aead?.handleText(text), () => this.close(1011, 'all paths failed'), standby, listener, discovery)
       return this.#bond.offer
     }
     // Subscribe before the handshake so post-upgrade frames cannot remain unread in the socket buffer.

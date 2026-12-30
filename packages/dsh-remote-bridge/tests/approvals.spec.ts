@@ -366,6 +366,25 @@ describe('approval: the panel and the phone share one question', () => {
     expect(await pending).toBe('rejected')
   })
 
+  it('user deciding on a phone withdraws the pending desktop approval even without an incoming signal', async () => {
+    // Given an approval with a live desktop listener but no parent cancellation
+    const harness = makeHub()
+    const request = hostApproval()
+    let visible = true
+    const pending = harness.hub.approve(request, () => new Promise(resolve => {
+      request.signal?.addEventListener('abort', () => {
+        visible = false
+        resolve('cancelled')
+      }, { once: true })
+    }))
+    // When the phone allows this action once
+    await harness.connection.handleText(requestFrame(4, 'approval.resolve', { id: publishedQuestion(harness.transport).id, decision: 'allowed-once' }))
+    // Then the panel disappears without overwriting the phone decision
+    expect(await pending).toBe('allowed-once')
+    expect(visible).toBe(false)
+    expect(request.signal).toBeUndefined()
+  })
+
   it('user the phone answers first and the panel answer landing afterwards is ignored', async () => {
     // Given both surfaces holding the same question
     const harness = makeHub()

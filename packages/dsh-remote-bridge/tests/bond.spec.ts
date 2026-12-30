@@ -1,10 +1,97 @@
 import { createHmac, randomBytes } from 'node:crypto'
+import { createSocket } from 'node:dgram'
+import { autoOptions, publicV4, mappedV4, Pieces } from '../src/host/auto-direct.ts'
 import { describe, expect, it } from 'vitest'
 import { createBond } from '../src/host/bond.ts'
 import { startDirectQUIC } from '../src/host/direct-quic.ts'
 import { configuredEdges, type Lane } from '../src/host/bond-paths.ts'
 
 describe('hot transport lanes', () => {
+  it('operator can disable discovery or restrict it to local networks without opening a public socket', async () => {
+    // Given no manual listeners or regions
+    const primary: Lane = { kind: 'primary', send: () => true, stop() {} }
+    const local = createBond([], primary, () => {}, () => {}, false, undefined, autoOptions('lan'))
+    const standby = createBond([], primary, () => {}, () => {}, true, undefined, autoOptions('all'))
+    try {
+      // When auto mode is omitted, disabled, misspelled or restricted
+      expect(autoOptions(undefined)).toEqual({ mode: 'all' })
+      expect(autoOptions('off')).toBeUndefined()
+      expect(autoOptions('unexpected')).toBeUndefined()
+      expect(standby.offer.auto).toBeUndefined()
+      expect(standby.exchange).toBeUndefined()
+      expect(local.offer.auto).toBe('lan')
+      const tag = createHmac('sha256', Buffer.from(local.offer.key, 'base64url')).update('C.p.1.').digest('base64url')
+      local.receive(`W1.p.1.${tag}.`)
+      // Then even a syntactically valid public peer address cannot activate a wide-area exchange
+      expect(await local.exchange?.({ kind: 'wan', ip: '8.8.8.8', port: 9000 })).toEqual({})
+      expect(await local.exchange?.({ kind: 'v6', ip: '2606:4700:4700::1111', port: 9000 })).toEqual({})
+      expect(local.detached()).toBe(false)
+    } finally { local.stop(); standby.stop() }
+  })
+
+  it('user ignores reserved endpoints, invalid STUN transactions, attributes and fingerprints', () => {
+    // Given a public IPv4 binding with the transaction of our anonymous request
+    const tx = randomBytes(12)
+    const response = Buffer.from('0101000c2112a442' + tx.toString('hex') + '0020000800010000291aac4a', 'hex')
+    expect(mappedV4(response, tx)).toEqual({ ip: '8.8.8.8', port: 0x2112 })
+    expect(publicV4('8.8.8.8')).toBe(true)
+    // When the peer or observer supplies an unusable endpoint, stale transaction or malformed TLV
+    for (const ip of ['localhost', '127.0.0.1', '0.0.0.0', '10.1.2.3', '172.16.1.1', '192.168.1.1', '100.64.1.1',
+      '169.254.169.254', '192.0.2.123', '198.19.0.5', '203.0.113.8', '224.1.1.1', '8.8.8.08', '::ffff:8.8.8.8']) {
+      expect(publicV4(ip)).toBe(false)
+    }
+    expect(mappedV4(response, randomBytes(12))).toBeUndefined()
+    expect(mappedV4(response.subarray(0, 31), tx)).toBeUndefined()
+    const fp = Buffer.concat([response, Buffer.from('8028000400000000', 'hex')])
+    fp.writeUInt16BE(20, 2)
+    const duplicate = Buffer.concat([response, response.subarray(20)])
+    duplicate.writeUInt16BE(24, 2)
+    // Then neither an incorrect fingerprint nor ambiguous observations establish a mapping
+    expect(mappedV4(fp, tx)).toBeUndefined()
+    expect(mappedV4(duplicate, tx)).toBeUndefined()
+  })
+
+  it('user stays on the paired writer if a STUN response comes from the wrong observer', async () => {
+    // Given two distinct local senders and a correctly formed Binding response
+    const expected = createSocket('udp4'), other = createSocket('udp4')
+    await Promise.all([expected, other].map(socket => new Promise<void>(resolve => socket.bind(0, '127.0.0.1', resolve))))
+    let attempts = 0
+    expected.on('message', (packet, from) => {
+      attempts++
+      const data = Buffer.from('0101000c' + packet.subarray(4, 20).toString('hex') + '00200008000100005e12a443', 'hex')
+      other.send(data, from.port, from.address)
+    })
+    const primary: Lane = { kind: 'primary', send: () => true, stop() {} }
+    const bond = createBond([], primary, () => {}, () => {}, false, undefined, { mode: 'all', loopbackStunPort: expected.address().port })
+    const request = { kind: 'wan', ip: '127.0.0.1', port: other.address().port }
+    try {
+      // When there is no authenticated primary, discovery does nothing. Then the writer activates once.
+      expect(await bond.exchange?.(request)).toEqual({})
+      expect(attempts).toBe(0)
+      const tag = createHmac('sha256', Buffer.from(bond.offer.key, 'base64url')).update('C.p.1.').digest('base64url')
+      bond.receive(`W1.p.1.${tag}.`)
+      expect(await bond.exchange?.(request)).toEqual({})
+      // Then one retry is allowed but an immediate new exchange cannot restart the same probe
+      expect(await bond.exchange?.(request)).toEqual({})
+      expect(attempts).toBe(2)
+      expect(bond.send('{sealed}')).toBe(true)
+      expect(bond.detached()).toBe(false)
+    } finally { bond.stop(); expected.close(); other.close() }
+  })
+
+  it('user reassembles out-of-order sealed packets within a bounded window', () => {
+    // Given eight active IDs with missing fragments
+    const pieces = new Pieces(), block = 'a'.repeat(1024)
+    for (let n = 1; n <= 8; n++) expect(pieces.accept(`${n}.0.2.${block}`, 0)).toBeUndefined()
+    // When duplicate, excess, truncated or conflicting fragments arrive
+    for (const text of ['1.0.2.' + block, '1.1.3.other', '9.0.2.' + block, '9.1.2.end', '1.0.65.' + block,
+      '1.0.2.short', '1.0.1.' + block + 'x', '1.0.1.', '+1.0.1.a', '1.2.2.a']) expect(pieces.accept(text, 1)).toBeUndefined()
+    // Then only matching complete envelopes return, and expired parts cannot be retained
+    expect(pieces.accept('2.1.2.end.body', 2000)).toBe(block + 'end.body')
+    expect(pieces.accept('1.1.2.end.body', 2001)).toBeUndefined()
+    expect(pieces.accept('1.0.2.' + block, 2002)).toBe(block + 'end.body')
+  })
+
   it('operator cannot enable a direct QUIC endpoint with a relative executable or credentials in an origin', () => {
     // Given no configured listener, and an attempted override with unsafe URL fields
     const warnings: string[] = []

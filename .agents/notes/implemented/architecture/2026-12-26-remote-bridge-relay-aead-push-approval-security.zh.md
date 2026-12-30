@@ -17,6 +17,8 @@ Status: implemented
 3. **推送最小化到 id 与类型。** `buildPushNotification`（`src/core/push.ts`）只产出 `aps.alert.title = 'DSH'`（无 `body` 键）、`sound: 'default'`、审批事件的静态 `category`、会话 id `s`、事件类型 `st` 与由 `s` 派生的深链 `url`。工作区名（`w`）与会话标题不再进入载荷，`PushNotifierOptions` 移除 `titles`，`noteSessions` 仅作为连接分发兼容用的空方法保留。`buildRelayNotification`（`src/host/relay.ts`）向推送中继只 POST `{event, sessionId}`。直连 `ApnsSender` 序列化同一份最小化 `PushNotification`。锁屏 Live Activity 的 `content-state` 是另一份冻结契约，保持不变。
 4. **审批无在线应答端默认拒绝。** `ApprovalRegistry.open` 在保留旧 `answer` Promise 的同时返回带类型的 `settlement` Promise（`decision`、`released`、`timeout`、`abandoned`、`aborted`），信号在打开时已 abort 则立即返回 `aborted` 结算且不登记定时器。`BridgeHub.approve`（`src/core/hub.ts`）对预先 abort 的信号返回 `cancelled`；无配对手机在线且无在线浏览器应答端（`gateway.hasLiveClient()`）时立即返回 `rejected` 且不调用 `next()`；手机明确作答直接返回其 `decision`；abort 返回 `cancelled` 且不等待面板链；超时、撤回或断开时，除非仍有在线浏览器应答端可用其受 signal 约束的链完成，否则立即返回 `rejected`。链返回值做词汇表校验，异常归一为 `unavailable`。
 
+5. **撤回仍在等待的桌面卡，不取消回合。** 提问和审批被认领后，仍然只调用一次 `next()`。Cordis 沿用同一请求，网关异步读取它。下游应答链在返回前借用单卡信号，同时受原请求生命周期约束。手机先答只取消这条支路，网关随即撤回对应的桌面事件。断线后若交还桌面，保留这条支路。
+
 ## 威胁模型与不可协商原则
 
 - 公网中继运营者、Cloudflare 边缘与推送中继都在内容与内层凭据的信任边界之外：在它们那里终结 TLS 只保护传输链路，不向中间人保密。
@@ -41,9 +43,13 @@ Status: implemented
 
 **公网升级忽略 `?token=` 而不是回 HTTP 403，或只拒 bootstrap 查询 token。** 否决：静默忽略仍会诱导客户端把密钥写进 TLS 终结点与访问日志；而且若旧客户端同时发 `aead.hi`（`rid = aeadRoutingId(token)`），带 `?token=` 的 URL 依然能完成配对，无法实现「旧式 `?token=` 公网握手确定性被拒」。若保留设备令牌 `?token=`，原始 `deviceToken` 仍会暴露给中继日志，URL query 也会继续充当 `rid` 之外的第二身份载体。在 `hub.attach` 之前对所有 `token` 查询键统一回 `403` 语义明确、不消耗任何票据，并强制升级后的客户端走 fragment 传递与 `rid` 绑定的 AEAD。
 
+**只丢弃迟到的答案，或直接取消智能体。** 前者保住了判决，却留下仍能操作的桌面卡。取消父信号又会打断正在执行的任务和无关提问。
+
 ## Testing
 
 `tests/crypto.spec.ts` 用固定种子性质测试覆盖 ECDH 一致性、非法点拒绝、盐/nonce/transcript 分离、计数器唯一性、密文/标签/计数器篡改且不污染窗口、重放、滑动窗口过时边界与跨会话/跨方向拼接。`tests/relay-aead.spec.ts` 与 `tests/plugin.spec.ts` 覆盖握手 MITM 拒绝、真实 carrier 重放/过时/篡改处置、AEAD 内完整 P-256 配对与线上不可见性、用 `tokenHash` 重连、公网入口明文拒绝、伪造边缘 header 拒绝与真实 ingress gate 来源打标。`tests/pair-token.spec.ts` 与 `tests/client-pair-token.spec.ts` 钉住公网 `pairingUrl` 的 fragment 形式（query 为空、`token` 只出现在 `#` 之后）以及局域网与回环 `?token=` 链接保持不变、客户端正常解析。`tests/public-url-token.spec.ts` 用真实回环 TCP 与真实 ingress gate 驱动挂载后的插件：公网 `pairingUrl` 带 `#token=` 而到达宿主的 HTTP 请求行是干净的 `/ios/v1`；`tunnel` 与 `relay-bridge` 两侧的旧式 `?token=`（bootstrap、设备令牌、空值、重复键、bearer 加 query）都收到 HTTP `403` 而非 `101`，且 bootstrap token 未被消耗；干净路径的 `rid` AEAD 完成内部 P-256 配对，在 `pair.finish` 前 `session.list` 回 `unpaired`，外层帧不含任何密钥；仅凭 `tokenHash(deviceToken)` 的 `rid` 重连即可让 `hello` 回 `auth: "paired"`；不匹配的 `Authorization` bearer 不能改绑会话（通过 `devices.json` 中 canary `push.register` 落点验证），未知 `rid` 即使有合法 bearer 也以 `handshake-failed` 与 `1008` fail-closed；回环 `?token=` 在伪造边缘 header 下仍正常；fake timers 证明 10 秒就绪期限触发 `1008` 关闭且 `hub.attach` 调用次数为零。`tests/push.spec.ts`、`tests/relay.spec.ts` 与 `tests/offline-claim.spec.ts` 断言直连与 relay 两个发送器的最小载荷。`tests/approvals.spec.ts` 与 `tests/hub.spec.ts` 覆盖无在线端拒绝且不调用自动批准或悬挂链、超时后的迟到放行无效、abort 与预先 abort 信号的取消及结算原因。
+
+`tests/questions.spec.ts` 和 `tests/approvals.spec.ts` 的手机先答用例覆盖限时与阻塞式提问、同回合多张卡片的隔离，以及没有父信号的审批。
 
 ## Consequences
 

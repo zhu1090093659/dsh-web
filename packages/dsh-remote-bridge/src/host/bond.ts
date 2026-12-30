@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
 import { region, type Edge, type Hooks, type Lane } from './bond-paths.ts'
+import { automatic, type AutoOptions } from './auto-direct.ts'
 import type { DesktopQUIC } from './direct-quic.ts'
 
 interface Status { seenProbe: boolean; born: number; ping: number; sent: number; last: number; rtt: number; avoid: number }
@@ -10,7 +11,7 @@ const windowSize = 256
 
 // One AEAD session, one writer. Only the already sealed packet can move, never a re-issued RPC.
 export function createBond(edges: Edge[], primary: Lane, deliver: (text: string) => void, fail: () => void,
-  standby = false, quic?: DesktopQUIC) {
+  standby = false, quic?: DesktopQUIC, auto?: AutoOptions) {
   const key = randomBytes(32)
   const lanes = new Map<Lane, Status>()
   const waiting = new Map<number, Pending>()
@@ -28,7 +29,8 @@ export function createBond(edges: Edge[], primary: Lane, deliver: (text: string)
     let selected: Lane | undefined, score = Infinity
     if (standby && except !== primary && lanes.has(primary) && (lanes.get(primary)?.avoid ?? 0) <= now) return primary
     for (const [lane, s] of lanes) {
-      if (except === lane || (lane.kind === 'udp' && packet.length > 1200) || (lane.kind === 'tcp' && packet.length > 65536)) continue
+      if (except === lane || (lane.kind === 'udp' && packet.length > (lane.datagramLimit ?? 1200)) ||
+        (lane.kind === 'tcp' && packet.length > 65536)) continue
       if (lane !== primary && (s.last === 0 || now - s.last > 25000)) continue
       const latency = (s.rtt || 500) + (lane.kind === 'region' ? 10 : lane === primary ? 5 : 0) + (s.avoid > now ? 10000 : 0)
       if (latency < score) { selected = lane; score = latency }
@@ -58,6 +60,7 @@ export function createBond(edges: Edge[], primary: Lane, deliver: (text: string)
     if (t === 'r') {
       if (status.ping !== n) return
       status.last = performance.now(); status.rtt = Math.max(1, status.last - status.sent); status.ping = 0
+      lane.confirmed?.()
       return
     }
     if (t === 'a') {
@@ -86,6 +89,10 @@ export function createBond(edges: Edge[], primary: Lane, deliver: (text: string)
   hooks.up(primary)
   const regions = edges.map(edge => region(standby ? { origin: edge.origin, secret: edge.secret } : edge, hooks))
   const direct = quic?.register(hooks)
+  const paths = auto && !standby ? automatic(auto, hooks, packet => {
+    const probe = /^W1[.]p[.]([1-9][0-9]{0,14})[.]([A-Za-z0-9_-]{43})[.]$/.exec(packet)
+    return !!probe && timingSafeEqual(Buffer.from(probe[2]!), Buffer.from(mac('C', 'p', Number(probe[1]), '')))
+  }) : undefined
   const tick = setInterval(() => {
     if (!active || stopped) return
     const now = performance.now()
@@ -107,11 +114,15 @@ export function createBond(edges: Edge[], primary: Lane, deliver: (text: string)
   tick.unref()
   return {
     offer: { key: key.toString('base64url'), edges: regions.map(r => r.offer),
-      ...(direct ? { direct: direct.offer } : {}) },
+      ...(direct ? { direct: direct.offer } : {}), ...(paths && auto ? { auto: auto.mode } : {}) },
+    exchange: paths ? async (request: Record<string, unknown>) => {
+      if (!active || stopped) return {}
+      try { return await paths.exchange(request) } catch { return {} }
+    } : undefined,
     receive: (packet: string) => receive(primary, packet),
     detached: () => {
       lanes.delete(primary)
-      if (!active || (!regions.length && !direct) || stopped) return false
+      if (!active || stopped || (!regions.length && !direct && (!paths || !best('')))) return false
       if (!graceUntil) graceUntil = performance.now() + 3000
       return true
     },
@@ -131,6 +142,7 @@ export function createBond(edges: Edge[], primary: Lane, deliver: (text: string)
       if (stopped) return
       stopped = true; clearInterval(tick); key.fill(0)
       direct?.stop()
+      paths?.stop()
       for (const r of regions) r.stop()
       lanes.clear(); buffered.clear(); waiting.clear()
     },

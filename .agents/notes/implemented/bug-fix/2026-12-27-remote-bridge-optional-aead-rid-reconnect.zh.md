@@ -22,6 +22,10 @@ Status: implemented
 
 直连 QUIC 只承载同一已确认的 AEAD 会话，不建立第二个写者。宿主明确配置的同机子进程只监听 UDP，使用 TLS 1.3 与 `whale-v1` 或 HTTP/3 全双工流，按连接分配临时槽。监听端未通过校验或退出后不能发放新槽。控制口不暴露到网络，不允许降级到 HTTP/2，避免把区域 HTTPS 当成真正直连。
 
+加密中继上的活动写者可在没有区域、证书或固定监听器的情况下通过 `transport.bond.v1` 协商 `transport.auto-direct.v1`。签名目录允许为空。临时槽和地址由已配对的加密通道交换，二维码和 STUN 都不是对端的身份证明。同网段私网 IPv4 必须先验证首个探测包；公网 IPv6 和 IPv4 双向对拨，后者先在同一套接字向 `stun.cloudflare.com:3478` 发送匿名 Binding。受限分片只还原完整的认证包，不引入第二个写者或授权新的 RPC。保留原中继。
+
+用户可用 `DSH_REMOTE_AUTO_DIRECT=lan` 限制到局域网，或用 `off` 关闭。默认 `all` 在需要 IPv4 观测时向 STUN 服务暴露源 IP、端口与随机事务标识，不发送凭据或业务。限制观测器、端点、预算和探测时长，避免接受对端指定的任意域名或本地目标。
+
 ## Testing
 
 `packages/dsh-remote-bridge/tests/aead-reconnect-restart.spec.ts` 在临时 `DSH_HOME` 上，用真实回环 TCP、真实 `LanForwarder` 和真实 ingress gate 驱动挂载后的插件。测试先在进程 1 中配对一台设备，关闭并在同一 `DSH_HOME` 上以进程 2 重新挂载，断言在干净 URL 上用 `tokenHash(deviceToken)` 通过 `direct`、`lan` 和公网 gate 重连时，`hello` 回 `auth: "paired"` 且 `session.list` 成功。测试同时钉住：重启后 `?token=` 与 Bearer `deviceToken` 仍然可用、bootstrap secret 的 AEAD 回退到升级时的 Bearer 身份、未配对的明文请求收到 `unpaired` 拒绝且套接字不被关闭、LAN 可选 AEAD 内可完成 bootstrap 配对、confirm 加密封 hello 单 chunk 到达时恰好以名册 `deviceId` 挂载一次、以及公网未知 `rid` 即使带有效 Bearer 也回 `1008` 且无任何内层应答。
@@ -33,6 +37,8 @@ Status: implemented
 **在公网入口重新放开 `?token=` 或 `Authorization`。** 否决：这会推翻 [relay AEAD security](../architecture/2026-12-26-remote-bridge-relay-aead-push-approval-security.md) 的安全决策，把设备令牌暴露给终结 TLS 的中继。公网入口规则保持不动。
 
 **在 `direct`/`lan` 上强制 AEAD，或把所有 `direct`/`lan` 挂载都推迟并加 10 秒计时器。** 否决：这会打断明文回环与 LAN 客户端、`?token=` 分享链接和明文 `pair.begin`。按首个传输形态（`aead.hi` 或首条明文帧）决定挂载时机，才能既保留明文即时挂载又保证 AEAD 身份经密钥确认。
+
+**用临时自签名证书并把自动传输称为 QUIC。** 这会削弱系统 HTTP/3 客户端的信任校验。UDP 使用已有的 AEAD 会话，原生 QUIC 仍保留独立的 TLS 要求。
 
 ## Consequences
 

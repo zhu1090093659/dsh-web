@@ -22,6 +22,10 @@ A further optional `transport.bond.v1` request is accepted only on this same dev
 
 Direct QUIC is a transport of the same confirmed AEAD session, not a second writer. An explicitly configured UDP-only child on the same machine uses TLS 1.3, either `whale-v1` or an HTTP/3 full-duplex stream, and ephemeral per-connection slots. A listener that fails validation or exits cannot mint more slots. Avoiding a public local control port and refusing HTTP/2 downgrades separates a genuinely direct path from generic regional HTTPS.
 
+An encrypted relayed writer may instead negotiate `transport.auto-direct.v1` with `transport.bond.v1` without a region, certificate or static listener. The signed directory may have no candidates. The paired channel exchanges fresh slots and endpoints; neither the QR nor STUN vouches for a peer. On-link private IPv4 needs an authenticated first probe. Public IPv6 and IPv4 use simultaneous probes. The latter first sends an anonymous Binding to `stun.cloudflare.com:3478` from the same socket. Bounded fragments only reconstruct a complete authenticated packet. They never create a second writer or authorize a new RPC. The original relay remains usable.
+
+A user can run `DSH_REMOTE_AUTO_DIRECT=lan` for on-link discovery only or `off` to disable it. The default (`all`) exposes the source IP, port and a random transaction ID to the STUN service when IPv4 discovery is needed, never credentials or business content. Restricting the observer, endpoints, budgets and probe lifetime avoids accepting arbitrary DNS or local targets from a peer.
+
 ## Testing
 
 `packages/dsh-remote-bridge/tests/aead-reconnect-restart.spec.ts` drives the mounted plugin over real loopback TCP, a real `LanForwarder` and the real ingress gate against a temporary `DSH_HOME`. It pairs a device on process 1, closes and re-mounts the plugin on the same `DSH_HOME` as process 2, and asserts `hello` `auth: "paired"` and `session.list` success on `direct`, `lan` and public gateway reconnects using `tokenHash(deviceToken)` with clean URLs. It also pins that after restart `?token=` and Bearer `deviceToken` still pair, bootstrap-secret AEAD falls back to upgrade Bearer auth, unpaired plaintext gets `unpaired` refusals without socket close, bootstrap pairing works inside optional AEAD on LAN, confirm-plus-sealed-hello single-chunk delivery attaches exactly once for the roster `deviceId`, and an unknown public `rid` fails with `1008` and zero inner replies despite a valid Bearer header.
@@ -33,6 +37,8 @@ Direct QUIC is a transport of the same confirmed AEAD session, not a second writ
 **Relax public ingress to accept `?token=` or `Authorization` again.** Rejected: that would undo the owning security decision in [relay AEAD security](../architecture/2026-12-26-remote-bridge-relay-aead-push-approval-security.md) and expose device tokens to TLS-terminating relays. Public ingress rules stay intact.
 
 **Force AEAD on `direct`/`lan` or defer all `direct`/`lan` attaches with the 10 s timer.** Rejected: it would break plaintext loopback and LAN clients, `?token=` share-sheet links and `pair.begin` over plaintext. Choosing attach timing by first transport (`aead.hi` vs first plaintext frame) keeps plaintext immediate and AEAD key-confirmed.
+
+**Use an ephemeral self-signed certificate and call this QUIC.** This would weaken trust checks on system HTTP/3 clients. Use the existing AEAD session for UDP, keeping native QUIC and its TLS requirements distinct.
 
 ## Consequences
 

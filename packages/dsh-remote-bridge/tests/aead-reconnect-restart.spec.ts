@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Duplex, PassThrough } from 'node:stream'
 import type { Context } from '@deepseek-ai/cordis'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { base64UrlDecode, base64UrlEncode, tokenHash } from '../src/core/crypto.ts'
 import { AeadSession, CLOSE_AEAD_POLICY } from '../src/core/envelope.ts'
 import { createAeadSecretLookup } from '../src/core/pairing.ts'
@@ -322,6 +322,7 @@ describe('paired device reconnect across dsh-web restarts', () => {
     expect(response?.r?.capabilities).toContain('transport.routes.v1')
     expect(response?.r?.capabilities).not.toContain('transport.bond.v1')
     expect(response?.r?.capabilities).not.toContain('transport.direct-quic.v1')
+    expect(response?.r?.capabilities).not.toContain('transport.auto-direct.v1')
     expect((await encrypted.call(4, 'transport.bond.v1'))?.ok).toBe(false)
     expect(bundle.sig).toMatch(/^[A-Za-z0-9_-]{86}$/)
     expect((await encrypted.call(3, 'transport.routes.v1'))?.r?.transport).toEqual(bundle)
@@ -334,6 +335,35 @@ describe('paired device reconnect across dsh-web restarts', () => {
     expect(resumed.hostIdentity).toBe(bundle.hostIdentity)
     expect(resumed.bootId).not.toBe(bundle.bootId)
     lan.close()
+  })
+
+  it('user only negotiates automatic paths on an opted-in paired AEAD session with the signed catalog', async () => {
+    // Given the local-only policy, a paired device, and the same credentials over plaintext
+    vi.stubEnv('DSH_REMOTE_AUTO_DIRECT', 'lan')
+    try {
+      const host = await bootHost(await makeTempHome())
+      const device = await pairWithBootstrap(host.gatePort, await host.mintBootstrap())
+      const plain = await connectPlain(host.lanPort, WS_PATH, { Authorization: 'Bearer ' + device.deviceToken })
+      const sealed = await connectAead(host.gatePort, tokenHash(device.deviceToken))
+      const bond = 'transport.bond.v1', auto = 'transport.auto-direct.v1'
+      const cap = ['transport.p2p.v1', bond, auto]
+      // When a directory, encrypted transport or mutual auto capability is missing
+      expect((await sealed.call(1, 'hello', { proto: 1, cap }))?.r?.capabilities).not.toContain(auto)
+      const hello = { proto: 1, cap: [...cap, 'transport.routes.v1'] }
+      expect((await plain.call(1, 'hello', hello))?.r?.capabilities).not.toContain(auto)
+      expect((await plain.call(2, bond, { auto: true }))?.ok).toBe(false)
+      expect((await sealed.call(2, 'hello', hello))?.r?.capabilities).toContain(auto)
+      expect((await sealed.call(3, bond, { auto: true, standby: true }))?.ok).toBe(false)
+      // Then only the active encrypted writer can create a single, local-only automatic binding
+      expect((await sealed.call(4, bond, { auto: true, standby: false }))?.r?.auto).toBe('lan')
+      expect((await sealed.call(5, bond, { auto: true }))?.ok).toBe(false)
+      sealed.close(); plain.close()
+      vi.stubEnv('DSH_REMOTE_AUTO_DIRECT', 'off')
+      const disabled = await connectAead(host.gatePort, tokenHash(device.deviceToken))
+      expect((await disabled.call(1, 'hello', hello))?.r?.capabilities).not.toContain(auto)
+      expect((await disabled.call(2, bond, { auto: true }))?.ok).toBe(false)
+      disabled.close()
+    } finally { vi.unstubAllEnvs() }
   })
 
   it('user discovers only the service, LAN endpoint, version and public identity in DNS-SD records', () => {

@@ -183,6 +183,8 @@ fork 的方法同样什么都不解释。`session.fork` 把 `sessionId` 与客�
 
 提问通道是唯一一条能比套接字活得久的认领。提问以 `question.request` 事件到达手机，call id 用宿主自己的；阻塞式提问没有 call id，就由本桥另铸一个。手机用 `question.answer` 结算宿主的询问：询问仍然开着时，答案直接解开本桥手里的 promise；宿主自己的截止时间已经放走模型之后，迟到的答案改走宿主的 Remote `answer`。认领成立即刻让位给宿主自己的应答者链，两端同时持有卡片，先答者胜：宿主链先答时，桥向已声明 `questions.v1` 的连接广播 `state:"settled"` 的 `question.request` 并释放认领；手机先答时，桥返回手机的答案并忽略宿主链随后到达的结算；宿主链 reject 不是判决，认领保留，手机仍可作答。`question.list` 回答本桥此刻仍持有的提问，手机据此与手里的卡对账。没有任何已配对连接在线、但设备名册里有登记过推送令牌的设备时，桥照旧替那台手机认领这道题、在宿主没有在线浏览器客户端时发推送，并立刻让位给宿主自己的应答者链：认领活到被答、宿主自己的截止时间到点或本桥卸载；若 APNs 对名册上每个已登记令牌都拒绝，则放弃这次认领。审批沿用上面更严的那条规则：永远不为不在线上的手机认领任何东西。
 
+手机先回答提问或处理审批后，电脑端对应的待处理表单自动关闭。这不会停止任务，也不会删除会话中的回答记录。手机在作答前断开时，仍可由电脑接手。
+
 可交互回复是唯一一条「走一整页而不是走一个问题」的通道。`ui_present` 是本桥自己的模型工具：agent 写一整份自包含文档（以 `<!doctype html>` 开头，UTF-8 最多 256 KiB），它作为 `ui.request` 事件、用宿主自己的 `ToolCallId` 下发，于是这张卡正好挂在转录里那条工具调用行上。随后这次调用阻塞，直到用户在页面里的**第一条**动作为止——那个动作 `{type, payload?}`（`type` 是页面自己的闭集，`payload` 最多 8 KiB）就是这次工具调用的返回值：一张卡结算一个动作，需要继续接受动作就让 agent 再呈现一次。结算时这条卡以 `state:"settled"` 对每个声明了 `ui.v1` 的客户端再公告一次（包括刚作答的那台），所以手机上重复的第二次点击、以及第二台手机都能读到它已结束。`ui.list` 回答本桥此刻仍持有的卡，是手机重启后的对账依据，且只有 `complete` 的应答才允许退休一张卡。卡永不携带 `expiresAt`：工具 schema 不声明 `timeout`，本桥也就不发明超时；它拿的是与提问同一个宽限窗口——再没有人能作答的卡在「最后一次配对设备离开」留下的窗口到期时，以超时交还给 agent，而在这个窗口内声明了通道的手机则被重放活卡、并取消这次释放。没有任何声明了 `ui.v1` 的已配对连接时，`ui_present` 立即回 `{ok:false, reason:"unavailable"}`，不占用宿主的等待。真的到过线缆上的那次呈现，其结果在 `meta.ui` 里带着同一份展示载荷——`{key, title?, html, height?, state}`，`key` 是 `"<sessionId>/<callId>"` 拼法——供从转录渲染、手里没有 `ui.request` socket 的客户端使用；结果正文仍是一句人可读的话。
 
 ## 移动 Agent 运维台扩展（minor 23）
@@ -355,7 +357,11 @@ curl -s http://127.0.0.1:3080/remote-bridge/pair/token
 
 ### 自适应连接
 
-在可信网络保留 `relay`，并设置 `lanBind: true`。两条线路同时就绪时，公网配对二维码在 fragment 里附加可选的 `&lan=`，存放经 URL 编码的私网 IPv4 WebSocket 地址，不进入升级请求。若码中只有局域网地址而需要外网访问，等公网租约就绪后重新取码。请勿公开二维码或复制的链接。
+使用兼容的 Whale 手机扫描公网配对码，保留自动选择。中继负责配对、信令和回退。手机在已配对设备 AEAD 会话内验证签名目录后，双方可通过 `transport.bond.v1` 协商 `transport.auto-direct.v1`，无需开启 `lanBind`、安装边缘程序、手动映射端口或另配证书。只有收到通过认证的业务回执，才算经 UDP 交付。UDP 被阻断或网络映射变化时中继仍可承载流量。这是加密 UDP，不是 QUIC。
+
+宿主进程的 `DSH_REMOTE_AUTO_DIRECT` 控制本扩展。未设置或 `all` 依次尝试同网段私网 IPv4、公网 IPv6 和 IPv4 打洞；`lan` 限制到局域网；`off` 关闭，无法识别的非空值也会关闭。更改后重新加载宿主桥。双方使用临时 UDP 端口，只与已配对的对端交换候选。IPv4 打洞默认使用 `stun.cloudflare.com:3478`。这一第三方可看到源 IP、端口、时间和随机事务标识，不接收对端地址、凭据、密钥或消息，也不转发业务。`lan` 和 `off` 均不访问此外部观测服务。
+
+如果还需要局域网 WebSocket，在可信网络保留 `relay`，并设置 `lanBind: true`。两条线路同时就绪时，公网配对二维码在 fragment 里附加可选的 `&lan=`，存放经 URL 编码的私网 IPv4 WebSocket 地址，不进入升级请求。若码中只有局域网地址而需要外网访问，等公网租约就绪后重新取码。请勿公开二维码或复制的链接。
 
 手机用设备身份完成 AEAD 确认后重新连接，同时声明 `transport.p2p.v1` 和 `transport.routes.v1` 时，能从 `hello.r.transport` 取得签名的 TCP 地址目录。原连接可刷新目录，无需重复 `hello`。只有 Bearer 或只有配对码的连接不下发目录。`$DSH_HOME/remote-bridge/transport.pk8` 是跨重启保留的宿主签名身份，需妥善保密；若身份变更，请先核实宿主再重新配对。
 
@@ -371,7 +377,7 @@ curl -s http://127.0.0.1:3080/remote-bridge/pair/token
 
 ### 原生 QUIC 直达本机
 
-手机要直达宿主，请将配套 Whale `Server/edge` 可执行文件安装在**同一台宿主电脑**。配置五个环境变量：绝对路径 `DSH_REMOTE_QUIC_BIN`、`DSH_REMOTE_QUIC_CERT`（受信 PEM 证书链）、`DSH_REMOTE_QUIC_KEY`（PEM 私钥），以及 `DSH_REMOTE_QUIC_ADDR`（UDP 绑定地址，例如 `0.0.0.0:7443`）和 `DSH_REMOTE_QUIC_ORIGIN`（规范公网 HTTPS 源，例如 `https://pc.example.org:7443`，不带路径）。域名必须匹配证书，UDP 须能直达本机。桥以 `direct` 模式启动程序并通过本地管道通信，不要公开控制通道。不需要区域服务。
+如需单独的原生 QUIC 路径，请将配套 Whale `Server/edge` 可执行文件安装在**同一台宿主电脑**。配置五个环境变量：绝对路径 `DSH_REMOTE_QUIC_BIN`、`DSH_REMOTE_QUIC_CERT`（受信 PEM 证书链）、`DSH_REMOTE_QUIC_KEY`（PEM 私钥），以及 `DSH_REMOTE_QUIC_ADDR`（UDP 绑定地址，例如 `0.0.0.0:7443`）和 `DSH_REMOTE_QUIC_ORIGIN`（规范公网 HTTPS 源，例如 `https://pc.example.org:7443`，不带路径）。域名必须匹配证书，UDP 须能直达本机。桥以 `direct` 模式启动程序并通过本地管道通信，不要公开控制通道。不需要区域服务。
 
 仅在完成配对设备 AEAD 确认、签名目录协商及 `transport.bond.v1` 且监听端已就绪时，兼容手机才可协商 `transport.direct-quic.v1`。iOS 使用原生 `whale-v1` QUIC 流。Android 使用单条全双工 HTTP/3 流，确认实际协商 `h3` 后才发送槽标识。只有已认证的业务确认才计作 QUIC 交付。请保留 WSS 引导与回退，不能保证 UDP 必然可达。旧目录保留的 `transport.quic.v1` 候选未放开。
 

@@ -8,6 +8,8 @@ export interface Edge { origin: string; secret: string; match?: string; loopback
 interface Endpoint { host: string; port: number }
 export interface Lane {
   kind: 'primary' | 'region' | 'udp' | 'tcp' | 'quic'
+  datagramLimit?: number
+  confirmed?: () => void
   send: (packet: string) => boolean
   stop: () => void
 }

@@ -54,6 +54,30 @@ function approvalPayload(prompt: PendingPromptView, state: ApprovalState = 'open
   }
 }
 
+// Cordis next() has no arguments. The gateway projects this same request asynchronously,
+// so keep the child signal on it until the downstream answerer releases the card.
+function panelBranch<T>(request: { signal?: AbortSignal }, next: () => Promise<T>) {
+  const parent = request.signal
+  const card = new AbortController()
+  const signal = parent === undefined ? card.signal : AbortSignal.any([parent, card.signal])
+  return {
+    run: async (): Promise<T> => {
+      request.signal = signal
+      try {
+        return await next()
+      } finally {
+        if (request.signal === signal) {
+          if (parent === undefined) delete request.signal
+          else request.signal = parent
+        }
+      }
+    },
+    dismiss: (): void => {
+      if (request.signal === signal) card.abort()
+    },
+  }
+}
+
 export const QUESTION_CLAIM_GRACE_MS = 60_000
 
 const OUTCOME_VOCABULARY: ReadonlySet<ApprovalOutcome> = new Set(['allowed-once', 'rejected', 'cancelled', 'unavailable'])
@@ -219,10 +243,12 @@ export class BridgeHub {
       this.#options.log('approval denied: the question reached no online answerer')
       return 'rejected'
     }
-    const chain = this.#startApprovalChain(prompt, next)
+    const panel = panelBranch(request, next)
+    const chain = this.#startApprovalChain(prompt, panel.run)
     const settlement = await prompt.settlement
     switch (settlement.reason) {
       case 'decision':
+        panel.dismiss()
         return settlement.decision
       case 'aborted':
         return 'cancelled'
@@ -231,6 +257,7 @@ export class BridgeHub {
       case 'timeout':
       case 'abandoned':
         if (this.#hasLiveClient()) return await this.#chainOutcome(chain, request.signal)
+        panel.dismiss()
         this.#options.log(`approval denied after ${settlement.reason}: no online answerer remains`)
         return 'rejected'
     }
@@ -264,12 +291,13 @@ export class BridgeHub {
     if (mode === 'nobody') return await next()
     const hosted = request.wait?.callId
     const callId = hosted ?? this.#options.questions.mintCallId()
+    const panel = panelBranch(request, next)
     const claim = this.#options.questions.open({
       sessionId,
       callId,
       hosted: hosted !== undefined,
       questions: request.questions,
-      next,
+      next: panel.run,
       ...(request.signal === undefined ? {} : { signal: request.signal }),
       onSettled: (question): void => {
         this.broadcastTo(CAP_QUESTIONS, TOPIC_QUESTION_REQUEST, questionPayload('settled', question))
@@ -284,6 +312,8 @@ export class BridgeHub {
     })
     if (claim === undefined) return await next()
     claim.startHostChain()
+    // Withdrawal hands the claim back to next(); it does not finish that promise.
+    void claim.answer.then(panel.dismiss, panel.dismiss)
     if (mode === 'offline') return await this.#holdOfflineClaim(sessionId, callId, claim)
     const expiresAt = await claim.deadline
     // Publish only after a client can receive and retract the card.

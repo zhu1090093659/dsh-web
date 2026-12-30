@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { USAGE_UPDATE_ACTIVE_POLL_MS, USAGE_UPDATE_POLL_MS, USAGE_UPDATE_RECHECK_STALE_MS, USAGE_UPDATE_RETRY_POLL_MS, UsageUpdateNotice } from '../src/client/UsageUpdateNotice.tsx'
-import { USAGE_UPDATE_RELOADED_JOB_KEY, isBrowserLoopbackHost, USAGE_UPDATE_PREFETCH_POLL_MS, USAGE_UPDATE_RESTART_POLL_MS, UsageUpdateDialog } from '../src/client/UsageUpdateDialog.tsx'
+import { USAGE_UPDATE_RELOADED_JOB_KEY, canApplyFromBrowser, isBrowserLoopbackHost, isDesktopAppPage, USAGE_UPDATE_PREFETCH_POLL_MS, USAGE_UPDATE_RESTART_POLL_MS, UsageUpdateDialog } from '../src/client/UsageUpdateDialog.tsx'
 
 const TARGET = '@linxin666/dsh-web-all'
 
@@ -529,6 +529,76 @@ describe('UsageUpdateDialog notes and interactions', () => {
     expect(isBrowserLoopbackHost('127.0.0.1')).toBe(true)
     expect(isBrowserLoopbackHost('[::1]')).toBe(true)
     expect(isBrowserLoopbackHost('10.0.0.8')).toBe(false)
+  })
+
+  it('user updates from the desktop dsh-app://app page while shell and non-dsh-app origins stay blocked', async () => {
+    // Given desktop product, shell and spoofed non-dsh-app origins with a valid target
+    document.documentElement.lang = 'zh'
+    let applyPosts = 0
+    installFetch(async (url, init) => {
+      if (url === 'api/dsh-usage/update/notes') return jsonResponse(notesBody())
+      if (url === 'api/dsh-usage/update/apply' && init?.method === 'POST') {
+        applyPosts += 1
+        return jsonResponse({ job: { id: 'job-desktop', phase: 'running', target: TARGET, targetVersion: '0.4.38' } })
+      }
+      if (url === 'api/dsh-usage/update/apply') return jsonResponse({ job: null })
+      return jsonResponse(updateBody())
+    })
+    // When eligibility helpers run on desktop and non-desktop origins
+    expect(isDesktopAppPage('app', 'dsh-app:')).toBe(true)
+    expect(isDesktopAppPage('shell', 'dsh-app:')).toBe(false)
+    expect(isDesktopAppPage('app', 'https:')).toBe(false)
+    expect(isDesktopAppPage('app', 'http:')).toBe(false)
+    expect(canApplyFromBrowser('app', 'dsh-app:')).toBe(true)
+    expect(canApplyFromBrowser('app', 'https:')).toBe(false)
+    expect(canApplyFromBrowser('192.168.1.50', 'dsh-app:')).toBe(false)
+    // Then dsh-app://app shows apply and posts once, while shell and https://app stay blocked
+    const desktop = render(<UsageUpdateDialog current="0.4.35" latest="0.4.38" target={TARGET} hostname="app" protocol="dsh-app:" onClose={() => {}} />)
+    await screen.findByText('中文新增条目')
+    expect(document.querySelector('[data-update-blocked]')).toBeNull()
+    const applyButton = screen.getByRole('button', { name: '立即更新' })
+    fireEvent.click(applyButton)
+    expect(applyPosts).toBe(1)
+    desktop.unmount()
+
+    const shell = render(<UsageUpdateDialog current="0.4.35" latest="0.4.38" target={TARGET} hostname="shell" protocol="dsh-app:" onClose={() => {}} />)
+    await screen.findByText('中文新增条目')
+    expect(document.querySelector('[data-update-blocked="remote"]')?.textContent).toContain('localhost')
+    expect(document.querySelector('[data-update-action="apply"]')).toBeNull()
+    shell.unmount()
+
+    render(<UsageUpdateDialog current="0.4.35" latest="0.4.38" target={TARGET} hostname="app" protocol="https:" onClose={() => {}} />)
+    await screen.findByText('中文新增条目')
+    expect(document.querySelector('[data-update-blocked="remote"]')?.textContent).toContain('localhost')
+    expect(document.querySelector('[data-update-action="apply"]')).toBeNull()
+  })
+
+  it('user sees reopen-app guidance on desktop manual and fallback restart views without POST', async () => {
+    // Given a desktop-origin dialog whose update already landed with restartRequired
+    document.documentElement.lang = 'zh'
+    let restartPosts = 0
+    let failPlan = false
+    installFetch(async (url, init) => {
+      if (url === 'api/dsh-usage/update/notes') return jsonResponse(notesBody())
+      if (url === 'api/plugin-manager/restart' && init?.method === 'POST') { restartPosts += 1; return jsonResponse({}, 202) }
+      if (url === 'api/plugin-manager/restart') return failPlan ? jsonResponse({ error: 'not found' }, 404) : jsonResponse({ restart: { mode: 'manual' } })
+      return jsonResponse(updateBody({ prefetch: 'ready' }))
+    })
+    const initialJob = { id: 'job-desk-manual', phase: 'done' as const, target: TARGET, targetVersion: '0.4.38', restartRequired: true }
+    // When the restart plan resolves to manual
+    const first = render(<UsageUpdateDialog current="0.4.35" latest="0.4.38" target={TARGET} hostname="app" protocol="dsh-app:" initialJob={initialJob} onClose={() => {}} />)
+    await screen.findByText('新版已安装，请完全退出 DeepSeek Harness 后重新打开以生效。')
+    // Then only close renders and no restart POST is sent
+    expect(document.querySelector('[data-update-action="restart"]')).toBeNull()
+    expect(document.querySelector('[data-restart-mode="manual"]')?.textContent).toContain('DeepSeek Harness')
+    first.unmount()
+
+    // And when the restart plan route fails, the fallback copy uses the same desktop guidance
+    failPlan = true
+    render(<UsageUpdateDialog current="0.4.35" latest="0.4.38" target={TARGET} hostname="app" protocol="dsh-app:" initialJob={{ ...initialJob, id: 'job-desk-fallback' }} onClose={() => {}} />)
+    await screen.findByText('新版已安装，请完全退出 DeepSeek Harness 后重新打开以生效。')
+    expect(document.querySelector('[data-update-state="restart-manual-fallback"]')?.textContent).toBe('新版已安装，请完全退出 DeepSeek Harness 后重新打开以生效。')
+    expect(restartPosts).toBe(0)
   })
 })
 

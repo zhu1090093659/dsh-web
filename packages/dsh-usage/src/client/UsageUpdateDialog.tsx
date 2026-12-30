@@ -79,6 +79,7 @@ export interface UsageUpdateDialogProps {
   hostVersion?: string
   locale?: { subscribe(listener: () => void): () => void }
   hostname?: string
+  protocol?: string
   onClose: () => void
   onReload?: () => void
   initialJob?: UsageApplyJob | null
@@ -88,6 +89,14 @@ export interface UsageUpdateDialogProps {
 export function isBrowserLoopbackHost(hostname: string = typeof window !== 'undefined' ? window.location.hostname : ''): boolean {
   const normalized = hostname.toLowerCase()
   return normalized === 'localhost' || normalized === '127.0.0.1' || normalized === '[::1]' || normalized === '::1'
+}
+
+export function isDesktopAppPage(hostname: string, protocol: string): boolean {
+  return protocol.toLowerCase() === 'dsh-app:' && hostname.toLowerCase() === 'app'
+}
+
+export function canApplyFromBrowser(hostname: string, protocol: string): boolean {
+  return isBrowserLoopbackHost(hostname) || isDesktopAppPage(hostname, protocol)
 }
 
 function parsePrefetchState(value: unknown): UsagePrefetchState {
@@ -570,15 +579,17 @@ export function UsageUpdateDialog(props: UsageUpdateDialogProps): ReactNode {
       : live.prefetch === 'failed'
         ? t('usage.update.prefetch.failed')
         : null
-  const loopbackBrowser = isBrowserLoopbackHost(props.hostname ?? (typeof window !== 'undefined' ? window.location.hostname : ''))
-  const canApply = live.target !== null && loopbackBrowser
+  const pageHostname = props.hostname ?? (typeof window !== 'undefined' ? window.location.hostname : '')
+  const pageProtocol = props.protocol ?? (typeof window !== 'undefined' ? window.location.protocol : '')
+  const desktopPage = isDesktopAppPage(pageHostname, pageProtocol)
+  const canApply = live.target !== null && canApplyFromBrowser(pageHostname, pageProtocol)
 
   const renderRestartBody = (): ReactNode => {
     if (restartView.status === 'loading' || restartView.status === 'idle') {
       return <p className={styles.updateMeta} data-update-state="restart-loading">{t('usage.update.restartPlanLoading')}</p>
     }
     if (restartView.status === 'manual-fallback') {
-      return <p className={styles.updateRestartText} data-update-state="restart-manual-fallback">{t('usage.update.restartManualFallback')}</p>
+      return <p className={styles.updateRestartText} data-update-state="restart-manual-fallback">{t(desktopPage ? 'usage.update.restartPlanDesktopManual' : 'usage.update.restartManualFallback')}</p>
     }
     if (restartView.status === 'restarting') {
       return <p className={styles.updateRestartText} data-update-state="restarting">{t('usage.update.restarting')}</p>
@@ -590,7 +601,7 @@ export function UsageUpdateDialog(props: UsageUpdateDialogProps): ReactNode {
         ? t('usage.update.restartPlanRelaunch')
         : plan.mode === 'shell'
           ? t('usage.update.restartPlanShell')
-          : t('usage.update.restartPlanManual')
+          : t(desktopPage ? 'usage.update.restartPlanDesktopManual' : 'usage.update.restartPlanManual')
     return (
       <>
         <p className={styles.updateRestartText} data-restart-mode={plan.mode}>{text}</p>

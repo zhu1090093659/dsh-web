@@ -83,6 +83,7 @@ export const ru: Record<string, string> = {
   'usage.update.restartPlanRelaunch': 'Для загрузки новой версии нужен перезапуск DSH. Процесс DSH будет перезапущен, а страница обновится после восстановления.',
   'usage.update.restartPlanShell': 'Для загрузки новой версии нужен перезапуск DSH. Оболочка рабочего стола перезапустит процесс хоста.',
   'usage.update.restartPlanManual': 'Новая версия установлена и вступит в силу после ручного перезапуска DSH. Этот запуск не поддерживает безопасную автоматическую перезагрузку со страницы.',
+  'usage.update.restartPlanDesktopManual': 'Новая версия установлена. Полностью закройте DeepSeek Harness и откройте его снова, чтобы применить обновление.',
   'usage.update.restartManualFallback': 'Новая версия установлена, перезапустите DSH вручную для применения',
   'usage.update.restartPlanLoading': 'Проверка способа перезапуска…',
   'usage.update.restartConfirm': 'Перезапустить и применить',

@@ -152,7 +152,7 @@ describe('UsageUpdateCoordinator DSH compatibility matching and prefetch', () =>
     expect(listVersionsArgs).toEqual([[TARGET]])
     const addCalls = fakePnpm.commands.filter(entry => entry.args.includes('add'))
     expect(addCalls).toHaveLength(1)
-    expect(addCalls[0]?.args).toEqual(['store', 'add', '--store-dir', storeDir, '--ignore-scripts', `${TARGET}@0.4.37`])
+    expect(addCalls[0]?.args).toEqual(['store', 'add', '--store-dir', storeDir, '--config.ignore-scripts=true', `${TARGET}@0.4.37`])
     expect(addCalls[0]?.timeoutMs).toBe(180_000)
     expect(addCalls[0]?.maxOutputBytes).toBe(64 * 1024)
     expect(JSON.stringify(fakePnpm.commands)).not.toContain(`${TARGET}@0.4.38`)
@@ -901,8 +901,11 @@ describe('UsageUpdateRunner gateway fallback and routes', () => {
     await once(server, 'listening')
     const base = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`
     const applyUrl = `${base}${USAGE_API_PREFIX}/update/apply`
-    // When requests arrive with loopback, forwarded header, cross-site header, spoofed host and wrong methods
+    // When requests arrive with loopback, desktop-proxy-shaped POST, forwarded header, cross-site header, spoofed host and wrong methods
     const ok = await fetch(applyUrl, { method: 'POST' })
+    const desktopProxied = await fetch(applyUrl, { method: 'POST', headers: { 'content-type': 'application/json', 'sec-fetch-mode': 'cors' }, body: '{}' })
+    const directDesktopOrigin = await fetch(applyUrl, { method: 'POST', headers: { origin: 'dsh-app://app' } })
+    const spoofedDesktopHost = await fetch(applyUrl, { method: 'POST', headers: { origin: 'dsh-app://app', host: 'app' } })
     const proxied = await fetch(applyUrl, { method: 'POST', headers: { 'x-forwarded-for': '203.0.113.10' } })
     const cross = await fetch(applyUrl, { method: 'POST', headers: { 'sec-fetch-site': 'cross-site' } })
     const badOrigin = await fetch(applyUrl, { method: 'POST', headers: { origin: 'http://evil.example' } })
@@ -911,17 +914,20 @@ describe('UsageUpdateRunner gateway fallback and routes', () => {
     const put = await fetch(applyUrl, { method: 'PUT' })
     const del = await fetch(applyUrl, { method: 'DELETE' })
     const missing = await fetch(`${applyUrl}?id=missing`)
-    // Then only the clean loopback POST reaches the runner and returns no-store job JSON
+    // Then only loopback POSTs without a foreign Host/Origin (as the desktop main-process proxy forwards) reach the runner
     expect(ok.status).toBe(200)
     expect(ok.headers.get('cache-control')).toBe('no-store')
     expect((await ok.json()).job.id).toBe('stub-1')
+    expect(desktopProxied.status).toBe(200)
+    expect(directDesktopOrigin.status).toBe(403)
+    expect(spoofedDesktopHost.status).toBe(403)
     expect(proxied.status).toBe(403)
     expect(cross.status).toBe(403)
     expect(badOrigin.status).toBe(403)
     expect(put.status).toBe(405)
     expect(del.status).toBe(405)
     expect(missing.status).toBe(404)
-    expect(writes).toEqual(['0.4.37'])
+    expect(writes).toEqual(['0.4.37', '0.4.37'])
   })
 })
 

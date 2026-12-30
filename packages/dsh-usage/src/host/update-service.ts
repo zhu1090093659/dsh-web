@@ -486,7 +486,7 @@ export class UsagePrefetcher {
     if (storeResult.code !== 0 || !isAbsolute(storeDir)) {
       throw new Error('pnpm store path failed')
     }
-    const addResult = await invoke(['store', 'add', '--store-dir', storeDir, '--ignore-scripts', `${target}@${targetVersion}`], this.timeoutMs)
+    const addResult = await invoke(['store', 'add', '--store-dir', storeDir, '--config.ignore-scripts=true', `${target}@${targetVersion}`], this.timeoutMs)
     if (signal.aborted || this.disposed || addResult.aborted) {
       this.records.delete(key)
       return

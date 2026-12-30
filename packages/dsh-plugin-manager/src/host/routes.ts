@@ -506,6 +506,8 @@ export function makeGatewayRoutes(deps: GatewayRouteDeps): WebRoute[] {
     systemd: readSystemdFacts(),
   })
 
+  let desktopRelaunchDispatched = false
+
   // POST performs the planned restart; GET only reads the plan.
   const restartHandler = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const plan = planRestart((deps.restartFacts ?? liveRestartFacts)())
@@ -518,7 +520,12 @@ export function makeGatewayRoutes(deps: GatewayRouteDeps): WebRoute[] {
       writeJson(res, 405, { error: 'plugin-manager: restart needs GET (plan) or POST (execute)' })
       return
     }
+    if (plan.mode === 'desktop' && desktopRelaunchDispatched) {
+      writeJson(res, 202, { restart: { mode: 'desktop' } })
+      return
+    }
     const mode = performRestart(plan, deps.restartRuntime ?? {})
+    if (plan.mode === 'desktop' && mode === 'desktop') desktopRelaunchDispatched = true
     writeJson(res, 202, { restart: { mode } })
   }
 

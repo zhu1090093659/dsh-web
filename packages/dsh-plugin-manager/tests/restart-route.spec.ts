@@ -38,6 +38,7 @@ function restartRoute(
   launch: RestartFacts,
   runtime: {
     startHelper?: () => boolean
+    startDesktopRelaunch?: () => boolean
     requestUnit?: (unit: string) => void
     exit?: () => void
     schedule?: (run: () => void) => void
@@ -131,16 +132,53 @@ describe('gateway restart route', () => {
     expect(startHelper).not.toHaveBeenCalled()
   })
 
-  it('user on a packaged Desktop host whose shell only reports a stopped host: the route answers manual and the host keeps serving', async () => {
-    // Given a host the Desktop shell owns but does not respawn
+  it('user on a packaged Desktop host whose shell only reports a stopped host: the route starts one desktop relaunch and dedupes repeats', async () => {
+    // Given a macOS packaged Desktop host with a working external relaunch helper
     const startHelper = vi.fn(() => true)
-    const handler = restartRoute(launch({ desktop: true }), { startHelper })
+    const startDesktopRelaunch = vi.fn(() => true)
+    const handler = restartRoute(launch({
+      desktop: true,
+      platform: 'darwin',
+      execPath: '/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness',
+      pid: 1002,
+      ppid: 1001,
+      fileExists: () => true,
+    }), { startHelper, startDesktopRelaunch })
+    const getCaptured = response()
+
+    // When the plan is read and POST is sent twice concurrently or sequentially
+    await handler(request('127.0.0.1', 'GET'), getCaptured.res)
+    const first = response()
+    const second = response()
+    await handler(request(), first.res)
+    await handler(request(), second.res)
+
+    // Then GET is side-effect free, both POSTs report desktop, and only one helper ran
+    expect(getCaptured.body()).toEqual({ restart: { mode: 'desktop' } })
+    expect(first.status()).toBe(202)
+    expect(first.body()).toEqual({ restart: { mode: 'desktop' } })
+    expect(second.body()).toEqual({ restart: { mode: 'desktop' } })
+    expect(startDesktopRelaunch).toHaveBeenCalledTimes(1)
+    expect(startHelper).not.toHaveBeenCalled()
+  })
+
+  it('user on a desktop host whose external helper cannot start: the route answers manual and keeps serving', async () => {
+    // Given a packaged Desktop host whose desktop helper fails to spawn
+    const startHelper = vi.fn(() => true)
+    const handler = restartRoute(launch({
+      desktop: true,
+      platform: 'darwin',
+      execPath: '/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness',
+      pid: 1002,
+      ppid: 1001,
+      fileExists: () => true,
+    }), { startHelper, startDesktopRelaunch: () => false })
     const captured = response()
 
     // When the restart route is called
     await handler(request(), captured.res)
 
-    // Then the host declines to stop itself: no helper, no shell exit
+    // Then the answer degrades to manual and no terminal relaunch helper runs
     expect(captured.status()).toBe(202)
     expect(captured.body()).toEqual({ restart: { mode: 'manual' } })
     expect(startHelper).not.toHaveBeenCalled()

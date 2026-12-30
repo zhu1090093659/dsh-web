@@ -58,7 +58,7 @@ interface LiveUpdateInfo {
 }
 
 interface RestartPlanWire {
-  mode: 'relaunch' | 'systemd' | 'shell' | 'manual'
+  mode: 'relaunch' | 'systemd' | 'shell' | 'desktop' | 'manual'
   unit?: string
 }
 
@@ -226,7 +226,7 @@ function parseRestartPlan(value: unknown): RestartPlanWire | undefined {
   const restart = (value as { restart?: unknown }).restart
   if (restart === null || typeof restart !== 'object') return undefined
   const mode = (restart as { mode?: unknown }).mode
-  if (mode !== 'relaunch' && mode !== 'systemd' && mode !== 'shell' && mode !== 'manual') return undefined
+  if (mode !== 'relaunch' && mode !== 'systemd' && mode !== 'shell' && mode !== 'desktop' && mode !== 'manual') return undefined
   const unit = (restart as { unit?: unknown }).unit
   return typeof unit === 'string' ? { mode, unit } : { mode }
 }
@@ -599,9 +599,11 @@ export function UsageUpdateDialog(props: UsageUpdateDialogProps): ReactNode {
       ? t('usage.update.restartPlanSystemd', { unit: plan.unit ?? '' })
       : plan.mode === 'relaunch'
         ? t('usage.update.restartPlanRelaunch')
-        : plan.mode === 'shell'
-          ? t('usage.update.restartPlanShell')
-          : t(desktopPage ? 'usage.update.restartPlanDesktopManual' : 'usage.update.restartPlanManual')
+          : plan.mode === 'shell'
+            ? t('usage.update.restartPlanShell')
+            : plan.mode === 'desktop'
+              ? t('usage.update.restartPlanDesktopApp')
+              : t(desktopPage ? 'usage.update.restartPlanDesktopManual' : 'usage.update.restartPlanManual')
     return (
       <>
         <p className={styles.updateRestartText} data-restart-mode={plan.mode}>{text}</p>

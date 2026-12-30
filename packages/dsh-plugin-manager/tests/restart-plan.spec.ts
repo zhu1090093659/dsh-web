@@ -4,6 +4,7 @@ import {
   performRestart,
   planRestart,
   RESTART_EXIT_DELAY_MS,
+  type DesktopRelaunchJob,
   type RelaunchCommand,
   type RestartFacts,
 } from '../src/host/restart.ts'
@@ -33,16 +34,76 @@ describe('restart planning', () => {
     expect(plan.command).toBeUndefined()
   })
 
-  it('operator on a packaged Desktop host without the restart guarantee: the host keeps serving', () => {
-    // Given a packaged Desktop host whose shell only reports a stopped host
-    const launch = facts({ desktop: true })
+  it('operator on a packaged Desktop host without the restart guarantee: an external helper relaunches the app', () => {
+    // Given a packaged macOS Desktop host whose shell has no host respawn bridge
+    const launch = facts({
+      desktop: true,
+      platform: 'darwin',
+      execPath: '/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness',
+      env: { ELECTRON_RUN_AS_NODE: '1' },
+      pid: 1002,
+      ppid: 1001,
+      fileExists: () => true,
+    })
 
     // When the restart is planned
     const plan = planRestart(launch)
 
-    // Then nothing stops: a self-exit here would leave a dead window with no
-    expect(plan.mode).toBe('manual')
-    expect(plan.command).toBeUndefined()
+    // Then a desktop relaunch plan targets both the parent main process and this host
+    expect(plan.mode).toBe('desktop')
+    expect(plan.desktop).toEqual({
+      mainPid: 1001,
+      hostPid: 1002,
+      launch: {
+        execPath: '/usr/bin/open',
+        argv: ['/Applications/DeepSeek Harness.app'],
+        cwd: expect.any(String),
+        env: {},
+      },
+    })
+  })
+
+  it('operator on a packaged Desktop host with incomplete relaunch facts: falls back to manual', () => {
+    // Given a packaged Desktop launch whose app bundle or open binary is missing, or whose parent pid is init
+    const base = {
+      desktop: true,
+      platform: 'darwin' as const,
+      execPath: '/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness',
+      pid: 1002,
+      ppid: 1001,
+    }
+
+    // When plans are computed with missing files or an unsafe parent pid
+    const missingFiles = planRestart(facts({ ...base, fileExists: () => false }))
+    const initParent = planRestart(facts({ ...base, ppid: 1, fileExists: () => true }))
+    const unpackaged = planRestart(facts({ ...base, execPath: '/usr/local/bin/electron', fileExists: () => true }))
+
+    // Then every unprovable relaunch stays manual instead of stopping anything
+    expect(missingFiles).toEqual({ mode: 'manual' })
+    expect(initParent).toEqual({ mode: 'manual' })
+    expect(unpackaged).toEqual({ mode: 'manual' })
+  })
+
+  it('operator on a Linux AppImage Desktop host without restart guarantee: relaunches the AppImage without ELECTRON_RUN_AS_NODE', () => {
+    // Given an AppImage-backed Linux Desktop host
+    const launch = facts({
+      desktop: true,
+      platform: 'linux',
+      execPath: '/tmp/.mount_xyz/electron',
+      env: { APPIMAGE: '/opt/DeepSeek.AppImage', ELECTRON_RUN_AS_NODE: '1' },
+      pid: 22,
+      ppid: 11,
+      fileExists: (p) => p === '/opt/DeepSeek.AppImage',
+    })
+
+    // When the restart is planned
+    const plan = planRestart(launch)
+
+    // Then the AppImage is the relaunch target and node mode is not forced onto it
+    expect(plan.mode).toBe('desktop')
+    expect(plan.desktop?.launch.execPath).toBe('/opt/DeepSeek.AppImage')
+    expect(plan.desktop?.launch.argv).toEqual([])
+    expect(plan.desktop?.launch.env.ELECTRON_RUN_AS_NODE).toBeUndefined()
   })
 
   it('operator on an Electron-spawned host with the restart guarantee gets the shell restart', () => {
@@ -258,6 +319,51 @@ describe('restart execution', () => {
     // Then nothing is scheduled and the answer says a human must restart
     expect(mode).toBe('manual')
     expect(schedule).not.toHaveBeenCalled()
+  })
+
+  it('operator carrying out a desktop relaunch plan: hands off to the external helper without exiting self', () => {
+    // Given a desktop relaunch plan whose external helper starts
+    const jobSpec = {
+      mainPid: 1001,
+      hostPid: 1002,
+      launch: { execPath: '/usr/bin/open', argv: ['/Applications/DeepSeek Harness.app'], cwd: '/tmp', env: {} },
+    }
+    let captured: DesktopRelaunchJob | undefined
+    const exit = vi.fn()
+    const schedule = vi.fn()
+
+    // When it is carried out
+    const mode = performRestart(
+      { mode: 'desktop', desktop: jobSpec },
+      { exit, schedule, startDesktopRelaunch: (job) => { captured = job; return true } },
+    )
+
+    // Then the helper received the pids and launch command, and this process did not schedule its own exit
+    expect(mode).toBe('desktop')
+    expect(captured?.mainPid).toBe(1001)
+    expect(captured?.hostPid).toBe(1002)
+    expect(captured?.launch.execPath).toBe('/usr/bin/open')
+    expect(typeof captured?.requestedAt).toBe('number')
+    expect(exit).not.toHaveBeenCalled()
+    expect(schedule).not.toHaveBeenCalled()
+  })
+
+  it('operator carrying out a desktop relaunch plan whose helper fails to start: degrades to manual without exiting', () => {
+    // Given a desktop plan whose helper cannot be spawned
+    const spec = {
+      mainPid: 1001,
+      hostPid: 1002,
+      launch: { execPath: '/usr/bin/open', argv: ['/Applications/DeepSeek Harness.app'], cwd: '/tmp', env: {} },
+    }
+    const exit = vi.fn()
+
+    // When carried out
+    const mode = performRestart({ mode: 'desktop', desktop: spec }, { exit, startDesktopRelaunch: () => false })
+
+    // Then the live process keeps serving and reports manual
+    expect(mode).toBe('manual')
+    expect(exit).not.toHaveBeenCalled()
+    expect(performRestart({ mode: 'desktop' }, { startDesktopRelaunch: () => true })).toBe('manual')
   })
 
   it('operator carrying out a relaunch plan whose helper cannot start: it degrades to manual', () => {

@@ -381,6 +381,27 @@ describe('restarting to apply the updates', () => {
     expect(restart.mock.calls).toHaveLength(0)
   })
 
+  it('user on a desktop app relaunch plan confirms once and sees the app reopening status', async () => {
+    // Given a desktop relaunch plan from the gateway
+    const restart = vi.fn(async () => 'desktop' as const)
+    renderToolbar(face({ restartPlan: vi.fn(async () => ({ mode: 'desktop' as const })), restart }))
+
+    // When the user opens restart confirmation and confirms
+    fireEvent.click(screen.getByRole('button', { name: t('restartNow') }))
+    await waitFor(() => {
+      expect(document.querySelector('[data-restart-plan-hint]')?.textContent).toBe(t('restartPlanDesktop'))
+    })
+    expect(document.querySelector('[data-update-restart-panel]')?.textContent).not.toContain(t('restartShellWarning'))
+    fireEvent.click(document.querySelector('[data-restart-confirm]') as HTMLElement)
+
+    // Then one restart POST ran and the toolbar shows restarting state and reopen hint
+    await waitFor(() => {
+      expect(document.querySelector('[data-update-restart-hint]')?.textContent).toBe(t('restartDesktopAppHint'))
+    })
+    expect(document.querySelector('[data-update-restart]')?.textContent).toBe(t('restarting'))
+    expect((document.querySelector('[data-update-restart]') as HTMLButtonElement).disabled).toBe(true)
+  })
+
   it('user can back out of the restart confirmation', async () => {
     // Given the confirmation is open
     const restart = vi.fn(async () => 'relaunch' as const)

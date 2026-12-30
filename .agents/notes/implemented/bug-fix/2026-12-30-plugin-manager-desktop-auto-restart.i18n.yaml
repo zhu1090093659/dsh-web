@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-30-plugin-manager-desktop-auto-restart.md: 29698f1543d95e2f6f61a5f10cc4a4e2c0f70c2c
+2026-12-30-plugin-manager-desktop-auto-restart.zh.md: 47a7a40c4de612cf666df5bfe2d3828e6a331925

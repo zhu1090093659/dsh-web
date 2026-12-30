@@ -74,31 +74,39 @@ packages/AGENTS.md 的全局/包级规则。
   （非 `@deepseek-ai/`）且 `compatible !== false` 的行；官方包随 DSH 本体升级，绝不批量改写。
   单页区块（`plugins.detail.section`）仍可对官方包做单包更新，那是用户逐条确认的动作。
 - **忽略更新按精确版本**：`src/core/updates.ts` 以插件 id + `latest` 判定，列表面板与单页区块共用；`src/client/ignored-updates.ts` 负责浏览器本地持久化并容忍存储失败。忽略行必须可恢复，批量队列只取未忽略且兼容的行。
-- **重启四态，禁止臆造命令行**：`src/host/restart.ts` 判定并回传实际模式——`relaunch`
+- **重启五态，禁止臆造命令行**：`src/host/restart.ts` 判定并回传实际模式——`relaunch`
   （终端启动：detached helper 等旧进程退出后重放本进程自身的 execPath + argv，剔除
-  `--inspect*`）、`shell`（打包桌面**且**外壳声明了重启保证：只退出，由外壳重新拉起）、
+  `--inspect*`）、`shell`（打包桌面**且**外壳显式声明 `DSH_SHELL_RESTARTS_HOST=1`：只退出，由外壳重新拉起）、
+  `desktop`（打包桌面且壳未声明重启保证，但本机启动事实可证明：外部 detached 助手先停宿主再停主进程并重开应用，见下条）、
   `systemd`（宿主从自身的 `/proc/self/cgroup` + `INVOCATION_ID` 认出所属 systemd 用户 unit，请
   systemd 执行 `systemctl --user restart <unit>`，由 systemd 停旧起新）、`manual`
-  （无终端且非 systemd 用户服务，或桌面壳未声明保证：不退出，界面提示手动重启）。检测只认
+  （无终端且非 systemd 用户服务，或桌面启动事实不可证明：不退出，界面提示手动重启）。检测只认
   「可证明」的 systemd 用户服务：`INVOCATION_ID` 存在、cgroup 末段是 `*.service`、路径在
   `/user.slice/` 下、`$XDG_RUNTIME_DIR/systemd/private` 存在；system scope 与其它受监督启动一律维持
   `manual`。顺序约束：systemd 模式下必须先应答 202 再发重启请求（systemd 的 stop job 在请求入队即开始），
-  失败只写 `$DSH_HOME/logs/plugin-manager-restart.log`，宿主继续服务。判定是纯函数
-  `planRestart`，执行是 `performRestart`（helper 起不来时降级为 `manual` 而不是让进程白白
-  退出）。新增重启路径前先确认宿主真的能重启，不要把「重启」做成静默失败。
+  失败只写 `$DSH_HOME/logs/plugin-manager-restart.log`，宿主继续服务。判定是 `planRestart`
+  （纯逻辑，`fileExists`/`pid`/`ppid`/`platform` 可注入），执行是 `performRestart`
+  （`relaunch`/`desktop` 的 helper 起不来时降级为 `manual` 而不是让进程白白退出）。新增重启路径前先确认宿主真的能重启，不要把「重启」做成静默失败。
 - **重启路由必须按方法区分**：`GET /api/plugin-manager/restart` 只读方案（无副作用），wire
   形状为 `{ restart: { mode, unit? } }`，确认面板对 systemd 会写明将要重启的 unit 名；`POST`
   才执行，应答 `{ restart: { mode } }`，其他方法 405。缺了这道守卫时，一个普通 GET（浏览器预取、
   直接输入 URL、误探测）就能停掉正在运行的宿主并弹出桌面外壳的崩溃恢复对话框（2026-09-30 实证）。
   界面必须先读方案再确认：确认面板写的后果必须与 `POST` 实际产生的后果一致。
-- **桌面壳未声明重启保证时不得退出**：打包桌面没有给 Web GUI 任何重启通道（preload 只暴露
-  `dshDesktop.updates.status/open/subscribe`，IPC 里没有「请壳重启宿主」，`app.relaunch()`
-  只能由外壳自己的恢复对话框触发），官方壳对宿主退出只做 `fail("dsh desktop host stopped")`
-  并显示错误页——自己退出等于把应用变成死窗口。因此桌面端只在壳导出
-  `DSH_SHELL_RESTARTS_HOST=1`（壳自己宣告会把退出的宿主重新拉起）时才走 `shell`，否则
-  `planRestart` 返回 `manual`：进程继续服务，重启面板如实写「当前进程无法自动重启，请手动
-  重启 DSH。」、给出手动替代（退出 DeepSeek Harness 后重新打开），并只渲染「取消」——这条路
-  不会发出 `POST`，所以没有确认按钮。
+- **桌面壳未声明重启保证时走整机重拉，宿主绝不自行退出**：打包桌面（`0.4.1-alpha.1` 实证）的
+  `dshDesktop` preload（`createProductApi`）只暴露文件、浏览器、设备信息、快捷键与 `updates`
+  （`channels`/`status`/`open`/`subscribe`），没有重启宿主或重拉主进程的 IPC；「重启应用与 Host」菜单只在
+  `development` 模式挂载；宿主单独退出会被壳 `fail("dsh desktop host stopped")` 送进 `reportFatal`
+  崩溃报告与恢复对话框。因此 `DSH_SHELL_RESTARTS_HOST=1` 优先走 `shell`；否则 `planDesktopRelaunch`
+  在 `pid`/`ppid` 均为大于 1 且不同的安全整数、且平台启动事实存在时返回 `desktop`：macOS 要求 `execPath` 匹配
+  `.app/Contents/MacOS/...` 且 `.app` 目录与 `/usr/bin/open` 存在（`/usr/bin/open <bundle>`），Linux 优先 `APPIMAGE`
+  其次存在的绝对 `execPath`，Windows 用存在的绝对 `execPath`；缺任一条件回退 `manual`（只渲染「取消」）。
+  `desktop` 由 `startDesktopRelaunchHelper` 起独立 detached 进程（`process.execPath -e` +
+  `ELECTRON_RUN_AS_NODE=1`、`unref`、`cwd` 为 `os.tmpdir()`），宿主自身不调用 `exit()`：助手先等 900ms 让 202 送达，
+  再对宿主发 `SIGTERM` 走优雅停机（15 秒未退升级 `SIGKILL`），宿主退出后再停主进程（先 `SIGTERM`、1.5 秒未退升级
+  `SIGKILL`，绕开壳 `before-quit` 交互确认且宿主此时已落盘），最后以剥除 `ELECTRON_RUN_AS_NODE` 的环境调 launcher
+  重开应用（最多重试 3 次），日志追加到 `$DSH_HOME/logs/plugin-manager-restart.log`。助手拒绝 `<=1`、相等或指向自身的
+  PID 及超过 60 秒的陈旧请求；同一网关实例已派发 `desktop` 后重复 `POST` 直接回 202 幂等返回。见
+  [桌面自动重启记录](../../.agents/notes/implemented/bug-fix/2026-12-30-plugin-manager-desktop-auto-restart.md)。
 - **双通道纪律**：运行时探测官方 `/plugin-installer` 通道，存在（DSHCode / 1.0.4
   checkout web）则全部走官方 RPC（单一写入器 = 官方安装器）；不存在（npm 发布的官方
   web）则走本包 host 半区的 loopback HTTP 网关——安装/卸载 spawn 官方 `dsh plugin`

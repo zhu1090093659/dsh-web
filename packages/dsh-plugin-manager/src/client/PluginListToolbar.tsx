@@ -36,6 +36,7 @@ type Translate = PluginListToolbarProps['t']
 function planCopy(plan: RestartPlanWire | undefined, t: Translate): string {
   if (plan?.mode === 'systemd') return t('restartPlanSystemd', { unit: plan.unit })
   if (plan?.mode === 'shell') return t('restartPlanShell')
+  if (plan?.mode === 'desktop') return t('restartPlanDesktop')
   if (plan?.mode === 'manual') return t('restartPlanManual')
   return t('restartPlanRelaunch')
 }
@@ -194,7 +195,7 @@ export function PluginListToolbar(props: PluginListToolbarProps) {
 
   const busy = phase !== 'idle'
   // Relaunch and systemd replace this process, so an accepted action stays in progress.
-  const hostLeaves = restartMode === 'relaunch' || restartMode === 'systemd'
+  const hostLeaves = restartMode === 'relaunch' || restartMode === 'systemd' || restartMode === 'desktop'
   const planMode = plan?.mode
   const errorLine = error === undefined
     ? null
@@ -243,7 +244,7 @@ export function PluginListToolbar(props: PluginListToolbarProps) {
 
       {restartMode !== undefined && panel !== 'restart' && (
         <span className={css.toolbarHint} role="status" data-update-restart-hint={restartMode}>
-          {restartMode === 'shell' ? t('restartDesktopHint') : restartMode === 'manual' ? t('restartManualHint') : t('restartRelaunchHint')}
+          {restartMode === 'shell' ? t('restartDesktopHint') : restartMode === 'manual' ? t('restartManualHint') : restartMode === 'desktop' ? t('restartDesktopAppHint') : t('restartRelaunchHint')}
         </span>
       )}
 

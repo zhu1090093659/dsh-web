@@ -600,6 +600,37 @@ describe('UsageUpdateDialog notes and interactions', () => {
     expect(document.querySelector('[data-update-state="restart-manual-fallback"]')?.textContent).toBe('新版已安装，请完全退出 DeepSeek Harness 后重新打开以生效。')
     expect(restartPosts).toBe(0)
   })
+
+  it('user confirms the desktop app relaunch plan from the desktop page and enters restarting state', async () => {
+    // Given a desktop update job needing restart and a gateway answering desktop mode
+    document.documentElement.lang = 'zh'
+    let restartPosts = 0
+    installFetch(async (url, init) => {
+      if (url === 'api/dsh-usage/update/notes') return jsonResponse(notesBody())
+      if (url === 'api/plugin-manager/restart' && init?.method === 'POST') {
+        restartPosts += 1
+        return jsonResponse({ restart: { mode: 'desktop' } }, 202)
+      }
+      if (url === 'api/plugin-manager/restart') return jsonResponse({ restart: { mode: 'desktop' } })
+      return jsonResponse(updateBody({ prefetch: 'ready' }))
+    })
+    const initialJob = { id: 'job-desk-relaunch', phase: 'done' as const, target: TARGET, targetVersion: '0.4.38', restartRequired: true }
+
+    // When the dialog loads the desktop plan and the user clicks restart confirm
+    const view = render(<UsageUpdateDialog current="0.4.35" latest="0.4.38" target={TARGET} hostname="app" protocol="dsh-app:" initialJob={initialJob} onClose={() => {}} />)
+    const text = await screen.findByText(/自动退出并重新打开 DeepSeek Harness/)
+    const button = document.querySelector('[data-update-action="restart"]') as HTMLButtonElement
+    expect(text.textContent).toContain('当前正在运行的任务会中断')
+    expect(button.textContent).toBe('重启并生效')
+    fireEvent.click(button)
+
+    // Then exactly one restart POST ran and the restarting state renders
+    await waitFor(() => {
+      expect(document.querySelector('[data-update-state="restarting"]')?.textContent).toBe('正在重启 DSH…')
+    })
+    expect(restartPosts).toBe(1)
+    view.unmount()
+  })
 })
 
 describe('UsageUpdateDialog apply and restart lifecycle', () => {

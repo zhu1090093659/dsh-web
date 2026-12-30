@@ -17,7 +17,7 @@ export interface InstalledPluginItem {
   children?: InstalledPluginChild[]
 }
 
-export type RestartMode = 'relaunch' | 'shell' | 'systemd' | 'manual'
+export type RestartMode = 'relaunch' | 'shell' | 'systemd' | 'desktop' | 'manual'
 
 // A leading dash would be parsed as a systemctl option instead of a unit name.
 const SYSTEMD_UNIT_RE = /^(?!-)[a-zA-Z0-9:_.@-]+\.service$/
@@ -28,7 +28,7 @@ export function isSystemdUnitName(value: string): boolean {
 
 export type RestartPlanWire =
   | { mode: 'systemd'; unit: string }
-  | { mode: 'relaunch' | 'shell' | 'manual' }
+  | { mode: 'relaunch' | 'shell' | 'desktop' | 'manual' }
 
 export interface PluginUpdateResult {
   plugin: InstalledPluginItem
@@ -242,7 +242,7 @@ export function batchUpdateResult(rows: readonly PluginUpdateOutcome[]): PluginB
 export function parseRestartMode(value: unknown): RestartMode {
   const restart = isRecord(value) ? value.restart : undefined
   const mode = isRecord(restart) ? restart.mode : undefined
-  if (mode !== 'relaunch' && mode !== 'shell' && mode !== 'systemd' && mode !== 'manual') {
+  if (mode !== 'relaunch' && mode !== 'shell' && mode !== 'systemd' && mode !== 'desktop' && mode !== 'manual') {
     throw new Error('plugin-manager: response must contain a restart mode')
   }
   return mode

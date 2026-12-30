@@ -245,6 +245,75 @@ describe('SSH remote projects persistent worker', () => {
     }
   })
 
+  it('operator syncing a DSH 0.4 workspace groups by its environment directory and keeps legacy path precedence', async () => {
+    // Given a DSH 0.4 home with an environment-backed workspace, a legacy workspace that also names an environment, and a session outside both
+    const tempRoot = mkdtempSync(join(tmpdir(), 'dsh-ssh-worker-workspace-environment-'))
+    const engine = new LocalWorkerEngine(tempRoot)
+    const { manager, remoteHome } = makeManager(tempRoot, engine)
+    try {
+      writeFileSync(join(remoteHome, 'storages', 'workspace.json'), JSON.stringify({
+        global: { workspaceIds: ['ws-env', 'ws-legacy'], pinnedSessionIds: [], archivedSessionIds: [] },
+        tables: {
+          workspaces: {
+            'ws-env': { title: 'environment-demo', defaultEnvironmentId: 'env-1', sessionIds: ['session-worker-001'] },
+            'ws-legacy': { title: 'legacy-demo', path: '/srv/legacy-demo', defaultEnvironmentId: 'env-2', sessionIds: [] },
+          },
+          environments: {
+            'env-1': { resources: [{ kind: 'dir', path: '/srv/worker-demo' }, { kind: 'dir', path: '/srv/extra' }] },
+            'env-2': { resources: [{ kind: 'dir', path: '/srv/environment-demo' }] },
+          },
+        },
+      }))
+      writeFileSync(join(remoteHome, 'storages', 'session_projcache', 'sessions', 'session-worker-002.json'), JSON.stringify({
+        record: {
+          identity: { cwd: '/srv/unrelated', createdAt: 1797000010000 },
+          rows: {
+            title: { val: 'Unrelated session' },
+            sessionListMetadata: { val: { blank: false, lastPromptAt: 1797100010000 } },
+          },
+        },
+      }))
+      writeFileSync(join(remoteHome, 'storages', 'session_projcache', 'sessions', 'session-worker-003.json'), JSON.stringify({
+        record: {
+          identity: { cwd: '/srv/worker-demo', createdAt: 1797000020000 },
+          rows: {
+            title: { val: 'Workspace cwd session' },
+            sessionListMetadata: { val: { blank: false, lastPromptAt: 1797100020000 } },
+          },
+        },
+      }))
+      // When the manager syncs the device through its resident worker
+      const snapshot = await manager.syncDevice('hostbox')
+      // Then the environment directory is the project root, legacy path still wins, and unmatched sessions stay ungrouped
+      expect(snapshot.status).toBe('online')
+      expect(snapshot.projects).toEqual([
+        expect.objectContaining({
+          id: 'ws-env',
+          path: '/srv/worker-demo',
+          title: 'environment-demo',
+        }),
+        expect.objectContaining({
+          id: 'ws-legacy',
+          path: '/srv/legacy-demo',
+          title: 'legacy-demo',
+          sessions: [],
+        }),
+      ])
+      const environmentProject = snapshot.projects[0]
+      expect(environmentProject?.sessions).toHaveLength(2)
+      expect(environmentProject?.sessions).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: 'session-worker-001' }),
+        expect.objectContaining({ id: 'session-worker-003', cwd: '/srv/worker-demo' }),
+      ]))
+      expect(snapshot.ungroupedSessions.map(session => session.id)).toEqual(['session-worker-002'])
+    } finally {
+      manager.dispose()
+      await waitFor(() => engine.closedChannels >= 1, 1000)
+      expect(engine.closedChannels).toBeGreaterThanOrEqual(1)
+      rmSync(tempRoot, { recursive: true, force: true })
+    }
+  })
+
   it('operator adding a remote session sees the worker watcher invalidate its cached probe', async () => {
     // Given a synced device with a resident worker watching the remote DSH home
     const tempRoot = mkdtempSync(join(tmpdir(), 'dsh-ssh-worker-watch-'))

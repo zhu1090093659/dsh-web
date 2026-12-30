@@ -210,7 +210,7 @@ export interface RemoteIndexProbeOutput {
 }
 
 export const INDEX_PROBE_CACHE_FILE = 'dsh-ssh-index-cache-v1.json'
-export const INDEX_PROBE_CACHE_VERSION = 1
+export const INDEX_PROBE_CACHE_VERSION = 2
 const PROBE_CACHE_ROOTS = ['sessions', 'storages', 'profiles', 'settings.yaml', 'dsh-ssh-host-turn.sock', 'dsh-ssh-mirrors.json']
 const PROBE_CACHE_MARKER = 'DSH_SSH_PROBE_CACHE:'
 const PROBE_CACHE_MAX_BYTES = 1024 * 1024
@@ -740,6 +740,7 @@ try {
 
   const globalState = (wsJson && wsJson.global) || {};
   const wsTable = (wsJson && wsJson.tables && wsJson.tables.workspaces) || {};
+  const wsEnvironments = (wsJson && wsJson.tables && wsJson.tables.environments) || {};
   const workspaceOrder = Array.isArray(globalState.workspaceIds) ? globalState.workspaceIds : Object.keys(wsTable);
   const pinnedSet = new Set(Array.isArray(globalState.pinnedSessionIds) ? globalState.pinnedSessionIds : []);
   const archivedSet = new Set(Array.isArray(globalState.archivedSessionIds) ? globalState.archivedSessionIds : []);
@@ -864,9 +865,20 @@ try {
   const projectsByPath = new Map();
   const accountedSessions = new Set();
 
+  function workspacePath(workspace) {
+    if (typeof workspace.path === 'string' && workspace.path !== '') return workspace.path;
+    const envId = workspace.defaultEnvironmentId;
+    if (typeof envId !== 'string' || envId === '') return '';
+    const environment = wsEnvironments[envId];
+    const main = environment && Array.isArray(environment.resources) ? environment.resources[0] : null;
+    return main && main.kind === 'dir' && typeof main.path === 'string' && main.path !== '' ? main.path : '';
+  }
+
   for (const wid of workspaceOrder) {
     const w = wsTable[wid];
-    if (!w || typeof w.path !== 'string') continue;
+    if (!w) continue;
+    const wpath = workspacePath(w);
+    if (!wpath) continue;
     const sList = [];
     const seenIds = new Set();
     if (Array.isArray(w.sessionIds)) {
@@ -876,21 +888,21 @@ try {
         const s = sessionMap.get(sid);
         if (!s) continue;
         accountedSessions.add(sid);
-        sList.push({ ...s, workspaceId: wid, cwd: s.cwd || w.path });
+        sList.push({ ...s, workspaceId: wid, cwd: s.cwd || wpath });
       }
     }
     const proj = {
       id: wid,
       alias: '',
-      path: w.path,
-      title: (typeof w.title === 'string' && w.title.trim()) ? w.title.trim() : (path.basename(w.path) || w.path),
+      path: wpath,
+      title: (typeof w.title === 'string' && w.title.trim()) ? w.title.trim() : (path.basename(wpath) || wpath),
       ...(typeof w.createdAt === 'string' ? { createdAt: w.createdAt } : {}),
       ...(typeof w.updatedAt === 'string' ? { updatedAt: w.updatedAt } : {}),
       manual: false,
       sessions: sList,
     };
     projects.push(proj);
-    projectsByPath.set(w.path, proj);
+    projectsByPath.set(wpath, proj);
   }
 
   for (const pinned of (input.pinnedProjects || [])) {

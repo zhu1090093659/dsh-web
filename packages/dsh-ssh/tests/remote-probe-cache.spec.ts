@@ -17,6 +17,7 @@ import {
   decodeFramedEnvelope,
   decodeIndexCacheCheck,
   INDEX_PROBE_CACHE_FILE,
+  INDEX_PROBE_CACHE_VERSION,
   indexProbeCacheInputKey,
   type RemoteIndexProbeInput,
 } from '../src/remote-projects/remote-scripts.ts'
@@ -217,7 +218,7 @@ describe('cold-start probe cache fast path', () => {
       expect(cold.fingerprint).toBe(first.fingerprint)
       expect(coldEngine.shellChecks).toBe(1)
       expect(coldEngine.nodeProbes).toBe(1)
-      expect(JSON.parse(readFileSync(join(remoteHome, INDEX_PROBE_CACHE_FILE), 'utf8')).version).toBe(1)
+      expect(JSON.parse(readFileSync(join(remoteHome, INDEX_PROBE_CACHE_FILE), 'utf8')).version).toBe(INDEX_PROBE_CACHE_VERSION)
     } finally {
       coldManager.dispose()
     }
@@ -338,7 +339,7 @@ describe('probe cache shell command and envelope decoder', () => {
     // Given a valid fresh envelope over a fixed input
     const input: RemoteIndexProbeInput = { dshHome: '/home/op/.dsh', dshBin: '/opt/dsh', pinnedProjects: [], maxSessionsPerProject: 60 }
     const validEntry = {
-      version: 1,
+      version: INDEX_PROBE_CACHE_VERSION,
       inputKey: indexProbeCacheInputKey(input),
       roots: '11111',
       result: { ok: true, fingerprint: 'abc123', dshPath: '/opt/dsh', projects: [], ungroupedSessions: [] },
@@ -351,7 +352,8 @@ describe('probe cache shell command and envelope decoder', () => {
 
     // Then structural mismatches are rejected
     const rejections = [
-      'DSH_SSH_PROBE_CACHE:fresh\n11111\n/opt/dsh\n' + JSON.stringify({ ...validEntry, version: 2 }),
+      'DSH_SSH_PROBE_CACHE:fresh\n11111\n/opt/dsh\n' + JSON.stringify({ ...validEntry, version: 1 }),
+      'DSH_SSH_PROBE_CACHE:fresh\n11111\n/opt/dsh\n' + JSON.stringify({ ...validEntry, version: INDEX_PROBE_CACHE_VERSION + 1 }),
       'DSH_SSH_PROBE_CACHE:fresh\n11111\n/opt/dsh\n' + JSON.stringify({ ...validEntry, inputKey: 'other' }),
       'DSH_SSH_PROBE_CACHE:fresh\n11111\n/opt/dsh\n' + JSON.stringify({ ...validEntry, roots: '11110' }),
       'DSH_SSH_PROBE_CACHE:fresh\n10111\n/opt/dsh\n' + JSON.stringify(validEntry),

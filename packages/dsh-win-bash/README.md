@@ -56,8 +56,13 @@ session is what makes that true.
   while `win_bash` is registered, so command work goes to bash instead of to
   the shell a model already knows. See [Which shell to use](#which-shell-to-use).
 
-It adds no settings section, no HTTP route and no browser half: the Host
-renders this row's configuration form from the plugin's own Config schema.
+It adds no settings section and no HTTP route: the Host renders this row's
+configuration form from the plugin's own Config schema. Its browser half is
+presentation-only and registers a keyed `tool.call.toolview` for `win_bash`, so
+the conversation row uses the same disclosure and terminal primitives as the
+official shell tools and shows the command, run state, exit code and
+stdout/stderr. It does not participate in execution, arguments, persistent
+shell state, background jobs or `replacePwsh`.
 
 ## Which shell to use
 

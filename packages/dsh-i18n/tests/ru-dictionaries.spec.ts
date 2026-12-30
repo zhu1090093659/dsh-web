@@ -4,10 +4,10 @@ import { ruDictionaries } from '../src/client/ru/index.ts'
 const CJK_RE = /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/
 
 describe('ru dictionaries internal consistency', () => {
-  it('covers eighteen non-empty namespaces with string values', () => {
-    // moved from 21 to 20 when dsh-remote-web-ui left the aggregate family: its
+  it('covers nineteen non-empty namespaces with string values', () => {
+    // moved from 21 to 20 when dsh-remote-web-ui left the aggregate family, then to 19 when win_bash gained its tool card
     const namespaces = Object.keys(ruDictionaries)
-    expect(namespaces).toHaveLength(18)
+    expect(namespaces).toHaveLength(19)
     for (const [ns, dict] of Object.entries(ruDictionaries)) {
       const keys = Object.keys(dict)
       expect(keys.length, ns).toBeGreaterThan(0)

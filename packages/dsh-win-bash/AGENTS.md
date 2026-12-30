@@ -5,10 +5,13 @@ packages/AGENTS.md 的全局/包级规则。
 
 ## 本包要点
 
-- **host-only 包**：只有 `src/index.ts`（host 半区）与 `src/shell.ts`、`src/tool.ts`、
+- **宿主与浏览器半区分层**：宿主半区是 `src/index.ts` 与 `src/shell.ts`、`src/tool.ts`、
   `src/background.ts`、`src/protocol.ts`、`src/runtime.ts`、`src/integrity.ts`、
   `src/config.ts`，以及 `src/dsh-home.ts`（sync-shared 生成的同步副本，禁止手改）。
-  没有 `src/client/`，因此 `shared/tsdown.client.ts` 自动跳过浏览器 bundle；`dsh.client` 不声明。
+  `src/client/` 只注册 `win_bash` 的 keyed `tool.call.toolview` 工具卡片，并以官方
+  `DisclosureRow` / `TerminalBlock` 展示命令、状态、退出码与输出；它是纯展示层，不参与
+  执行、参数、持久 shell、后台任务、载荷完整性或 `replacePwsh` 判定。新增客户端代码必须
+  留在 `src/client/`，`dsh.client` 仅声明该半区所需的注入。
 - **可用性只跟随平台、载荷与配置**：`apply()` 在随包载荷通过 `prepareRuntime` 校验、
   配置经 `resolveConfig` 通过之后，直接 `registerWinBash` 注册工具；不查询任何 agent-preset
   注册表，也不要求 dsh-liangshen 插件行或预设处于启用/声明状态。平台不支持（非 Windows x64）

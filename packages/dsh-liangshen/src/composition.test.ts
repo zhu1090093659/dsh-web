@@ -1,5 +1,6 @@
 
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
@@ -10,6 +11,7 @@ import {
   applyPresetOverrides,
   omitUnavailablePresetRows,
   parsePagedToolPatterns,
+  presetPackageAvailable,
   readCompositionRows,
   readPresetDefinition,
   readPresetMetadata,
@@ -459,5 +461,42 @@ describe('optional orchestration rows', () => {
     expect(applyPresetOverrides(cuaRows, { presentation: 'ptc' })).toEqual([
       { id: 'tool-cua', name: '@deepseek-ai/dsh-tool-cua', config: { exposedTool: 'cua' } },
     ])
+  })
+
+  it('operator ignores optional packages available only from the host CLI tree', () => {
+    // Given a preset config project without tool-cua, while the CLI process can resolve it,
+    const root = mkdtempSync(join(tmpdir(), 'liangshen-package-probe-'))
+    const presetDir = join(root, 'preset')
+    const cliDir = join(root, 'cli')
+    const cuaDir = join(cliDir, 'node_modules', '@deepseek-ai', 'dsh-tool-cua')
+    mkdirSync(presetDir)
+    mkdirSync(cuaDir, { recursive: true })
+    writeFileSync(join(presetDir, 'package.json'), '{"name":"preset-fixture"}')
+    writeFileSync(join(cliDir, 'package.json'), '{"name":"cli-fixture"}')
+    writeFileSync(join(cuaDir, 'package.json'), JSON.stringify({
+      name: '@deepseek-ai/dsh-tool-cua',
+      exports: { './package.json': './package.json' },
+    }))
+    const originalArgv = process.argv[1]
+    process.argv[1] = join(cliDir, 'bin.js')
+    try {
+      // When availability is probed from the preset and host CLI config projects,
+      const presetBase = pathToFileURL(join(presetDir, 'cordis.patch.yml')).href
+      const cliBase = pathToFileURL(join(cliDir, 'cordis.patch.yml')).href
+      // Then only the project containing the optional package reports it available.
+      expect(presetPackageAvailable(presetBase, '@deepseek-ai/dsh-tool-cua')).toBe(false)
+      expect(presetPackageAvailable(cliBase, '@deepseek-ai/dsh-tool-cua')).toBe(true)
+    } finally {
+      process.argv[1] = originalArgv
+      unlinkSync(join(cuaDir, 'package.json'))
+      rmdirSync(cuaDir)
+      rmdirSync(join(cliDir, 'node_modules', '@deepseek-ai'))
+      rmdirSync(join(cliDir, 'node_modules'))
+      unlinkSync(join(cliDir, 'package.json'))
+      rmdirSync(cliDir)
+      unlinkSync(join(presetDir, 'package.json'))
+      rmdirSync(presetDir)
+      rmdirSync(root)
+    }
   })
 })

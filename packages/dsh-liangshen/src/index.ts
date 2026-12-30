@@ -4,8 +4,6 @@
  * announcement stays off by default.
  */
 
-import { createRequire } from 'node:module'
-import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context, Volatile } from '@deepseek-ai/cordis'
 import type { AgentPresetRegistry, PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
@@ -13,7 +11,7 @@ import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type { SettingsNamespace } from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import z from '@deepseek-ai/schemastery'
-import { applyPresetOverrides, omitUnavailablePresetRows, readPresetDefinition } from './composition.ts'
+import { applyPresetOverrides, omitUnavailablePresetRows, presetPackageAvailable, readPresetDefinition } from './composition.ts'
 import { LIANGSHEN_PRESET_ID } from './core/lever.ts'
 import { PREDICTION_TIMING_CHOICES, type PredictionTiming } from './core/prediction.ts'
 import { mountOnce } from './mount-once.ts'
@@ -177,21 +175,8 @@ export function bundledPresetDir(): string {
   return fileURLToPath(new URL('../presets/liangshen/', import.meta.url))
 }
 
-function hostPackageAvailable(ctx: Context, specifier: string): boolean {
-  const bases = [ctx.baseUrl, process.argv[1] === undefined ? undefined : resolve(process.argv[1])]
-  for (const base of bases) {
-    if (base === undefined) continue
-    try {
-      createRequire(base).resolve(`${specifier}/package.json`)
-      return true
-    } catch {
-    }
-  }
-  return false
-}
-
 function declaration(ctx: Context, base: PresetDefinition, values: ResolvedConfig): PresetDefinition {
-  const plugins = omitUnavailablePresetRows(base.plugins, specifier => hostPackageAvailable(ctx, specifier))
+  const plugins = omitUnavailablePresetRows(base.plugins, specifier => presetPackageAvailable(ctx.baseUrl, specifier))
   return { ...base, plugins: applyPresetOverrides(plugins, values) }
 }
 

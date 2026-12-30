@@ -5,6 +5,7 @@
  */
 
 import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
@@ -421,6 +422,17 @@ export function omitUnavailablePresetRows(
     if (!Array.isArray(row.config)) return [row]
     return [{ ...row, config: omitUnavailablePresetRows(row.config as PresetDefinition['plugins'], available) }]
   })
+}
+
+/** Resolve optional rows from the same config project that mounts the preset. */
+export function presetPackageAvailable(baseUrl: string | undefined, specifier: string): boolean {
+  if (baseUrl === undefined) return false
+  try {
+    createRequire(baseUrl).resolve(`${specifier}/package.json`)
+    return true
+  } catch {
+    return false
+  }
 }
 
 /** Map plugin Config fields onto declared preset rows; absent values write no key. */

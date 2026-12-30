@@ -41,7 +41,7 @@ function computePosition(anchor: DOMRect, bubble: HTMLElement, preferredSide: He
 }
 
 /**
- * Quiet inline question-mark trigger whose explanation opens on hover/focus and pins on click.
+ * Quiet inline question-mark trigger whose explanation opens on hover, keyboard focus or click and pins on click.
  * The bubble portals to document.body so modal and disclosure overflow never clip it; keep it
  * outside <label> and <button> elements so activating it never triggers a neighbouring control.
  */
@@ -109,13 +109,21 @@ export function HelpHint(props: HelpHintProps) {
   const empty = props.content === null || props.content === undefined || props.content === false || (typeof props.content === 'string' && props.content.trim() === '')
   if (empty) return null
 
+  // Official focusWithoutRing marks modal/menu entry and return focus with data-dsh-automatic-focus until blur or navigation.
+  const holdsKeyboardFocus = (): boolean => {
+    const button = buttonRef.current
+    return button !== null
+      && button.ownerDocument.activeElement === button
+      && !button.hasAttribute('data-dsh-automatic-focus')
+  }
+
   const onWrapLeave = (event: ReactMouseEvent<HTMLSpanElement>) => {
     if (bubbleRef.current !== null && event.relatedTarget instanceof Node && bubbleRef.current.contains(event.relatedTarget)) return
-    setTip(current => (current.pinned || document.activeElement === buttonRef.current ? current : { open: false, pinned: false }))
+    setTip(current => (current.pinned || holdsKeyboardFocus() ? current : { open: false, pinned: false }))
   }
   const onBubbleLeave = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (wrapRef.current !== null && event.relatedTarget instanceof Node && wrapRef.current.contains(event.relatedTarget)) return
-    setTip(current => (current.pinned || document.activeElement === buttonRef.current ? current : { open: false, pinned: false }))
+    setTip(current => (current.pinned || holdsKeyboardFocus() ? current : { open: false, pinned: false }))
   }
 
   const bubbleStyle: CSSProperties = pos === null
@@ -143,7 +151,7 @@ export function HelpHint(props: HelpHintProps) {
           event.stopPropagation()
           setTip(current => (current.pinned ? { open: false, pinned: false } : { open: true, pinned: true }))
         }}
-        onFocus={openTip}
+        onFocus={(event) => { if (!event.currentTarget.hasAttribute('data-dsh-automatic-focus')) openTip() }}
         onBlur={(event) => {
           if (bubbleRef.current !== null && event.relatedTarget instanceof Node && bubbleRef.current.contains(event.relatedTarget)) return
           setTip(current => (current.pinned ? current : { open: false, pinned: false }))

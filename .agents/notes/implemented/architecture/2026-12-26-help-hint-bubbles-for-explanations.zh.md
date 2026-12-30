@@ -12,7 +12,7 @@ Status: implemented
 
 - **`HelpHint` 是共享说明触发组件。** 源文件位于 `shared/client/settings/HelpHint.tsx` 与 `help-hint.module.css`，由 `scripts/sync-shared.mjs` 同步到 `HELP_HINT_CONSUMERS` 的 16 个客户端包，落点为 `src/client/HelpHint.tsx` 和 `src/client/help-hint.module.css`（git-ignored 生成副本）。组件只导入 `react` 与 `react-dom`，因此能穿过客户端 bundle 纯度边界，不需要把官方 UI primitives 打进包。
 - **触发器是一颗低调的内联 `?` 按钮。** 它渲染为 16px 圆形按钮，带 `1px` `--dsw-alias-border-l1` 边框、`--dsw-alias-label-tertiary` 颜色、`cursor: help` 与 `corner-shape: round`；悬停、键盘聚焦和展开状态把文字色提到 `--dsw-alias-label-primary` 并铺上 `--dsw-alias-interactive-bg-hover` 底色。按钮带 `data-help-hint=""` 和显式 `aria-label`（共享字段默认 `"? " + label`，可通过 `FieldProps.helpLabel` 或 `HelpHint` 的 `label` prop 覆盖）。
-- **悬停与聚焦展开，点击钉住，Esc 关闭。** 指针进入包裹容器或气泡时展开气泡；指针离开时，除非处于钉住态或触发器仍持有焦点，否则关闭。点击切换 `pinned`，方便触屏和鼠标用户持续阅读。打开期间，文档监听器在外部 `pointerdown` 与 `Tab` 时关闭，在 `Escape` 时以 `preventDefault()` 加捕获阶段 `stopPropagation()` 关闭，保证关闭气泡绝不会连带关闭外层弹窗。打开期间滚动与窗口缩放会更新气泡位置。
+- **悬停与键盘聚焦展开，点击钉住，Esc 关闭；自动聚焦保持关闭。** 指针进入包裹容器或气泡时展开气泡；指针离开时，除非处于钉住态或触发器仍持有非自动焦点，否则关闭。只有当按钮不携带 `data-dsh-automatic-focus` 时聚焦才展开气泡——该属性由官方 `focusWithoutRing` 在弹窗/菜单自动进入与焦点归还时设置，直到失焦或方向键/Tab 导航才移除：因此当标题旁的 `?` 恰好是弹窗第一个可聚焦控件时（如配对面板卡头），弹窗打开不会把气泡弹到内容上，鼠标移开也不会因这份自动焦点而滞留。点击切换 `pinned`，方便触屏和鼠标用户持续阅读。打开期间，文档监听器在外部 `pointerdown` 与 `Tab` 时关闭，在 `Escape` 时以 `preventDefault()` 加捕获阶段 `stopPropagation()` 关闭，保证关闭气泡绝不会连带关闭外层弹窗。打开期间滚动与窗口缩放会更新气泡位置。
 - **气泡是挂载到 body 的阅读卡片样式 portal。** `createPortal` 把 `role="tooltip"` 的 `div` 挂到 `document.body`，`z-index: 1500`（高于家族 `1300` 与官方 `1000` 的弹窗层级），使用 `--dsw-alias-bg-base` 背景、`--dsw-alias-border-l2` 边框、10px 圆角、`--dsw-shadow-lv3` 阴影、`padding: 10px 12px`、12px/1.6 字号行高与 `white-space: pre-line`（`
 
 ` 分段）。它有 `pointer-events: auto`，指针可以移入气泡并选中文字。首选方向空间不足时在 `bottom` 与 `top` 之间翻转，左边缘对齐触发器左边缘并把 `left` 夹取在 `[8px, innerWidth - width - 8px]` 内，`maxWidth` 默认 300px（并以 `min(maxWidth, 100vw - 16px)` 受视口约束）。
@@ -29,10 +29,11 @@ Status: implemented
 
 ## Testing
 
-- 单测在 `shared/tests/help-hint.spec.tsx` 直接覆盖 `HelpHint`（空内容、悬停开关、点击钉住/取消、外部指针与 Escape 关闭、捕获阶段 Escape 隔离不冒泡给父级、键盘聚焦/失焦、左对齐与视口夹取、不触发父级 click），并在 `shared/tests/plugin-settings-card.spec.tsx` 中通过共享字段覆盖。各包测试断言说明文字默认不在正文出现、点击后在 portal 到 body 的 tooltip 里出现，同时错误、DNT 提示、禁用原因、能力缺失原因和来源告警保留在正文。
+- 单测在 `shared/tests/help-hint.spec.tsx` 直接覆盖 `HelpHint`（空内容、悬停开关、点击钉住/取消、外部指针与 Escape 关闭、捕获阶段 Escape 隔离不冒泡给父级、键盘聚焦/失焦、自动聚焦（`data-dsh-automatic-focus`）不触发展开也不留住悬停气泡、左对齐与视口夹取、不触发父级 click），并在 `shared/tests/plugin-settings-card.spec.tsx` 中通过共享字段覆盖。各包测试断言说明文字默认不在正文出现、点击后在 portal 到 body 的 tooltip 里出现，同时错误、DNT 提示、禁用原因、能力缺失原因和来源告警保留在正文。
 - 第一轮仓库门禁在本地 `dev` 合并并 build 后实跑通过：`pnpm build`、`pnpm typecheck`、`pnpm test`、`pnpm lint`、`pnpm test:standards`、`pnpm test:scripts`、`pnpm i18n:check`、`pnpm emoji:check`、`pnpm runtime-deps:check` 与 `pnpm aggregate:check` 退出码均为 0。
 - 第一轮真机 Web GUI 验证在会话自建标签页的 `http://127.0.0.1:8099` 进行（视口 1280x873、默认浅色主题、`pnpm build` 重建客户端 bundle、未重启宿主）：梁神字段行距从 103/79px 收到 57/51px（同裁剪从 8 个字段变 10 个加下一卡片；看板基础卡 8 行变 11 行），真实输入验证了点击钉住、Esc 只关气泡、非法草稿 `abc` 行内报错并在 Esc 后还原 `0` 且未写配置，以及 `NewTaskModal` 内气泡左对齐不探出弹窗且 `elementFromPoint` 命中气泡自身。
 - 第二轮平衡版在 `dev` 上、未重启 8099 宿主的条件下验证：`pnpm build`、`pnpm typecheck`、`pnpm -r --no-bail test`（所有工作区包测试套件通过）、`pnpm lint`、`pnpm test:standards`（零新增违规）、`pnpm test:scripts`（641 通过、0 失败）、`pnpm i18n:check`、`pnpm emoji:check`、`pnpm docs:check`、`pnpm runtime-deps:check` 与 `pnpm aggregate:check` 退出码全为 0。各卫星仓内部验证通过：`dsh-pet` `typecheck` + `test`（69 文件、809 测试）+ `build`（提交 `19b595ba8be1676b3298df7b5874eb2be55c72e4` 于 `main`；含 `src/index.ts` 一处纯类型 `z<PetFormInput, PetFormOutput>` 注解，修复 TS2883 声明产物路径命名报错，运行时 schema 零改动）与 `dsh-skins` `typecheck` + `test`（79 文件、876 测试）+ `build`（提交 `3d1cd2bf1e894d8d2700bbeb5723ec477f7abf61` 于原钉扎 detached HEAD；`peerDependencies` 新增 `react-dom` `^18.2.0 || ^19.3.1` 与 peer react 对齐，`lib/client.js` 中 `react-dom` 保持外部 `require('react-dom')`，lockfile 未动因为 `autoInstallPeers: false` 下 v9 importers 不记录 peerDependencies）。`dsh-presets` 把 `note.remoteInstall` 作为网关不可用提示保留正文，`typecheck` 与 `test`（65 测试）通过。8099 真机确认 Web 插件所有卡片/子卡副标题内联且卡头 `?` 数为 0、展开基础子卡有 10 个字段 `?` 且 0 个内联 hint `<p>`、新建任务 AI 解析气泡左对齐偏移 0 且 Esc 只关气泡、SSH 主机表单私钥路径与标签提示在气泡内且无内联 hint span。由于 `dsh-client-modules` 在宿主启动时一次性解析 `clientPath`，8099 的卫星行仍指向启动时解析的 `.pnpm` `0.4.38` 包；因此卫星界面在另一个独立探针实例上完成真机验证（`DSH_HOME=/tmp/dsh-verify-help-hint`，端口 46075，profile 直接链接工作区包与 `satellites/*`）：皮肤页 `cardDescription` 内联、0 个背景 hint `<p>`、6 个字段 `?` 且 `? 输入卡模糊` 气泡为「只模糊输入卡背后的区域。」；宠物页卡头副标题与 `groupHint` 内联、7 个字段 `?` 且 0 个字段 hint `<p>`，`? 大小（px）` 气泡为「宠物的高度。」。探针进程已停止（46075 端口已关闭、无残留进程），临时标签页已关闭，临时 `DSH_HOME` 已删除。
+- `shared/tests/help-hint.spec.tsx` 与 `packages/dsh-remote-bridge/tests/client-pair-panel.spec.tsx` 的自动聚焦回归测试均在修复前验证为红、修复后转绿。本地 `dev` 上仓库门禁退出码全为 0：`pnpm build`、`pnpm typecheck`、`pnpm test`、`pnpm lint`、`pnpm test:standards`、`pnpm test:scripts`、`pnpm docs:check`、`pnpm i18n:check`、`pnpm emoji:check`、`pnpm runtime-deps:check` 与 `pnpm aggregate:check`。真机 Web GUI 验证在 `http://127.0.0.1:8099` 的会话自建标签页完成（视口 1280x873、浅色主题、`pnpm build` 重建客户端 bundle、未重启宿主，profile 将 `dsh-remote-bridge` 符号链接到工作区）：弹窗打开时 `?` 虽持有带 `data-dsh-automatic-focus` 的焦点，气泡保持关闭且二维码无遮挡；悬停打开气泡后把指针移到标题上，即使 `?` 仍持有焦点气泡也会关闭；点击钉住后移开指针仍保持打开；Esc 只关气泡、弹窗保持打开；从弹窗初始焦点按真实 `Tab` 键走完一圈（关闭钮、两个下载/社区链接、复制与重新取码按钮，再回到 `?`）时，只有焦点绕回 `?` 后气泡才展开。验证后会话标签页已全部关闭。
 
 ## Alternatives considered
 
@@ -45,6 +46,8 @@ Status: implemented
 **推广 `TagManagerModal` 的纯 CSS `.helpTip` 模式。** 该组件内部原样保留，但不推广到全仓：其非 portal 的 `position: absolute` 气泡会被卡片 `disclosure` 的 overflow 与可滚动弹窗裁剪，且 `:focus-within` 无法通过再次点击同一按钮收起。
 
 **给所有卡头/分组头都加 `?`，把所有副标题与场景提示都收进气泡。** 在后续治理中试过并在真机审阅后否决：每个标题后都缀 `?` 会形成一排问号噪声，还让折叠卡片失去可扫读的内容摘要；把日历选日提示或配对入口说明藏进气泡也拖慢了正在进行的操作。最终平衡规则是短副标题与操作中提示内联、字段级解释进 `?`。
+
+**用 `:focus-visible` 门控聚焦展开，或在配对弹窗里给别的控件标 `data-modal-autofocus`。** 不作为共享修法：官方 `focusWithoutRing` 存在的意义正是键盘触发后的程序化 `.focus()` 否则会带上 focus-visible 样式，因此只看 `:focus-visible` 在键盘用户按 Enter 打开弹窗时仍会自动弹出气泡；而给关闭钮标 `data-modal-autofocus` 只改一个弹窗的初始落点，焦点归还、`Menu` 自动聚焦和其余消费方仍然暴露。在 `HelpHint` 内检查 `data-dsh-automatic-focus` 标记能覆盖所有官方 `focusWithoutRing` 落点，且无需导入 UI primitives。
 
 ## Consequences
 

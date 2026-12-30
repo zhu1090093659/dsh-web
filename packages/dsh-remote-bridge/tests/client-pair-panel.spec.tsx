@@ -8,7 +8,7 @@
  */
 import React from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 
 vi.mock('@deepseek-ai/dsh-client-ui-primitives/client', () => {
@@ -371,6 +371,28 @@ describe('protocol v1 pairing panel', () => {
     expect(help).toContain(zh['subtitle'])
     expect(help).toContain('iOS')
     expect(help).toContain('Android')
+  })
+
+  it('operator opening the panel gets no help bubble from modal initial focus and no stuck bubble on hover leave', () => {
+    // Given an open pairing dialog whose first focusable control is the head help trigger
+    mount(liveCode(null, null))
+    const dialog = screen.getByRole('dialog')
+    const helpButton = within(dialog).getByRole('button', { name: `? ${zh['title']}` })
+    const firstButton = dialog.querySelector('button:not(:disabled)') as HTMLButtonElement
+
+    // When modal entry moves focus to its first button with official automatic-focus semantics
+    expect(firstButton).toBe(helpButton)
+    act(() => {
+      firstButton.setAttribute('data-dsh-automatic-focus', '')
+      firstButton.focus()
+    })
+
+    // Then the bubble stays closed, and a later hover still dismisses on pointer leave
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    fireEvent.mouseEnter(helpButton.parentElement as HTMLElement)
+    expect(screen.getByRole('tooltip').textContent).toContain(zh['pair.usedHint'])
+    fireEvent.mouseLeave(helpButton.parentElement as HTMLElement)
+    expect(screen.queryByRole('tooltip')).toBeNull()
   })
 
   it('operator keeps the missing-origin warning inline while title help is open', () => {

@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { HelpHint } from '../client/settings/HelpHint.tsx'
 
@@ -114,6 +114,32 @@ describe('HelpHint', () => {
     fireEvent.focus(button)
     expect(screen.getByRole('tooltip').textContent).toBe('Keyboard readable content')
     fireEvent.blur(button)
+    expect(screen.queryByRole('tooltip')).toBeNull()
+  })
+
+  it('ignores automatic focus marked with data-dsh-automatic-focus and does not let it hold hover open', () => {
+    render(<HelpHint content="Pairing help" label="Pairing help" />)
+    const button = screen.getByRole('button', { name: 'Pairing help' })
+    const wrap = button.parentElement as HTMLElement
+
+    act(() => {
+      button.setAttribute('data-dsh-automatic-focus', '')
+      button.focus()
+    })
+    expect(document.activeElement).toBe(button)
+    expect(screen.queryByRole('tooltip')).toBeNull()
+
+    fireEvent.mouseEnter(wrap)
+    expect(screen.getByRole('tooltip').textContent).toBe('Pairing help')
+    fireEvent.mouseLeave(wrap)
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    expect(document.activeElement).toBe(button)
+
+    act(() => { button.blur() })
+    button.removeAttribute('data-dsh-automatic-focus')
+    act(() => { button.focus() })
+    expect(screen.getByRole('tooltip').textContent).toBe('Pairing help')
+    act(() => { button.blur() })
     expect(screen.queryByRole('tooltip')).toBeNull()
   })
 })

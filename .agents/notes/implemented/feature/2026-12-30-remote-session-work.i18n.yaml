@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-30-remote-session-work.md: d2186891ffd217eea83990e050ff1ef7d547537a
+2026-12-30-remote-session-work.zh.md: 85c4b79a0806ad767bfa7f5503ffb3f68cb89032

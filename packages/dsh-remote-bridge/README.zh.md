@@ -56,6 +56,7 @@
 | `session.snapshot` | `{sessionId, sinceSeq?, maxBytes?}` | `{turns:[...], lastSeq:<uint>, hasMore?}`；增量另加 `mode:"since", reset:false`，替换客户端副本的基线另加 `mode:"full", reset:true` |
 | `session.history` | `{sessionId, before?, maxBytes?}` | `{turns:[...], nextBefore?:<uint>, hasMore:<bool>}` |
 | `session.history.deep` | `{sessionId, before?, maxBytes?}` | `{turns:[...], nextBefore?:<uint>, hasMore:<bool>}` |
+| `session.attachment` | `{sessionId, attachmentId}` | `{attachment, data:"<base64>"}`——桥从本会话中查出完整的图片引用后才调用宿主。查不到 ID 时返回 `attachment-not-referenced`。并发冷读共享一次历史遍历，只缓存元数据。 |
 | `session.attachment.path` | `{sessionId, path}` | `{image:{path, mediaType?, bytes?, width?, height?}, data:"<base64>"}`——该会话自身持久记录点过的图像引用及该路径对应的文件字节。路径必须为绝对路径且与会话记录逐字节一致；否则返回 `path-not-in-session`、`not-found`、`not-an-image` 或 `frame-too-large` |
 | `session.prompt` | `{sessionId, text, requestId, attachments?, files?}`（有 `prompt.file.v1` 且带文件 receipt 时 `text` 可省略） | `{accepted:true}`（子代理 prompt 为 `{accepted:true, messageId?}`） |
 | `session.interrupt` | `{sessionId}` | `{ok:true}`——已知子代理路由到 `subagents/interruptByUser`；未知会话在 `session/agent-busy` 或 `session/not-found` 时复核血缘后才回退（普通会话 `not-found` 原样透传） |
@@ -151,6 +152,8 @@ fork 的方法同样什么都不解释。`session.fork` 把 `sessionId` 与客�
 `session.list` 除名册自身字段外还带上手机用来分组与命名的元数据：`cwd`、`parentSessionId`、`origin` 只在宿主确实上报时才出现，`blank` 始终存在，`archived` 只在本次进程能读到宿主归档集时出现——读不到就省略该键，而不是回 `false`。已归档的会话根本不是一行：归档集每次列出只读一次，其中的 id 在构造该行之前就被跳过，因此真正穿过去的标记永远是 `false`，而手机本来要藏起来的那些行一个字节都不再花。`title` 就是该行自己带来的名字：宿主自己的 `projections.values.title`，冷会话与活跃会话都由它同步从投影缓存里折出；取不到才退回本连接已经通过 `session.titles` 解析过的值，再取不到才是 `""`。因此列名册仍然只是一次调用，不会给每一行挂上一次标题读取；而 `session.titles` 依旧是活跃会话的即时来源——改名之后最先刷新的就是它——手机要给冷会话命名，两个方法都不必调用。`session.titles` 用宿主自己的标题服务回答一批 1 到 100 个 id——读的是本进程的活跃会话，绝不为每个会话各开一条 follow 流——且每个被请求的 id 都是键：本宿主没有活跃持有的 id、或标题尚未落地的 id，一律回 `""`。一个已解析的标题会在 10 秒内被直接复用，之后才再问服务，因此重命名最多要等这么久才可见。与其它会话方法一样，没有设备令牌时两者都回 `unpaired`。
 
 紧凑名册是同一份名册的另一种形态，需要两半同时出现：`session.list.compact.v1` 能力，以及请求里至少一个紧凑参数。`cwd` 是布尔值，决定绝对目录是否过线；`maxRows` 把名册切成每页这么多行；`after` 是上一页最后一行的 id，因此是续页而不是重取。行按最近优先排序、id 作平手判据，这正是 `after` 成为游标而不是位置的原因；`nextAfter` 只在后面还有行时出现，而指不到任何行的游标回第一页——就像本窗口从未签发过的 delta 令牌回 reset。`updatedAt` 只在本连接尚未把该 id 的这个值发给该客户端时出现，因此重复列出时一个都不带；`compact:true` 表明这些行就在这个 schema 下，于是缺失的 `updatedAt` 永远不会被误读成宿主从来没有的值。不带任何紧凑参数的请求，以及未声明该能力的客户端发出的每一次请求，都按上面的 schema 得到整份名册，逐字节相同。紧凑页与 `since` 令牌是两个不同问题各自的答案，同时出现的请求以 `invalid-args` 拒绝。
+
+移动客户端可在 `session.snapshot`、`session.history` 和 `session.history.deep` 上指定 `includeWork: true`。此时会在分页前和对应跟随流中，将嵌套的待办与文件操作（`todo_write`、`read`、`read_image`、`edit`、`write`、`apply_patch`）投影为调用与结果记录。保留真实子调用 ID、路径、任务状态与有界文件差异，不附加程序源码或原始子工具输出。实时 `tool-result` 事件可带含 `path`、`operation`、`diffs` 的可选 `meta`。未传标记的请求保持原行为。
 
 ## 事件
 
@@ -312,6 +315,7 @@ curl -s http://127.0.0.1:3080/remote-bridge/pair/token
 `@linxin666/dsh-remote-bridge` 拥有完整的公网与局域网接入栈：
 - **中继身份与租约**：`relay-registry` 在 `$DSH_HOME/remote-web-ui-registry/<profile>.json` 下持久化中继身份（id 与 secret）；改 relay 配置会重挂载插件行。在未配置隧道（`tunnel.mode === 'off'`）且尚无已配对设备时，插件启动保持静默，不铸造身份也不申领租约；仅当名册读出已配对设备、本机打开配对面板取码、新设备完成配对或开启隧道时才按需触发申领（同时过滤 `idle`/`claiming`/`dialing` 过渡态日志并对连续相同的失败日志去重）。当以 `relay=false` 挂载且盘上存在身份时，挂载时撤销上一次留下的注册行并 `pair.release()` 释放租约各一次（失败各记一行；卸载时不释放也不撤行，保留手机收藏地址由服务端 GC 回收；`relay=false` 挂载绝不铸造新身份，盘上无身份时零副作用、不写盘）。
 - **中继连接器**：`relay-connector` 并行维护快速隧道与命名隧道连接器；`relay-bridge-connector` 经 WSS 连接 Cloudflare Durable Object 会合点，并将连接状态记录在 `$DSH_HOME/remote-web-ui-relay-bridge.json`（状态文件写入经行为级验证，缺省落到 `$DSH_HOME`，非源码文本断言）。
+- **中继保活**：出站 WebSocket 升级限时 12 秒。连接器每 15 秒发一次控制帧 ping，收到任何入站数据即清零漏答次数。连续两次未获回应时在下一个检查点断开并退避重拨（默认 1–30 秒）。控制帧独立于手机心跳，不进入会话消息。
 - **隧道生命周期**：`tunnel`、`tunnel-plan` 与 `tunnel-orphan` 管理平台原生 `cloudflared` 子进程，具备指数退避重启机制并自动清理崩溃遗留的孤儿进程。
 - **命名隧道端口同步**：`ingress-sync` 在宿主监听端口变化时，把 Cloudflare 命名隧道的 ingress 规则原子收敛到本机闸门端口。
 - **局域网转发与防火墙**：`lan`、`lan-bind`、`lan-bind-plan`、`lan-forward`、`host-bind-capability` 与 `firewall` 管理局域网边缘转发器与操作系统防火墙规则（Windows Defender 与 Linux firewalld/ufw/iptables），宿主 webserver 本身始终严格保持回环绑定。

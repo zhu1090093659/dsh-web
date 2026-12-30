@@ -326,15 +326,17 @@ describe('protocol v1 composer parity: attachments', () => {
   it('user asks for one attachment and the harness value crosses unchanged', async () => {
     // Given a host that serves one durable image
     const harness = makeConnection({ paired: true })
-    harness.gateway.handler = async () => ({
-      attachment: { attachmentId: 'att-1', mediaType: 'image/png', bytes: 3, width: 1, height: 1, name: 'a.png' },
-      data: 'QUJD',
-    })
+    const attachment = { attachmentId: 'att-1', mediaType: 'image/png', bytes: 3, width: 1, height: 1, name: 'a.png' }
+    harness.gateway.handler = async call => {
+      if (call.method === 'projections') return { asOfSeq: 1 }
+      if (call.method === 'events') return { records: [record('user/message', 1, { content: [{ type: 'image', attachment }] })] }
+      return { attachment, data: 'QUJD' }
+    }
     // When the user reads it
     await harness.connection.handleText(requestFrame(40, 'session.attachment', { sessionId: 's-1', attachmentId: 'att-1' }))
     // Then the request rode the plain request key and the answer is the harness's own
     expect(harness.gateway.lastArgs('session', 'attachment')).toEqual({
-      request: { sessionId: 's-1', attachmentId: 'att-1' },
+      request: { sessionId: 's-1', attachment },
     })
     expect(answerOf(harness, 40).r).toEqual({
       attachment: { attachmentId: 'att-1', mediaType: 'image/png', bytes: 3, width: 1, height: 1, name: 'a.png' },
@@ -345,14 +347,66 @@ describe('protocol v1 composer parity: attachments', () => {
   it('user asks for an attachment larger than one frame and is refused as too large', async () => {
     // Given a host whose stored image cannot fit one frame
     const harness = makeConnection({ paired: true })
-    harness.gateway.handler = async () => ({
-      attachment: { attachmentId: 'att-2', mediaType: 'image/png', bytes: MAX_FRAME_BYTES, width: 1, height: 1 },
-      data: 'A'.repeat(MAX_FRAME_BYTES),
-    })
+    const attachment = { attachmentId: 'att-2', mediaType: 'image/png', bytes: MAX_FRAME_BYTES, width: 1, height: 1 }
+    harness.gateway.handler = async call => {
+      if (call.method === 'projections') return { asOfSeq: 1 }
+      if (call.method === 'events') return { records: [record('user/message', 1, { content: [{ type: 'image', attachment }] })] }
+      return { attachment, data: 'A'.repeat(MAX_FRAME_BYTES) }
+    }
     // When the user reads it
     await harness.connection.handleText(requestFrame(41, 'session.attachment', { sessionId: 's-1', attachmentId: 'att-2' }))
     // Then the refusal says the frame is too large rather than answering without a body
     expect(answerOf(harness, 41).e?.code).toBe('frame-too-large')
+    expect(harness.gateway.countOf('session', 'attachment')).toBe(0)
+  })
+
+  it('user loads images from the baseline and subsequent events without walking history', async () => {
+    // Given a committed reference in the baseline and a second one on the same live subscription
+    const harness = makeConnection({ paired: true })
+    const follow = new ControllableStream()
+    harness.gateway.follow = call => follow.attach(call.signal).iterable()
+    const a = { attachmentId: 'a', mediaType: 'image/png', bytes: 3, width: 8, height: 4, originalDimensions: { width: 16, height: 8 } }
+    const b = { ...a, attachmentId: 'b', coordinateSpace: { width: 80, height: 40 } }
+    const userImage = (seq: number, attachment: typeof a) => record('user/message', seq, { content: [{ type: 'image', attachment }] })
+    const opening = harness.connection.handleText(requestFrame(1, 'session.snapshot', { sessionId: 's-1' }))
+    follow.push({ type: 'snapshot', header: {}, cursor: 1, hasMore: false, projections: {}, records: [userImage(1, a)] })
+    await opening
+    follow.push(userImage(2, b))
+    await settle()
+    // When a caller submits the ids with forged metadata
+    const calls: unknown[] = []
+    harness.gateway.handler = async call => {
+      calls.push(call.args.request)
+      return { attachment: (call.args.request as { attachment: unknown }).attachment, data: 'QUJD' }
+    }
+    await harness.connection.handleText(requestFrame(2, 'session.attachment', { sessionId: 's-1', attachmentId: 'a', attachment: b }))
+    await harness.connection.handleText(requestFrame(3, 'session.attachment', { sessionId: 's-1', attachmentId: 'b' }))
+    // Then the gateway receives only the host-proven complete refs, not the id-only legacy shape
+    expect(calls).toEqual([{ sessionId: 's-1', attachment: a }, { sessionId: 's-1', attachment: b }])
+    expect(answerOf(harness, 2).ok).toBe(true)
+    expect(answerOf(harness, 3).ok).toBe(true)
+  })
+
+  it('user cannot turn a file, malformed image or foreign id into a gateway image read', async () => {
+    // Given a session with three lookalikes but no valid image reference
+    const harness = makeConnection({ paired: true })
+    const fake = { attachmentId: 'file', mediaType: 'image/png', bytes: 3, width: 1, height: 1 }
+    harness.gateway.handler = async call => {
+      if (call.method === 'projections') return { asOfSeq: 1 }
+      if (call.method === 'events') return { records: [record('user/message', 1, { content: [
+        { type: 'file', attachment: fake }, { type: 'image', attachment: { ...fake, attachmentId: 'broken', width: 0 } },
+        { type: 'text', text: JSON.stringify({ ...fake, attachmentId: 'other' }) },
+      ] })] }
+      return []
+    }
+    // When the screen requests all three concurrently
+    await Promise.all(['file', 'broken', 'other'].map((attachmentId, index) => harness.connection.handleText(
+      requestFrame(5 + index, 'session.attachment', { sessionId: 's-2', attachmentId, attachment: fake }),
+    )))
+    // Then one scan serves the batch, and none of the unverified refs reach storage
+    expect(harness.gateway.countOf('session', 'events')).toBe(1)
+    expect(harness.gateway.countOf('session', 'attachment')).toBe(0)
+    for (const id of [5, 6, 7]) expect(answerOf(harness, id).e?.code).toBe('attachment-not-referenced')
   })
 })
 

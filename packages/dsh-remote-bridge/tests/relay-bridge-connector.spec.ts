@@ -8,10 +8,12 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   RelayBridgeConnector,
+  BRIDGE_PING_MS,
+  encodeBridgeFrame,
   bridgeUpgradeHeaders,
   bridgeUpstreamHeaders,
   bridgeUpstreamHost,
@@ -258,6 +260,69 @@ describe('the bridge connector forwards what the phone dialed', () => {
     expect(headers['accept-encoding']).toBe('identity')
     expect(headers.accept).toBe('text/html')
     expect(headers.host).toBe(HOSTNAME)
+  })
+
+  it('operator keeps an idle relay alive, accepts a pong and redials a silent socket only once', async () => {
+    // Given a real local WebSocket and a controlled keepalive clock
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const bridge = await startBridgeStandIn()
+    const host = await startHostStandIn()
+    cleanups.push(() => bridge.close(), () => host.close())
+    const scheduled: Array<() => void> = []
+    const states = feedOf<RelayBridgeState>()
+    const connected = states.next(state => state.state === 'connected')
+    const connector = startConnector(bridge, host, {
+      timerFn: fn => { scheduled.push(fn); return {} },
+      onState: state => states.push(state),
+    })
+    try {
+      await connected
+      const frames = feedOf<number>()
+      bridge.sockets[0].on('data', createBridgeFrameParser(frame => frames.push(frame.opcode)))
+      // When the first ping is answered, a subsequent server ping confirms the receive path
+      const ping = frames.next(opcode => opcode === 0x9)
+      vi.advanceTimersByTime(BRIDGE_PING_MS)
+      expect(await ping).toBe(0x9)
+      const pong = frames.next(opcode => opcode === 0xa)
+      bridge.sockets[0].write(Buffer.concat([serverFrame(0xa, Buffer.alloc(0)), serverFrame(0x9, Buffer.alloc(0))]))
+      await pong
+      vi.advanceTimersByTime(2 * BRIDGE_PING_MS)
+      // Then both probes get a chance to return, and only the unanswered pair closes the relay
+      expect(connector.connected).toBe(true)
+      const failed = states.next(state => state.state === 'failed')
+      vi.advanceTimersByTime(BRIDGE_PING_MS)
+      expect(await failed).toEqual({ state: 'failed', error: 'relay heartbeat timeout' })
+      expect(scheduled).toHaveLength(1)
+      const reconnected = states.next(state => state.state === 'connected')
+      scheduled[0]()
+      await reconnected
+      expect(bridge.sockets).toHaveLength(2)
+      connector.stop()
+      vi.advanceTimersByTime(4 * BRIDGE_PING_MS)
+      expect(connector.connected).toBe(false)
+      expect(scheduled).toHaveLength(1)
+    } finally {
+      connector.stop()
+      vi.useRealTimers()
+    }
+  })
+
+  it('operator receives a sliced attachment without losing control frames or the next message', () => {
+    // Given a large masked frame, fragments split around a WebSocket ping and a trailing message
+    const image = Buffer.alloc(2 * 1024 * 1024, 0x5a)
+    const first = serverFrame(0x1, Buffer.from('one'))
+    first[0] = 0x01
+    const bytes = Buffer.concat([Buffer.from(encodeBridgeFrame(0x2, image)), first,
+      serverFrame(0x9, Buffer.alloc(0)), serverFrame(0x0, Buffer.from('two')), serverFrame(0x1, Buffer.from('three'))])
+    const received: Array<{ opcode: number; payload: Buffer }> = []
+    const parse = createBridgeFrameParser(frame => received.push(frame))
+    // When the transport even splits the multi-byte length and mask
+    for (let i = 0; i < 15; i++) parse(bytes.subarray(i, i + 1))
+    for (let i = 15; i < bytes.length; i += 4133) parse(bytes.subarray(i, i + 4133))
+    // Then payloads and framing survive the transport boundaries exactly once
+    expect(received.map(f => f.opcode)).toEqual([2, 9, 1, 1])
+    expect(received[0].payload.equals(image)).toBe(true)
+    expect(received.slice(1).map(f => f.payload.toString())).toEqual(['', 'onetwo', 'three'])
   })
 
   it('operator reconnects with the same long-lived credential and no ticket', async () => {

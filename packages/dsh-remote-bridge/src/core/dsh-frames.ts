@@ -32,7 +32,7 @@ export type SessionDelta =
   | { readonly kind: 'text'; readonly text: string; readonly blockIndex: number }
   | { readonly kind: 'reasoning'; readonly text: string; readonly blockIndex: number }
   | { readonly kind: 'tool-call'; readonly callId: string; readonly name: string; readonly argumentsDelta: string }
-  | { readonly kind: 'tool-result'; readonly callId: string; readonly output: string; readonly isError: boolean }
+  | { readonly kind: 'tool-result'; readonly callId: string; readonly output: string; readonly isError: boolean; readonly meta?: Record<string, unknown> }
   | { readonly kind: 'turn-end'; readonly reason: string }
   | { readonly kind: 'user-message'; readonly text: string; readonly messageId?: string; readonly optimisticId?: string; readonly attachments?: readonly UserMessageAttachment[]; readonly files?: readonly UserMessageFileAttachment[]; readonly actor?: MessageActor }
   | { readonly kind: 'subagent'; readonly childId: string; readonly label?: string; readonly mode?: string; readonly callId?: string }
@@ -226,7 +226,64 @@ export function readFollowBaseline(frame: unknown): FollowBaseline | undefined {
   return { cursor, records, hasMore: frame.hasMore === true }
 }
 
+// A program can run tools whose arguments are computed at runtime. Only project the concrete
+// checklist and file actions, never the program, raw subtool output, or arbitrary tool metadata.
+const fileActions = new Set(['read', 'read_image', 'write', 'edit', 'apply_patch'])
+const maxWorkBytes = 256 * 1024
+
+function workMeta(value: unknown): Record<string, unknown> | undefined {
+  if (!isRecord(value)) return undefined
+  const meta: Record<string, unknown> = {}
+  if (typeof value.path === 'string' && value.path.length <= 4096) meta.path = value.path
+  if (value.operation === 'create' || value.operation === 'update') meta.operation = value.operation
+  if (Array.isArray(value.diffs) && value.diffs.length > 0 && value.diffs.length <= 1024) {
+    const diffs = []
+    let bytes = 0
+    for (const diff of value.diffs) {
+      if (!isRecord(diff) || typeof diff.path !== 'string' || typeof diff.newText !== 'string'
+        || (diff.oldText !== null && typeof diff.oldText !== 'string')) break
+      const entry = { path: diff.path, oldText: diff.oldText, newText: diff.newText }
+      bytes += Buffer.byteLength(JSON.stringify(entry)) + 1
+      if (bytes > maxWorkBytes) break
+      diffs.push(entry)
+    }
+    if (diffs.length === value.diffs.length) meta.diffs = diffs
+  }
+  return Object.keys(meta).length === 0 ? undefined : meta
+}
+
+function workEvent(type: unknown, data: unknown): Pick<SnapshotEntry, 'type' | 'data'> | undefined {
+  if (type !== 'tool/ptc-dispatch-start' && type !== 'tool/ptc-dispatch') return undefined
+  if (!isRecord(data) || typeof data.subCallId !== 'string' || !data.subCallId || typeof data.name !== 'string') return undefined
+  const { name, subCallId: callId } = data
+  if (name !== 'todo_write' && !fileActions.has(name)) return undefined
+  const args = isRecord(data.arguments) ? data.arguments : {}
+  if (type === 'tool/ptc-dispatch-start') {
+    const fields: Record<string, unknown> = {}
+    if (name === 'todo_write') {
+      if (!Array.isArray(args.todos) || args.todos.length > 1024) return undefined
+      const todos = []
+      for (const step of args.todos) {
+        if (!isRecord(step) || typeof step.content !== 'string' || typeof step.status !== 'string') return undefined
+        todos.push({ content: step.content, status: step.status })
+      }
+      fields.todos = todos
+    } else if (typeof args.file_path === 'string') fields.file_path = args.file_path
+    const serialized = JSON.stringify(fields)
+    if (Buffer.byteLength(serialized) > maxWorkBytes) return undefined
+    return { type: 'tool/call', data: { callId, name, arguments: serialized } }
+  }
+  const message = { role: 'tool', toolCallId: callId, content: [], isError: data.isError !== false }
+  const meta = message.isError ? undefined : workMeta(data.meta)
+  if (meta?.operation === 'create' && name === 'write' && typeof meta.path === 'string' && typeof args.content === 'string'
+    && Buffer.byteLength(JSON.stringify(args.content)) <= maxWorkBytes) {
+    meta.diffs = [{ path: meta.path, oldText: null, newText: args.content }]
+  }
+  return { type: 'tool/result', data: { message, ...(meta === undefined ? {} : { meta }) } }
+}
+
 export interface FollowMemory {
+  readonly includeWork?: boolean
   readonly subagentThread?: boolean
   readonly spawnCalls?: SpawnCallIndex
 }
@@ -242,10 +299,10 @@ export function deltaOfFollowFrame(
   if (frame.type !== 'event') return undefined
   const event = frame.event
   if (!isRecord(event)) return undefined
-  const type = event.type
-  const data = event.data
+  const work = memory.includeWork === true ? workEvent(event.type, event.data) : undefined
+  const { type, data } = work ?? event
   memory.spawnCalls?.observe(typeof type === 'string' ? type : '', data)
-  if (type === 'tool/result') return toolResultDelta(data)
+  if (type === 'tool/result') return toolResultDelta(data, memory.includeWork === true)
   if (type === 'turn/end') return turnEndDelta(data)
   if (type === 'tool/call') return assembledToolCallDelta(data, toolCalls)
   if (type === 'user/message') return userMessageDelta(data, messages)
@@ -314,12 +371,14 @@ function deltaOfAssistantStream(frame: unknown, toolCalls: ToolCallIndex): Sessi
   return undefined
 }
 
-function toolResultDelta(data: unknown): SessionDelta | undefined {
+function toolResultDelta(data: unknown, includeWork: boolean): SessionDelta | undefined {
   const message = isRecord(data) ? data.message : undefined
   if (!isRecord(message)) return undefined
   const callId = message.toolCallId
   if (typeof callId !== 'string' || callId === '') return undefined
-  return { kind: 'tool-result', callId, output: textOfBlocks(message.content), isError: message.isError === true }
+  const meta = includeWork && isRecord(data) ? workMeta(data.meta) : undefined
+  return { kind: 'tool-result', callId, output: textOfBlocks(message.content), isError: message.isError === true,
+    ...(meta === undefined ? {} : { meta }) }
 }
 
 function turnEndDelta(data: unknown): SessionDelta | undefined {
@@ -433,7 +492,7 @@ function numberOf(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined
 }
 
-export function turnsOfRecords(records: readonly unknown[]): SnapshotTurn[] {
+export function turnsOfRecords(records: readonly unknown[], includeWork = false): SnapshotTurn[] {
   const turns: SnapshotTurn[] = []
   const spawns = new SpawnCallIndex(spawnCallEvidence(records))
   // Log pages are normally contiguous; sorting stably by seq and dropping duplicate seqs keeps
@@ -452,8 +511,10 @@ export function turnsOfRecords(records: readonly unknown[]): SnapshotTurn[] {
   const seenSeq = new Set<number>()
   let current: { seq: number; time: number; endSeq: number; endTime: number; reason: string; entries: SnapshotEntry[] } | undefined
   for (const item of ordered) {
-    const projected = snapshotEntryOf(item.record)
-    if (projected === undefined) continue
+    const raw = snapshotEntryOf(item.record)
+    if (raw === undefined) continue
+    const work = includeWork ? workEvent(raw.type, raw.data) : undefined
+    const projected = work === undefined ? raw : { ...raw, ...work }
     if (seenSeq.has(projected.seq)) continue
     seenSeq.add(projected.seq)
     spawns.observe(projected.type, projected.data)

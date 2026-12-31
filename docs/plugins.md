@@ -105,13 +105,13 @@ dsh plugin --profile web add link:<dsh-web>/packages/dsh-web-all
 
 ### 社区插件索引登记
 
-第三方插件作者可把自己的插件登记进创意工坊商店的插件目录（设置 → 创意工坊 → 插件）与 dsh-market.com 创意工坊站：
+第三方插件作者把插件登记进 [dsh-community-plugins](https://github.com/zhu1090093659/dsh-community-plugins) 仓根目录的 `community.json`。索引只收元数据与链接、不搬第三方代码；字段约束、升序插入位置、投稿政策与下架规则以该仓 [CONTRIBUTING.md](https://github.com/zhu1090093659/dsh-community-plugins/blob/main/CONTRIBUTING.md) 和 [AGENTS.md](https://github.com/zhu1090093659/dsh-community-plugins/blob/main/AGENTS.md) 为准，该仓自带的开发者 Skill 是 [dsh-community-plugin-developer](https://github.com/zhu1090093659/dsh-community-plugins/blob/main/.agents/skills/dsh-community-plugin-developer/SKILL.md)（在 dsh-community-plugins 仓根会话用 `/dsh-community-plugin-developer` 调用，或在已初始化子模块后读取 `satellites/dsh-community-plugins/.agents/skills/dsh-community-plugin-developer/SKILL.md`）。
 
-1. 在 [dsh-community-plugins](https://github.com/zhu1090093659/dsh-community-plugins) 仓根目录的 `community.json` 追加条目：`id` / `name` / `nameEn` / `author` / `repo`（https:// 仓库 URL）必填，`description` / `descriptionEn` / `npm` 可选；`category`（一级分类）与 `subcategory`（二级分类）可选，合法枚举见该仓 `scripts/community-index.cjs` 的 `CATEGORIES` 与 `SUBCATEGORIES`，且 `subcategory` 只在 `category` 已填时被接受——分类与二级分类一同驱动创意工坊的两级筛选；
-2. 在该仓运行 `pnpm community:check` 校验数据（CI 门禁同款校验）；
-3. 推送 `dsh-community-plugins` 仓并在本仓更新 submodule gitlink 后，可本地运行 `pnpm market:fetch && pnpm market:build && pnpm market:check` 验证派生的 `manifest/plugins.json` 与 Format 1 官方插件市场索引 `manifest/plugin-market-index.json`（`market/dist` 为 git-ignored 产物，由 CI 部署时确定性重建，无需提交）。
+现行入口与本仓消费边界：
 
-索引只收录链接、不搬代码，条目版权归原作者，由维护者审核合并。
+- **展示位置**：本包 cordis 行为 inert 兼容行，无设置页插件卡。条目展示在 dsh-market.com 创意工坊插件目录、GUI 创意工坊插件分类，以及满足条件时的官方原生 `Plugins -> Discover`。Discover 消费 `manifest/plugin-market-index.json`（本仓市场构建从钉版输入派生，卫星仓 `index.json` 是其版本化数据）：条目必须同时带有效 `npm` 包名与精确 SemVer `version`（非范围、非 dist-tag），否则只进创意工坊目录、不进 Discover 索引。
+- **卫星仓内门禁**：改动 `community.json` 后先在 `dsh-community-plugins` 内执行 `pnpm market-index:build` 重建入库的 `index.json`，再跑 `pnpm community:check`（同时校验 `community.json` 契约和 `index.json` 漂移）与该仓测试，随 PR 提交 `community.json` 和 `index.json`。PR 开在 `dsh-community-plugins`；投到本仓会被 `reject-non-content-pr.yml` 重定向。
+- **本仓 pin 与市场部署**：`market-inputs.lock.json` 把 `community` 输入映射到 `satellites/dsh-community-plugins` 的 `.`。先在卫星仓合并并推送远端，再由维护者在本仓移动 gitlink 推送 `dev`，由 `deploy-market.yml` 构建并部署 `market/dist` 上线。本地预览用 `pnpm market:fetch && pnpm market:build`（读未对齐 gitlink 的工作树预览用 `--local`），正式 pin 校验用默认 `market:fetch` 后的 `pnpm market:build && pnpm market:check`；`market/dist` git-ignored 不提交。
 
 ## 插件规范要点
 

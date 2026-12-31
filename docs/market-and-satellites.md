@@ -14,6 +14,21 @@
 | `satellites/dsh-presets` | 社区预设中心：管理惰性库 `$DSH_HOME/agent-presets/<id>/`、启停到 `$DSH_HOME/.agent-presets/<id>/`，并向 `dsh-workshop.panel` 注册 Presets 面板 | `presets/` |
 | `satellites/dsh-community-plugins` | 社区插件索引数据源（`community.json`），派生 `manifest/plugins.json` 与 Format 1 官方插件市场索引 `manifest/plugin-market-index.json`；保留惰性 cordis 行 | `.` |
 
+## 内容贡献与卫星 Skill 路由
+
+四类内容贡献的实现与契约都归各自卫星仓，PR 开在卫星仓而不是本仓；本仓只消费它们发布的 npm 包和 gitlink 固定的市场输入内容。
+
+| 内容类别 | 卫星仓与契约归属 | 卫星仓开发者 Skill / 入口 |
+| --- | --- | --- |
+| 皮肤（`skins/<id>/`） | [dsh-skins](https://github.com/zhu1090093659/dsh-skins)（[AGENTS.md](https://github.com/zhu1090093659/dsh-skins/blob/main/AGENTS.md)、[CONTRIBUTING.md](https://github.com/zhu1090093659/dsh-skins/blob/main/CONTRIBUTING.md)） | [dsh-skin-developer](https://github.com/zhu1090093659/dsh-skins/blob/main/.agents/skills/dsh-skin-developer/SKILL.md)（本地 `satellites/dsh-skins/.agents/skills/dsh-skin-developer/SKILL.md`） |
+| 宠物（`assets/<id>/`） | [dsh-pet](https://github.com/zhu1090093659/dsh-pet)（[AGENTS.md](https://github.com/zhu1090093659/dsh-pet/blob/main/AGENTS.md)、[CONTRIBUTING.md](https://github.com/zhu1090093659/dsh-pet/blob/main/CONTRIBUTING.md)） | [dsh-pet-developer](https://github.com/zhu1090093659/dsh-pet/blob/main/.agents/skills/dsh-pet-developer/SKILL.md)（本地 `satellites/dsh-pet/.agents/skills/dsh-pet-developer/SKILL.md`） |
+| 社区插件索引（`community.json`） | [dsh-community-plugins](https://github.com/zhu1090093659/dsh-community-plugins)（[AGENTS.md](https://github.com/zhu1090093659/dsh-community-plugins/blob/main/AGENTS.md)、[CONTRIBUTING.md](https://github.com/zhu1090093659/dsh-community-plugins/blob/main/CONTRIBUTING.md)） | [dsh-community-plugin-developer](https://github.com/zhu1090093659/dsh-community-plugins/blob/main/.agents/skills/dsh-community-plugin-developer/SKILL.md)（本地 `satellites/dsh-community-plugins/.agents/skills/dsh-community-plugin-developer/SKILL.md`）；本仓侧消费规则见 [plugins.md](plugins.md)「社区插件索引登记」 |
+| 预设（`presets/<id>/`） | [dsh-presets](https://github.com/zhu1090093659/dsh-presets)（[AGENTS.md](https://github.com/zhu1090093659/dsh-presets/blob/main/AGENTS.md)、[CONTRIBUTING.md](https://github.com/zhu1090093659/dsh-presets/blob/main/CONTRIBUTING.md)） | 该仓未设开发者 Skill，直接读 `AGENTS.md`、`CONTRIBUTING.md` 与 `presets/README.md` |
+
+**卫星 Skill 的发现与加载**：依据官方 `@deepseek-ai/dsh-skill-filesystem` 契约，DSH 只扫描项目根 `.agents/skills` 的顶层 `<name>/SKILL.md`，**不会从 dsh-web 根会话自动发现 `satellites/*/.agents/skills/` 下的嵌套 Skill**；上述三个卫星开发者 Skill 还都设置了 `disable-model-invocation: true`，即使在卫星仓被发现，也只在用户命令菜单暴露 `/dsh-skin-developer`、`/dsh-pet-developer`、`/dsh-community-plugin-developer`，不进入模型 `skill` 工具目录。因此：在卫星仓根会话里由用户斜杠调用或 Agent 按 `AGENTS.md` 指引处理；在 dsh-web 根会话里做卫星内容工作时，先 `git submodule update --init satellites/<repo>`，再用 `read` 按上表本地路径读取该 `SKILL.md` 和卫星仓 `AGENTS.md`/`CONTRIBUTING.md`。主仓 `.agents/skills/` 只保留主仓工作流与通用方法，不复制卫星内容契约。
+
+**本仓 `market/dist` 与部署规则**：以本文件、[docs/engineering-invariants.md](engineering-invariants.md) 第 5 节和 [.github/workflows/deploy-market.yml](../.github/workflows/deploy-market.yml) 为准。`market/dist/` git-ignored 不入库，部署车道在 runner 上构建 `market/shell`、拉取 pinned 输入、生成 `market/dist`、跑 `pnpm market:check && pnpm test:scripts` 后部署。执行本仓市场任务时不把 `market/dist` 加入提交，也不要求本地 `market/dist` 与远端线上字节逐字节相同（线上产物由部署车道的 runner 构建）。
+
 ## Submodule 钉版与 gitlink 推送顺序
 
 - 本仓只记录四个 submodule 的 gitlink 提交 SHA，[market-inputs.lock.json](../market-inputs.lock.json) 将每份市场输入映射到对应 submodule 及其内容目录。

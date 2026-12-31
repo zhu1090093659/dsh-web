@@ -19,18 +19,18 @@ DeepSeek Harness Web GUI 插件 monorepo；每个插件是独立的 Cordis bundl
 
 | 任务场景 | 归属文档 | 对应 Skill |
 | --- | --- | --- |
-| 实现 / 维护通用流程 | — | [dsh-web-agent-coding](.agents/skills/dsh-web-agent-coding/SKILL.md) |
+| 实现 / 维护通用流程 | [docs/development.md](docs/development.md) | [dsh-web-agent-coding](.agents/skills/dsh-web-agent-coding/SKILL.md) |
 | 修改 `packages/` 插件包 | [packages/AGENTS.md](packages/AGENTS.md) | — |
 | 新增插件 / 入桶聚合 | [docs/plugins.md](docs/plugins.md) | — |
 | 架构全景 / 槽位 / 数据目录 | [docs/architecture.md](docs/architecture.md) | — |
-| 市场站 / Workshop / 卫星仓 | [docs/market-and-satellites.md](docs/market-and-satellites.md) | [dsh-web-community-plugin-developer](.agents/skills/dsh-web-community-plugin-developer/SKILL.md) |
+| 市场站 / Workshop / 卫星仓 | [docs/market-and-satellites.md](docs/market-and-satellites.md) | — |
 | 日常命令 / 测试纪律 / 多平台测试 / 覆盖率 / PBT | [docs/development.md](docs/development.md) | — |
 | 性能 / 安全 / 并发 / 资源上限 / PBT 工程规范 | [docs/engineering-invariants.md](docs/engineering-invariants.md) | — |
 | Host SDK pin / 运行中服务 / Git 钩子 / 注释细则 | [docs/git-and-runtime-ops.md](docs/git-and-runtime-ops.md) | — |
-| 编写文档 / README 双语三件套 | [docs/AGENTS.md](docs/AGENTS.md)、[docs/i18n.md](docs/i18n.md) | [dsh-web-documentation](.agents/skills/dsh-web-documentation/SKILL.md) |
-| 代码审查 | — | [dsh-web-code-review](.agents/skills/dsh-web-code-review/SKILL.md) |
-| 推送前门禁核查 | [CONTRIBUTING.md](CONTRIBUTING.md) | [dsh-web-pre-push-checks](.agents/skills/dsh-web-pre-push-checks/SKILL.md) |
-| Web GUI 真机 / 浏览器验证 | — | [dsh-web-web-qa](.agents/skills/dsh-web-web-qa/SKILL.md) |
+| 编写文档 / README 双语三件套 | [docs/AGENTS.md](docs/AGENTS.md)、[docs/i18n.md](docs/i18n.md) | — |
+| 代码审查 | [docs/development.md](docs/development.md) | [dsh-web-code-review](.agents/skills/dsh-web-code-review/SKILL.md) |
+| 推送前门禁核查 / 验证交付 | [CONTRIBUTING.md](CONTRIBUTING.md)、[docs/development.md](docs/development.md) | [dsh-web-agent-coding](.agents/skills/dsh-web-agent-coding/SKILL.md) |
+| Web GUI 真机 / 浏览器验证 | [docs/git-and-runtime-ops.md](docs/git-and-runtime-ops.md) | [dsh-web-web-qa](.agents/skills/dsh-web-web-qa/SKILL.md) |
 | 发布 / 版本对齐（需显式授权） | [docs/publish-prep.md](docs/publish-prep.md) | [dsh-web-release](.agents/skills/dsh-web-release/SKILL.md) |
 | CI 改动 | [CI 优化清单](.agents/notes/implemented/process/2026-10-14-ci-parallel-lanes-and-optimization-checklist.md) | — |
 | 匿名安装遥测与徽章 | [docs/telemetry.md](docs/telemetry.md) | — |
@@ -63,7 +63,7 @@ pnpm lint               # Oxlint 语法级检查（--deny-warnings）
 pnpm test               # 全仓单测（先执行 host-sdk:check 与 sync-shared）
 pnpm test:scripts       # scripts/*.test.mjs（含 sync-shared drift、aggregate、worker）
 pnpm test:standards     # 业务测试纪律门禁（BDD / 确定性时间 / 断言质量）
-pnpm docs:check         # README 双语三件套、链接与锚点校验
+pnpm docs:check         # README 三件套、SKILL frontmatter 与链接/锚点校验
 pnpm i18n:check         # zh/en/ru 键集一致 + client 侧无漏网 CJK
 pnpm emoji:check        # 手写源码零 emoji 审计
 pnpm runtime-deps:check # 扫描已构建 lib/ 确认不导入 devDependencies（需先 pnpm build）
@@ -72,7 +72,7 @@ pnpm aggregate:check    # 聚合包 cordis.patch.yml 与依赖一致性
 
 完整命令表（含 `coverage:check`、`sync-shared:check`、`dsh-plugin-new`、`link-profile`、`test:mount`）见 [docs/development.md](docs/development.md)；市场命令（`market:fetch` / `market:build` / `market:check` / `market:verify` / `deploy:market`）见 [docs/market-and-satellites.md](docs/market-and-satellites.md)。
 
-合并前至少运行：`pnpm typecheck && pnpm lint && pnpm test && pnpm test:standards && pnpm docs:check && pnpm i18n:check && pnpm emoji:check`（涉及聚合/市场/依赖时补跑对应 check）。
+合并前至少运行：`pnpm typecheck && pnpm lint && pnpm test && pnpm test:scripts && pnpm test:standards && pnpm docs:check && pnpm i18n:check && pnpm emoji:check`（涉及聚合/市场/依赖或构建产物时补跑 `pnpm build` 与对应 check，diff 专项矩阵见 [docs/development.md](docs/development.md)）。
 
 ## Non-Negotiable Rules
 

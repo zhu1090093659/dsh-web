@@ -21,12 +21,11 @@
 - 唯一规范远程是 `https://github.com/zhu1090093659/dsh-web`（`origin`）；`JAVA-LW/dsh-web-ui` 不是本项目远程，禁止向其推送、开 PR 或修改元数据。
 - 禁止将 `origin` 的 `url` 或 `pushurl` 改指向 fork 或第三方仓库。向贡献者 fork 推送只用一次性命名 remote（`git remote add <name> <fork-url>`）或直接 URL；推送前核对 `git remote -v` 的 fetch 与 push 均指向规范仓库。
 - 首次在新检出开发时安装推送保护钩子：
-  - origin 守卫：`ln -sf ../../scripts/git-pre-push-guard.sh .git/hooks/pre-push`
-  - gitlink 守卫：[scripts/git-pre-push-gitlinks.sh](../scripts/git-pre-push-gitlinks.sh)（与 origin 守卫的串联写法见脚本头部）
+  - 推荐同时安装 origin 守卫与 gitlink 守卫：按 [scripts/git-pre-push-gitlinks.sh](../scripts/git-pre-push-gitlinks.sh) 头部的链式安装块，将两者分别复制为 `.git/hooks/pre-push-origin` 与 `.git/hooks/pre-push-gitlinks`，并用该脚本头部给出的 `.git/hooks/pre-push` 包装脚本串联调用。不要在已串联的 checkout 里单独 `ln -sf` 覆盖 `pre-push`（单装 origin 守卫才用 `ln -sf ../../scripts/git-pre-push-guard.sh .git/hooks/pre-push`）。
 - `dev` 是唯一集成分支。同步远程只执行 `git fetch origin dev`，并将本地 `dev` rebase 或 merge 到 `origin/dev`；禁止以 `main` / `origin/main` 作为本地 `dev` 的同步源或重基目标（`main` 仅通过维护者集成接收已测的 `dev`）。
 - 提交信息使用 Conventional Commits：`type(scope): subject`（`feat`、`fix`、`docs`、`test`、`refactor`、`perf`、`chore`），禁止 emoji。
 - 改动默认直接提交到 `dev`（PR 非强制）；确需开 PR 时 target 必须为 `dev`，并按 [pull_request_template.md](../.github/pull_request_template.md) 填写 scope、变更类型、上游同步、AI 披露、本地测试证据与用户可见证据。
-- 修改 README 必须同步更新三件套并运行 `pnpm docs:write-pair <package-directory>`；变更包清单须同步更新 [publish-prep.md](publish-prep.md) 并运行 `node scripts/aggregate.mjs`。
+- 修改包 README 必须同步更新三件套并运行 `pnpm docs:write-pair <package-directory>`；变更聚合成员或依赖须先改 `aggregate.yml`（外部行同时改 `packages/dsh-web-all/package.json` 精确依赖）再运行 `node scripts/aggregate.mjs` 与 `pnpm aggregate:check`。发布家族集合由 `scripts/lib/family-packages.mjs` 自动发现，无需手抄版本表；版本 bump 走发布流程。
 
 ## 代码注释规范
 

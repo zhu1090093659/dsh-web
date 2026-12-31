@@ -6,9 +6,12 @@
  *   1. README triplets - every package has README.md + README.zh.md + README.i18n.yaml.
  *   2. i18n pairing - recorded git blob hashes match current content; both sides carry
  *      their language switcher; heading/code/table/list signatures mirror each other.
- *   3. Markdown links - relative link targets exist and #anchors name real headings.
+ *   3. Markdown links - relative link targets exist and #anchors name real headings
+ *      (across READMEs, docs/, AGENTS files, CONTRIBUTING and .agents/skills SKILL.md).
  *   4. Heading levels - the first line is H1; no bare H1 sub-sections follow it.
  *   5. No scaffold placeholders in package.json descriptions.
+ *   6. Skill frontmatter - .agents/skills/<name>/SKILL.md has valid YAML fields
+ *      matching the official dsh-skill-filesystem contract and its directory name.
  *
  * Usage:
  *   node scripts/verify-docs.mjs                    # check everything (CI mode)
@@ -143,7 +146,71 @@ function isExternal(url) {
   return url.startsWith('//') || url.startsWith('/') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(url)
 }
 
-export { signature, sigEqual, slugify, isExternal }
+const SKILL_FRONTMATTER_KEYS = new Set([
+  'name', 'description', 'whenToUse', 'metadata', 'disable-model-invocation', 'user-invocable',
+])
+const SKILL_BOOLEAN_RE = /^(?:true|false|yes|no|on|off|[01])$/i
+
+function scalarValue(raw) {
+  const trimmed = raw.trim()
+  if (trimmed.length >= 2) {
+    const first = trimmed[0]
+    if ((first === '"' || first === "'") && trimmed[trimmed.length - 1] === first) return trimmed.slice(1, -1)
+  }
+  return trimmed
+}
+
+function checkSkillMetadata(text, expectedName) {
+  const errors = []
+  const lines = text.replace(/\r\n/g, '\n').split('\n')
+  if (lines[0] !== '---') return ['missing opening YAML frontmatter fence (---)']
+  const end = lines.indexOf('---', 1)
+  if (end === -1) return ['missing closing YAML frontmatter fence (---)']
+  const fields = {}
+  let lastKey = null
+  for (const line of lines.slice(1, end)) {
+    if (!line.trim() || line.trimStart().startsWith('#')) continue
+    if (/^\s+/.test(line)) {
+      if (lastKey !== 'metadata') errors.push('indented frontmatter line outside metadata block: ' + line.trim())
+      continue
+    }
+    const m = line.match(/^([A-Za-z][A-Za-z0-9-]*):\s*(.*)$/)
+    if (!m) { errors.push('malformed frontmatter line: ' + line); lastKey = null; continue }
+    const key = m[1]
+    if (!SKILL_FRONTMATTER_KEYS.has(key)) errors.push('unsupported frontmatter key: ' + key)
+    if (Object.hasOwn(fields, key)) errors.push('duplicate frontmatter key: ' + key)
+    fields[key] = scalarValue(m[2])
+    lastKey = key
+  }
+  if (!fields.name) errors.push('frontmatter name is required and must be non-empty')
+  else if (fields.name !== expectedName) errors.push('frontmatter name `' + fields.name + '` does not match directory `' + expectedName + '`')
+  if (!fields.description) errors.push('frontmatter description is required and must be non-empty')
+  for (const key of ['user-invocable', 'disable-model-invocation']) {
+    if (fields[key] !== undefined && !SKILL_BOOLEAN_RE.test(fields[key])) errors.push(key + ' must be a boolean value')
+  }
+  const bodyLines = []
+  let inFence = false
+  for (const line of lines.slice(end + 1)) {
+    if (line.startsWith('```') || line.startsWith('~~~')) { inFence = !inFence; continue }
+    if (!inFence) bodyLines.push(line)
+  }
+  if (!bodyLines.some((line) => line.startsWith('# '))) errors.push('skill body must contain an H1 heading outside code fences')
+  return errors
+}
+
+function skillBundles() {
+  const base = resolve(root, '.agents/skills')
+  const out = []
+  if (!existsSync(base)) return out
+  for (const entry of readdirSync(base, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    if (!entry.isDirectory()) continue
+    const file = resolve(base, entry.name, 'SKILL.md')
+    if (existsSync(file)) out.push({ name: entry.name, file, rel: '.agents/skills/' + entry.name + '/SKILL.md' })
+  }
+  return out
+}
+
+export { signature, sigEqual, slugify, isExternal, checkSkillMetadata }
 if (import.meta.main) {
   /* ---------- 1 + 2 + 4. README triplets, pairing, heading levels ---------- */
   const pkgDirs = packageDirs()
@@ -199,6 +266,12 @@ if (import.meta.main) {
   for (const p of pairs) docFiles.push(relative(root, p.en), relative(root, p.zh))
   for (const name of readdirSync(resolve(root, 'docs'))) {
     if (name.endsWith('.md')) docFiles.push('docs/' + name)
+  }
+  const skills = skillBundles()
+  if (skills.length === 0) fail('.agents/skills: no top-level SKILL.md bundles discovered')
+  for (const s of skills) {
+    docFiles.push(s.rel)
+    for (const msg of checkSkillMetadata(readTextCached(s.file), s.name)) fail(s.rel + ': ' + msg)
   }
   for (const relPath of docFiles) {
     const file = resolve(root, relPath)

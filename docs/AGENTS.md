@@ -1,7 +1,7 @@
 # AGENTS.md — 文档标准
 
 本文件定义 dsh-web 的文档结构、写作规则与 i18n 配对契约。
-pnpm docs:check（scripts/verify-docs.mjs）强制执行本文件的可机械检查部分。
+pnpm docs:check（scripts/verify-docs.mjs）强制执行本文件的可机械检查部分，并校验 .agents/skills/ 下 SKILL.md 的 frontmatter 契约与相对链接/锚点。
 
 ## 文档分层：一个事实只有一个家
 
@@ -16,6 +16,7 @@ pnpm docs:check（scripts/verify-docs.mjs）强制执行本文件的可机械检
 | docs/ 长期文档 | 跨包流程与约定：architecture.md（架构总览）、plugins.md（新插件入桶）、market-and-satellites.md（市场站与卫星仓）、git-and-runtime-ops.md（SDK pin / 服务保护 / Git 守卫 / 注释细则）、engineering-invariants.md（性能 / 安全 / 并发 / 资源上限 / PBT 工程规范）、i18n.md（双语契约）、development.md（开发与测试流程）、telemetry.md（匿名遥测）、publish-prep.md（发布准备）、multi-agent-resources.md（多代理资源纪律） | 一次性任务记录（-> docs/archive/） |
 | docs/release-notes/ | 每版冻结的发布说明（vX.Y.Z.md，中文默认 + English 折叠双语，发布管线直接采用，v0.2.6 起） | 未发布的草稿、其他时间戳快照 |
 | docs/archive/ | 任务交接、验证快照、一次性记录（冻结历史） | 当前行为描述 |
+| .agents/skills/<name>/SKILL.md | 任务触发条件、授权边界、操作顺序与指向归属文档的入口 | 复述 docs/脚本/workflow 参数、手抄门禁/字段/包清单、变更故事 |
 
 - **包 README 必含结构**：功能（What it does / 能力）、安装（Install / 安装）、配置（Config / 配置）、已知限制（Known limitations / 已知限制）。涉及安全的包必须有「安全模型 / Security model」一节。
 - **docs/ 只放长期文档**：任务交接、一次性验证记录一律进 docs/archive/，长期文档目录不出现时间戳快照。
@@ -43,6 +44,7 @@ README 中的宿主版本、包数量、聚合成员、市场条目数与功能�
 - **一个物理段落一行**：编辑器软换行，便于 diff 与自动检查。
 - **链接必须真实**：相对链接的目标文件必须存在，锚点（#）必须指向真实标题；pnpm docs:check 强制执行。
 - **不做装饰性表达**：不用 emoji（全仓禁止），强调用加粗而非通篇大写。
+- **Skill 只写工作流与归属入口**：frontmatter 只使用官方 `name`（与目录同名）、`description`、`whenToUse`、`metadata`、`disable-model-invocation`、`user-invocable`；需要模型自动加载的 Skill 不得设 `disable-model-invocation: true`。具体命令、字段枚举、包清单与流水线步骤链接到归属文档、脚本或 workflow，Skill 内相对 Markdown 链接必须有效（子模块文件在 CI 默认不初始化，引用子模块用 GitHub URL 或行内代码路径，不用相对 Markdown 链接）。
 - **包描述与 README 一致**：package.json 的 description 与 README 首段描述同一能力，不残留脚手架占位（如「<edit me>」）。
 
 ## i18n 配对契约

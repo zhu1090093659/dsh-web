@@ -1,7 +1,7 @@
 import { createHmac, randomBytes } from 'node:crypto'
 import { createSocket } from 'node:dgram'
 import { autoOptions, publicV4, mappedV4, Pieces } from '../src/host/auto-direct.ts'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createBond } from '../src/host/bond.ts'
 import { BondTiming } from '../src/host/bond-timing.ts'
 import { startDirectQUIC } from '../src/host/direct-quic.ts'
@@ -189,26 +189,30 @@ describe('hot transport lanes', () => {
     try {
       // When the direct path is authenticated and carries a business packet that gets no receipt
       bond.receive(frame(clientMac, 'p', 1))
-      await new Promise(resolve => setTimeout(resolve, 20))
       const ping = directSends.map(packet => /^W1\.p\.(\d+)\./.exec(packet)?.[1]).find(value => value !== undefined)
-      expect(ping).toBeDefined()
+      if (ping === undefined) throw new Error('the direct lane did not emit an initial probe')
+      expect(Number(ping)).toBeGreaterThan(0)
       receiveDirect?.(frame(clientMac, 'r', Number(ping)))
-      await new Promise(resolve => setTimeout(resolve, 20))
+      const sentAt = performance.now()
       expect(bond.send('{sealed}')).toBe(true)
-      await new Promise(resolve => setTimeout(resolve, 20))
       expect(directSends.some(packet => packet.startsWith('W1.d.'))).toBe(true)
       // Then the same sealed packet is retried over primary and gets a fresh acknowledgement window
-      const deadline = Date.now() + 2_000
-      while (!primarySends.some(packet => packet.startsWith('W1.d.')) && Date.now() < deadline) {
-        await new Promise(resolve => setTimeout(resolve, 20))
-      }
-      const retried = primarySends.find(packet => packet.startsWith('W1.d.'))
-      expect(retried).toBeDefined()
-      const sequence = Number(/^W1\.d\.(\d+)\./.exec(String(retried))?.[1])
-      await new Promise(resolve => setTimeout(resolve, 300))
+      await vi.waitFor(() => {
+        expect(primarySends.some(packet => packet.startsWith('W1.d.'))).toBe(true)
+      }, { timeout: 2_000, interval: 20 })
+      const retried = primarySends.find(packet => packet.startsWith('W1.d.')) ?? ''
+      expect(retried).toMatch(/^W1\.d\./)
+      const retriedAt = performance.now()
+      const sequence = Number(/^W1\.d\.(\d+)\./.exec(retried)?.[1])
+      expect(sequence).toBeGreaterThan(0)
+      await vi.waitFor(() => {
+        expect(performance.now()).toBeGreaterThan(sentAt + 550)
+      }, { timeout: 2_000, interval: 20 })
       expect(failed).toBe(false)
       bond.receive(frame(clientMac, 'a', sequence))
-      await new Promise(resolve => setTimeout(resolve, 50))
+      await vi.waitFor(() => {
+        expect(performance.now()).toBeGreaterThan(retriedAt + 550)
+      }, { timeout: 2_000, interval: 20 })
       expect(failed).toBe(false)
     } finally { bond.stop() }
   })

@@ -48,16 +48,14 @@
   `ready_for_review`；
 - 命中后调用 `pulls.requestReviewers` 请求审查，并调用
   `issues.addAssignees` 把 `assignees` 中的用户设为 PR 负责人；
-- `opened` 时另发布一条分类路由说明评论（负责人与审查者）；
-- 无命中时不设置负责人、不请求审查者，只记录日志。
+- `opened` 且命中 `routes` 时另发布一条分类路由说明评论（负责人与审查者）；未命中走 `defaultRoute` 的分支不发该说明评论；
+- 无命中 `routes` 时走 `defaultRoute` 兜底：请求配置的 reviewers、分配配置的 assignees（均过滤 PR 作者本人），然后结束处理。
 
 ## 合并门禁
 
-`dev` 与 `main` 分支保护：必需状态检查为 `CI checks` / `plugin-mount` /
-`Validate PR contribution evidence` / `guard-agent-notes`（GitHub Actions，strict 关闭）；
-**必需人工审批为 0** —— 检查全绿后，具有 write 权限的协作者（如 Aa728848）
-即可自行合并 PR（含自己提交的 PR），无需等待维护者审批；维护者仍可随时
-追加审查。
+`dev` 与 `main` 由 GitHub ruleset `integration-branch-policy` 保护（`gh api repos/zhu1090093659/dsh-web/rulesets` 读取实时值）：必需状态检查为 `CI checks` / `plugin-mount` /
+`Validate PR contribution evidence` / `guard-agent-notes`（`strict_required_status_checks_policy: false`）；ruleset 的 `pull_request` 规则要求 `required_approving_review_count: 1`，并禁止非快进推送与分支删除。
+ruleset 直推/合并豁免只授予 `bypass_actors` 中的具名 User 账号（当前为 `zhu1090093659` 和 `Aa728848`，`bypass_mode: always`），**不是全体 write 协作者豁免**。非豁免账号的 PR 必须满足 1 个批准 + 4 个必需检查全绿后才能合入；豁免账号可按规则集绕过合并限制（含自行合并自己的 PR）。维护者可随时追加审查；修改 ruleset 时同步更新本节与 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 维护者速查
 

@@ -365,6 +365,8 @@ curl -s http://127.0.0.1:3080/remote-bridge/pair/token
 
 手机用设备身份完成 AEAD 确认后重新连接，同时声明 `transport.p2p.v1` 和 `transport.routes.v1` 时，能从 `hello.r.transport` 取得签名的 TCP 地址目录。原连接可刷新目录，无需重复 `hello`。只有 Bearer 或只有配对码的连接不下发目录。`$DSH_HOME/remote-bridge/transport.pk8` 是跨重启保留的宿主签名身份，需妥善保密；若身份变更，请先核实宿主再重新配对。
 
+开启 `autoTunnel` 且隧道实际运行时，每个公网 HTTPS 入口也会作为 WAN WSS 候选写入该签名目录。快速隧道模式会在上限内启动多个独立的 `cloudflared` 进程（`DSH_REMOTE_TUNNEL_COPIES`，默认 2，范围 1–3），各取得自己的有效 Cloudflare 主机名，只发布正在运行的入口。停止、启动失败或 URL 替换后，目录以新一代次撤回旧地址。命名隧道仍只有一个进程。手工写进 `DSH_REMOTE_DIRECT_ORIGINS` 的 `trycloudflare.com` 地址仍会被忽略，官方中转域名也不会经由该字段放行。这是宿主自有的入口路径，不是点对点路径，也不是订阅中继公告：客户端仍须验证宿主签名与设备 AEAD，现有竞速按真实握手测量，并且只在业务回执后采用存活入口。Cloudflare 和公网隧道观测方仍能看到传输元数据；连接仍使用与证书匹配的主机名作为 SNI，不固定裸边缘 IP，轮换的是另一个有效主机名，而不是伪装成别的 SNI。
+
 可设置 `DSH_REMOTE_DIRECT_ORIGINS`，以逗号分隔直连 WSS 地址（域名、IPv4 或带方括号的 IPv6，不带路径、凭据或查询串）。最多考虑 16 项，包含自动映射。请配置证书，仅将 `/ios/v1` 转给桥接服务。这些地址只作为候选，并不保证网络可达。
 
 如需 NAT-PMP 租约，仅在自己管理的网络开启 `transportNat: true`。将 `DSH_REMOTE_NAT_GATEWAY` 设为私网 IPv4 路由器，将 `DSH_REMOTE_NAT_HOST` 设为唯一 A 记录与网关公网地址一致的域名，`DSH_REMOTE_NAT_CERT_FILE` / `DSH_REMOTE_NAT_KEY_FILE` 分别设为仓外 TLS 证书链和私钥的绝对路径。这会额外开放独立的 WSS 监听，**不映射** DSH 网页端口。只接收 `/ios/v1`，强制设备或配对码 AEAD，在租期过半时续约，失败撤回地址公告。系统防火墙也须允许该监听。运营商级 NAT、网关不支持、DNS 不一致或证书缺失时，已配置的中继仍然可用。这不是 UDP 打洞。

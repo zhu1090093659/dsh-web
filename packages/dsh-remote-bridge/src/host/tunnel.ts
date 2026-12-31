@@ -4,7 +4,7 @@ import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { createInterface } from 'node:readline'
 import { bin, build_options, ConnectionHandler, install, TryCloudflareHandler, type OutputHandler, type Tunnel } from 'cloudflared'
-import { createTunnelChildGuard, type TunnelChildGuard, type TunnelChildProcess } from './tunnel-orphan.ts'
+import { createTunnelChildGuard, tunnelChildRecordFile, type TunnelChildGuard, type TunnelChildProcess } from './tunnel-orphan.ts'
 
 export type TunnelPhase = 'stopped' | 'starting' | 'running' | 'failed'
 
@@ -599,3 +599,62 @@ export class TunnelManager {
     }
   }
 }
+export const DEFAULT_TUNNEL_COPIES = 2
+export const MAX_TUNNEL_COPIES = 3
+
+export function tunnelCopies(value: string | undefined): number {
+  const parsed = value === undefined ? Number.NaN : Number.parseInt(value, 10)
+  return Number.isFinite(parsed) ? Math.min(MAX_TUNNEL_COPIES, Math.max(1, parsed)) : DEFAULT_TUNNEL_COPIES
+}
+
+// A pool is used only for quick tunnels. Named tunnels remain a single process because
+// their public hostname and token are one administrative identity.
+export class TunnelPool {
+  readonly managers: TunnelManager[]
+
+  constructor(copies: number = DEFAULT_TUNNEL_COPIES, options: TunnelManagerOptions = {}) {
+    const count = Math.min(MAX_TUNNEL_COPIES, Math.max(1, Math.trunc(copies)))
+    this.managers = Array.from({ length: count }, (_, index) => {
+      const managerOptions = { ...options }
+      if (options.orphan === undefined && index > 0) {
+        // A sibling must never overwrite or reap another quick-tunnel child record.
+        managerOptions.orphan = createTunnelChildGuard({ file: tunnelChildRecordFile() + '.' + String(index) })
+      }
+      return new TunnelManager(managerOptions)
+    })
+  }
+
+  get info(): TunnelInfo { return this.managers[0]!.info }
+
+  get origins(): string[] {
+    return [...new Set(this.managers
+      .map(manager => manager.info)
+      .filter(info => info.phase === 'running' && info.url !== undefined)
+      .map(info => info.url!))]
+  }
+
+  start(target: TunnelTarget | string): void {
+    const resolved: TunnelTarget = typeof target === 'string' ? { kind: 'quick', targetUrl: target } : target
+    if (resolved.kind === 'quick') {
+      for (const manager of this.managers) manager.start(resolved)
+      return
+    }
+    for (const manager of this.managers.slice(1)) manager.stop()
+    this.managers[0]!.start(resolved)
+  }
+
+  stop(): void { for (const manager of this.managers) manager.stop() }
+
+  dispose(): void { for (const manager of this.managers) manager.dispose() }
+
+  onUrl(listener: (url: string) => void): () => void {
+    const stops = this.managers.map(manager => manager.onUrl(listener))
+    return () => { for (const stop of stops) stop() }
+  }
+
+  onPhase(listener: (info: TunnelInfo) => void): () => void {
+    const stops = this.managers.map(manager => manager.onPhase(() => listener(this.info)))
+    return () => { for (const stop of stops) stop() }
+  }
+}
+

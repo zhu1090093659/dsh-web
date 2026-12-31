@@ -105,7 +105,7 @@ import {
   relaySecondaryOf,
   type RelaySecondaryHalf,
 } from './host/relay-secondary.ts'
-import { TunnelManager, type TunnelPhase } from './host/tunnel.ts'
+import { TunnelPool, tunnelCopies, type TunnelPhase } from './host/tunnel.ts'
 import { tunnelPlanOf, type TunnelPlan } from './host/tunnel-plan.ts'
 import { hasQueryToken, isWebSocketUpgrade, presentedTokenOf, readSecWebSocketKey, refuseUpgrade, serveUpgrade } from './host/websocket.ts'
 
@@ -1316,7 +1316,7 @@ function applyImpl(ctx: Context, config?: unknown): void {
 
 
   const liveIngress: {
-    tunnel?: TunnelManager
+    tunnel?: TunnelPool
     pair?: RelayConnectorPair
     registered?: () => string | undefined
 
@@ -1342,6 +1342,7 @@ function applyImpl(ctx: Context, config?: unknown): void {
       const mapped = mappedRoute?.origin()
       return mapped === undefined ? configuredDirect : mapped + ',' + configuredDirect
     },
+    tunnelOrigins: () => liveIngress.tunnel?.origins ?? [],
     log,
   })
   const hub = new BridgeHub({
@@ -1481,7 +1482,7 @@ function applyImpl(ctx: Context, config?: unknown): void {
       void roster.load().then(() => secondary?.claim()).catch(() => undefined)
       liveIngress.pair = relayPair
     }
-    const tunnel = new TunnelManager()
+    const tunnel = new TunnelPool(tunnelCopies(process.env.DSH_REMOTE_TUNNEL_COPIES))
     const ingress = new IngressSync()
 
     const namedConnector = createNamedRelayConnector()

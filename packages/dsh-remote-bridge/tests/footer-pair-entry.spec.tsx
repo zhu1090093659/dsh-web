@@ -69,16 +69,16 @@ describe('sidebar footer pairing entry', () => {
     expect(document.querySelector('[data-dsh-part="panel"]')).toBeNull()
   })
 
-  it('operator seats the wide trigger on the trailing edge with round corners and no footerActions selector', () => {
-    // Given the stylesheet that positions the footer trigger
+  it('operator keeps the trigger circular and seats it inside the seat container on the account row', () => {
+    // Given the stylesheet that positions the footer trigger and its seat container
     const base = ruleBody('.trigger')
-    const wide = ruleBody(".trigger[data-wide='wide']")
+    const seat = ruleBody('.seat')
+    const wideSeat = ruleBody(".seat[data-wide='wide']")
     // When the seat rules and stylesheet are inspected
-    // Then the trigger stays circular under superellipse curvature, wide pushes trailing, and no :has() hack remains
+    // Then the trigger stays circular under superellipse curvature and the seat hugs the trailing edge
     expect(base).toContain('border-radius: 50%')
     expect(base).toContain('corner-shape: round')
-    expect(wide).toContain('order: 1')
-    expect(wide).toContain('margin-inline-start: auto')
-    expect(css).not.toContain("[class*='footerActions']:has")
+    expect(seat).toContain('flex: none')
+    expect(wideSeat).toContain('margin-inline-start: auto')
   })
 })

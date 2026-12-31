@@ -30,7 +30,7 @@
 - **订阅而非轮询。** `session.snapshot` 打开宿主的 follow 流并保持它，基线与其后的每一条增量都走同一条 socket。
 - **审批直达客户端，重连的手机还能拿回仍悬着的那些。** 需要授权的工具以 `approval.request` 事件到达，客户端用 `approval.resolve` 作答；无人应答的请求按拒绝处理，而声明了 `approvals.v1` 的连接会在握手之后再次收到所有未结算的审批。
 - **配对。** 一次性 bootstrap token 加 P-256 挑战应答产出可吊销的设备令牌；未配对连接只能触达三个方法。
-- **一个配对面板，两处入口。** 同一插件行声明 `dsh.client` 浏览器半区：侧栏底部账户行右端放置圆形配对图标按钮（宽栏下与账户登录入口同一行，账户按钮宽度收窄为内容宽度；窄栏折叠或该行缺失时回落到底栏动作行右侧），官方「设置 → 远程连接」页同时提供专属配对卡（`settings.remoteConnection.extensions`，`id: 'remote-bridge-ios'`，`order: 20`）；点击侧栏图标或卡片上带文字标签的「配对手机」按钮，都会打开同一个弹窗，展示 30 秒有效的一次性配对二维码与「重新取码」动作。
+- **一个配对面板，两处入口。** 同一插件行声明 `dsh.client` 浏览器半区：侧栏底部账户行右端放置圆形配对图标按钮（宽栏下与账户登录入口同一行，账户按钮占剩余弹性宽度、仅文字超出时才省略号截断；窄栏折叠或该行缺失时回落到底栏纵向区域顶部、动作行上方），官方「设置 → 远程连接」页同时提供专属配对卡（`settings.remoteConnection.extensions`，`id: 'remote-bridge-ios'`，`order: 20`）；点击侧栏图标或卡片上带文字标签的「配对手机」按钮，都会打开同一个弹窗，展示 30 秒有效的一次性配对二维码与「重新取码」动作。
 - **跨公网中继的端到端帧级 AEAD。** 协议搭在实例发布的 origin 上，而不可信公网接入（隧道与中继桥接连接器）在任何协议 v1 内层帧被接受之前，必须先完成 P-256 ECDH 与 HKDF 派生密钥的 AES-GCM 握手。
 
 ## 传输
@@ -383,7 +383,7 @@ curl -s http://127.0.0.1:3080/remote-bridge/pair/token
 
 ## Web GUI 配对面板
 
-浏览器半区存在的理由，是让从不开终端的操作者也有一条发起配对的路径。侧栏配对入口直接注册到官方 `sidebar.footer.action` 槽位（`id: 'remote-bridge'`、`order: 30`），渲染 `PairEntry` 圆形图标按钮（保留 `data-dsh-plugin="remote-bridge"`、`data-dsh-part="entry"`），直接接收侧栏传入的 `{ wide }`，不再依赖 DOM 观察器或哈希类名选择器；悬停提示与无障碍名称均为「配对手机」。官方「设置 → 远程连接」扩展槽位 `settings.remoteConnection.extensions`（`id: 'remote-bridge-ios'`，`order: 20`）渲染带「配对手机」文字标签的 `RemoteConnectionExtension` 配对卡。两处各自维护独立的开关与取码状态，共用 `usePairPanel` 与同一张官方 `Modal` 面板组件，这张无头卡片由本包填充。它渲染的每个控件都是库里已有的 primitive——弹窗、三个动作与它们的字形——因此遮罩、卡片、焦点圈定、Esc、焦点归还，以及每个 hover/focus/disabled 状态都是官方壳自己的行为，而不是本包的一份复制品。它由同一插件行承载：产物是 `exports["./client"]`，`dsh.client` 声明必须先就位的 client 模块。
+浏览器半区存在的理由，是让从不开终端的操作者也有一条发起配对的路径。侧栏配对入口不占用 `sidebar.footer.action` 槽位，而是由 `pair-entry-seat.tsx` 挂载自有 React 根容器（`data-dsh-remote-bridge-seat`、`css.seat`）到侧栏账户行（`settingsArea` 内的 `triggerRow`）末尾，渲染 `PairEntry` 圆形图标按钮（保留 `data-dsh-plugin="remote-bridge"`、`data-dsh-part="entry"`）：宽栏下 36px 容器（`flex: none`）以 `margin-inline-start: auto` 落在行右端，同行启动按钮由宿主自身的 flex 收缩与文字省略号规则分配剩余宽度，不挤压也不挤出二维码；窄栏折叠（`data-collapsed="true"` 或 `triggerRow` 带 `railRow` 类）或该行缺失时，容器移到 `footArea` 纵向堆叠顶部、`footerActions` 上方并沿用窄栏样式，复用共享 `body-mutations` 失效订阅随壳层变化重挂，全程不搬运官方 React 节点，插件停用时容器卸载并移除；悬停提示与无障碍名称均为「配对手机」。官方「设置 → 远程连接」扩展槽位 `settings.remoteConnection.extensions`（`id: 'remote-bridge-ios'`，`order: 20`）渲染带「配对手机」文字标签的 `RemoteConnectionExtension` 配对卡。两处各自维护独立的开关与取码状态，共用 `usePairPanel` 与同一张官方 `Modal` 面板组件，这张无头卡片由本包填充。它渲染的每个控件都是库里已有的 primitive——弹窗、三个动作与它们的字形——因此遮罩、卡片、焦点圈定、Esc、焦点归还，以及每个 hover/focus/disabled 状态都是官方壳自己的行为，而不是本包的一份复制品。它由同一插件行承载：产物是 `exports["./client"]`，`dsh.client` 声明必须先就位的 client 模块。
 
 面板只做一件事——把活着的那个一次性配对码摆到操作者面前，且只有这一个阅读顺序：
 

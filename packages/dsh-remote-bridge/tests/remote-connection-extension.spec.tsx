@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import { apply } from '../src/client/index.ts'
 import { en, type RemoteBridgeKey } from '../src/client/locales.ts'
-import { PairEntry } from '../src/client/PairEntry.tsx'
 import { RemoteConnectionExtension } from '../src/client/RemoteConnectionExtension.tsx'
 
 afterEach(() => {
@@ -20,8 +19,9 @@ const t: ComponentProps<typeof RemoteConnectionExtension>['t'] = (key, params) =
 }
 
 describe('official settings.remoteConnection.extensions integration', () => {
-  it('operator registers sidebar.footer.action and settings.remoteConnection.extensions without DOM injection', () => {
-    // Given a client context exposing slots and locale
+  it('operator mounts the pairing seat on the account launcher row alongside settings.remoteConnection.extensions', () => {
+    // Given a sidebar shell with an account launcher row and a client context exposing slots, locale and effects
+    document.body.innerHTML = '<div class="h_footArea"><div class="h_footerActions"></div><div class="h_settingsArea"><div class="s_triggerRow"><div data-slot="settings.launcher" style="display: contents"><div class="a_root"><button data-collapsed="false">已登录 DeepSeek</button></div></div></div></div></div>'
     const registrations: Array<{ name: string; id?: string; order?: number; component: unknown }> = []
     const cleanups: Array<() => void> = []
     const ctx = {
@@ -43,16 +43,20 @@ describe('official settings.remoteConnection.extensions integration', () => {
     // When the remote-bridge client plugin applies
     act(() => { apply(ctx) })
     const injectedSeat = document.querySelector('[data-dsh-remote-bridge-seat]')
+    const seatInTriggerRow = document.querySelector('.s_triggerRow')?.contains(injectedSeat) ?? false
+    const entryButtonMounted = document.querySelector('[data-dsh-plugin="remote-bridge"][data-dsh-part="entry"]') !== null
     act(() => { for (const run of cleanups.splice(0)) run() })
 
-    // Then both official slots are registered and no legacy DOM seat is mounted
+    // Then the settings extension slot is registered, the triggerRow owns the seat during apply, and no sidebar.footer.action entry exists
     const ext = registrations.find(entry => entry.name === 'settings.remoteConnection.extensions')
     const footer = registrations.find(entry => entry.name === 'sidebar.footer.action')
     expect(ext?.id).toBe('remote-bridge-ios')
     expect(ext?.component).toBe(RemoteConnectionExtension)
-    expect(footer?.id).toBe('remote-bridge')
-    expect(footer?.component).toBe(PairEntry)
-    expect(injectedSeat).toBeNull()
+    expect(footer).toBeUndefined()
+    expect(injectedSeat?.getAttribute('data-wide')).toBe('wide')
+    expect(seatInTriggerRow).toBe(true)
+    expect(entryButtonMounted).toBe(true)
+    expect(document.querySelector('[data-dsh-remote-bridge-seat]')).toBeNull()
   })
 
   it('user opening the Remote Connection extension card requests a pairing code and opens the QR modal', async () => {

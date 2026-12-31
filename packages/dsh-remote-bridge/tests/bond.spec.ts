@@ -3,10 +3,52 @@ import { createSocket } from 'node:dgram'
 import { autoOptions, publicV4, mappedV4, Pieces } from '../src/host/auto-direct.ts'
 import { describe, expect, it } from 'vitest'
 import { createBond } from '../src/host/bond.ts'
+import { BondTiming } from '../src/host/bond-timing.ts'
 import { startDirectQUIC } from '../src/host/direct-quic.ts'
 import { configuredEdges, type Lane } from '../src/host/bond-paths.ts'
 
 describe('hot transport lanes', () => {
+  it('user keeps a verified UDP path through a late probe and isolated jitter', () => {
+    // Given a receipt cannot open an unverified path
+    const timing = new BondTiming(true)
+    expect(timing.receipt(1, 2)).toBe(false)
+    timing.sentProbe(1, 100)
+    timing.sentProbe(2, 500)
+    // When a valid first reply is overtaken by another probe, then a small business frame is acknowledged
+    expect(timing.pong(1, 600)).toBe(true)
+    expect(timing.pong(1, 620)).toBe(false)
+    expect(timing.repairAfter).toBe(1500)
+    expect(timing.receipt(650, 750)).toBe(true)
+    // Then the fresh receipt renews liveness, smooths RTT and supersedes old probe replies
+    expect(timing.pong(2, 760)).toBe(false)
+    expect(timing.last).toBe(750)
+    expect(timing.rtt).toBe(450)
+    expect(timing.probeDue(8749)).toBe(false)
+    expect(timing.probeDue(8750)).toBe(true)
+  })
+
+  it('user only demotes UDP after three unanswered probes have had time to arrive', () => {
+    // Given a healthy UDP lane and an independent reliable lane
+    const udp = new BondTiming(true), reliable = new BondTiming(false)
+    udp.sentProbe(1, 80); reliable.sentProbe(9, 80)
+    expect(udp.pong(1, 100)).toBe(true)
+    expect(reliable.pong(9, 100)).toBe(true)
+    // When a burst delays replies beyond the first two probe intervals
+    for (const at of [8100, 9100, 10100]) {
+      expect(udp.probeDue(at)).toBe(true)
+      udp.sentProbe(at, at)
+    }
+    // Then the last timeout demotes only UDP, and only a fresh response restores it
+    expect(udp.suspect(11099)).toBe(false)
+    expect(udp.suspect(11100)).toBe(true)
+    expect(reliable.suspect(11100)).toBe(false)
+    expect(udp.pong(8100, 11101)).toBe(false)
+    expect(udp.pong(10100, 11102)).toBe(true)
+    expect(udp.suspect(11103)).toBe(false)
+    expect(udp.repairAfter).toBeGreaterThan(250)
+    expect(udp.repairAfter).toBeLessThanOrEqual(1500)
+  })
+
   it('operator can disable discovery or restrict it to local networks without opening a public socket', async () => {
     // Given no manual listeners or regions
     const primary: Lane = { kind: 'primary', send: () => true, stop() {} }

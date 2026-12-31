@@ -1,8 +1,9 @@
 
 import { existsSync } from 'node:fs'
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { bin, install, Tunnel } from 'cloudflared'
+import { createInterface } from 'node:readline'
+import { bin, build_options, ConnectionHandler, install, TryCloudflareHandler, type OutputHandler, type Tunnel } from 'cloudflared'
 import { createTunnelChildGuard, type TunnelChildGuard, type TunnelChildProcess } from './tunnel-orphan.ts'
 
 export type TunnelPhase = 'stopped' | 'starting' | 'running' | 'failed'
@@ -107,11 +108,12 @@ export interface TunnelManagerOptions {
 }
 
 const BINARY_PROBE_TIMEOUT_MS = 10_000
+type Launch = (executable: string, args: string[], options: SpawnOptions) => ChildProcess
 
 // Validate execution, not existence, because the staged payload can contain a wrong-architecture binary.
-export function binaryRuns(executable: string): Promise<boolean> {
+export function binaryRuns(executable: string, launch: Launch = spawn): Promise<boolean> {
   return new Promise((resolvePromise) => {
-    const child = spawn(executable, ['--version'], { stdio: 'ignore' })
+    const child = launch(executable, ['--version'], { stdio: 'ignore', windowsHide: true })
     const timer = setTimeout(() => {
       child.kill('SIGKILL')
       resolvePromise(false)
@@ -225,24 +227,50 @@ export function withTunnelTokenEnv<T>(token: string, spawnTunnel: () => T): T {
 }
 
 
-function spawnNamedTunnel(token: string): NamedTunnelProcess {
-  return withTunnelTokenEnv(token, () => new Tunnel(namedTunnelArgs()))
+// cloudflared's Tunnel constructor spawns immediately and has no spawn options. Only
+// supply its public output handlers with the addHandler/emit surface they consume.
+function spawnTunnel(args: string[], launch: Launch): TunnelHandle & NamedTunnelProcess {
+  const child = launch(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+  const events = new EventEmitter()
+  const handlers: OutputHandler[] = []
+  const output = {
+    addHandler(handler: OutputHandler) { handlers.push(handler) },
+    emit: events.emit.bind(events),
+  } as Tunnel
+  new TryCloudflareHandler(output)
+  new ConnectionHandler(output)
+  let stopped = false
+  const onError = (error: Error): void => { if (!stopped) events.emit('error', error) }
+  for (const stream of [child.stdout, child.stderr]) {
+    if (stream === null) continue
+    if (process.env.VERBOSE) stream.pipe(stream === child.stdout ? process.stdout : process.stderr)
+    createInterface({ input: stream }).on('error', onError).on('line', line => {
+      if (stopped) return
+      try {
+        for (const handler of handlers) handler(line, output)
+      } catch (error) {
+        onError(error instanceof Error ? error : new Error(String(error)))
+      }
+    })
+  }
+  child.on('error', onError)
+  child.on('exit', (code, signal) => { if (!stopped) events.emit('exit', code, signal) })
+  return Object.assign(events, {
+    process: child,
+    stop() {
+      stopped = true
+      return child.kill('SIGINT')
+    },
+  })
 }
 
-
-function defaultFactory(target: TunnelTarget): TunnelHandle {
-  // Disable self-update to preserve the pinned lifecycle, and force HTTP/2 because QUIC can remain half-open on fake-IP proxies and hostile networks.
-
-
-
-
-
-
-
+export function createTunnelHandle(target: TunnelTarget, launch: Launch = spawn): TunnelHandle {
   if (target.kind === 'quick') {
-    return Tunnel.quick(target.targetUrl, quickTunnelFlags(target.originHostHeader))
+    const flags = build_options(quickTunnelFlags(target.originHostHeader))
+    return spawnTunnel(['tunnel', '--url', target.targetUrl, ...flags], launch)
   }
-  return namedTunnelHandle(spawnNamedTunnel(target.token), target.publicUrl)
+  const inner = withTunnelTokenEnv(target.token, () => spawnTunnel(namedTunnelArgs(), launch))
+  return namedTunnelHandle(inner, target.publicUrl)
 }
 
 
@@ -289,7 +317,7 @@ export class TunnelManager {
 
 
   constructor(options: TunnelManagerOptions = {}) {
-    this.factory = options.factory ?? defaultFactory
+    this.factory = options.factory ?? createTunnelHandle
     this.ensureBinary = options.ensureBinary ?? defaultEnsureBinary
     this.urlTimeoutMs = options.urlTimeoutMs ?? 30_000
     this.restartBaseMs = options.restartBaseMs ?? 5_000

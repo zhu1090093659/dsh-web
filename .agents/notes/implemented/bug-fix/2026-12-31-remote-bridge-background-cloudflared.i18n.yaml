@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-31-remote-bridge-background-cloudflared.md: d40a50c4bade43d421fd16aca441afacea03616c
+2026-12-31-remote-bridge-background-cloudflared.zh.md: 2b375b800dd73f0b97ffe6ee4367be090f984de3

@@ -12,7 +12,7 @@ const windowSize = 256
 
 // One AEAD session, one writer. Only the already sealed packet can move, never a re-issued RPC.
 export function createBond(edges: Edge[], primary: Lane, deliver: (text: string) => void, fail: () => void,
-  standby = false, quic?: DesktopQUIC, auto?: AutoOptions) {
+  standby = false, quic?: DesktopQUIC, auto?: AutoOptions, waitingTimeoutMs = 12_000) {
   const key = randomBytes(32)
   const lanes = new Map<Lane, Status>()
   const waiting = new Map<number, Pending>()
@@ -106,7 +106,16 @@ export function createBond(edges: Edge[], primary: Lane, deliver: (text: string)
     if (!best('') && now >= graceUntil) { fail(); return }
     let localRepairs = 4
     for (const entry of waiting.values()) {
-      if (now - entry.first > 12000) { fail(); return }
+      if (now - entry.first > waitingTimeoutMs) {
+        // A direct copy that failed to return cannot tear down a live primary session. Only
+        // the already sealed W1 packet moves; the RPC is never re-issued or re-sealed.
+        const fallback = lanes.get(primary)
+        if (entry.lane === primary || fallback === undefined || !primary.send(entry.packet)) { fail(); return }
+        const previous = lanes.get(entry.lane)
+        if (previous !== undefined) previous.avoid = now + 10_000
+        entry.lane = primary; entry.at = now; entry.first = now; entry.repaired = true
+        continue
+      }
       const s = lanes.get(entry.lane)
       if (s && now - entry.at < s.timing.repairAfter) continue
       if (s && !entry.repaired && entry.lane.kind === 'udp' && entry.packet.length <= 1024 && localRepairs > 0 &&
@@ -116,7 +125,7 @@ export function createBond(edges: Edge[], primary: Lane, deliver: (text: string)
       const other = best(entry.packet, entry.lane) ?? (now - entry.at >= 1200 ? best(entry.packet) : undefined)
       if (!other) continue
       if (s && other !== entry.lane) s.avoid = now + 10000
-      if (other.send(entry.packet)) { entry.lane = other; entry.at = now; entry.repaired = true }
+      if (other.send(entry.packet)) { if (other !== entry.lane) entry.first = now; entry.lane = other; entry.at = now; entry.repaired = true }
     }
   }, 100)
   tick.unref()

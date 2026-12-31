@@ -168,6 +168,51 @@ describe('hot transport lanes', () => {
     expect(stopped).toBe(1)
   })
 
+  it('user keeps the primary session when a direct packet cannot be acknowledged in time', async () => {
+    // Given a primary writer and a direct lane whose next business packet is lost
+    const primarySends: string[] = []
+    const directSends: string[] = []
+    let failed = false
+    const primary: Lane = { kind: 'primary', stop() {}, send: packet => { primarySends.push(packet); return true } }
+    const directLane: Lane = { kind: 'udp', stop() {}, send: packet => { directSends.push(packet); return true } }
+    const slot = randomBytes(32).toString('base64url')
+    let receiveDirect: ((packet: string) => void) | undefined
+    const direct = { started: Promise.resolve(true), ready: () => true, stop() {},
+      register: (hooks: { up: (lane: Lane) => void; receive: (lane: Lane, packet: string) => void }) => {
+        hooks.up(directLane); receiveDirect = packet => hooks.receive(directLane, packet)
+        return { offer: { origin: 'https://direct.example.org', slot }, stop() {} }
+      } }
+    const bond = createBond([], primary, () => {}, () => { failed = true }, false, direct, undefined, 500)
+    const key = Buffer.from(bond.offer.key, 'base64url')
+    const clientMac = (kind: string, n: number, data = '') => createHmac('sha256', key).update(`C.${kind}.${n}.${data}`).digest('base64url')
+    const frame = (direction: (kind: string, n: number, data?: string) => string, kind: string, n: number, data = '') => `W1.${kind}.${n}.${direction(kind, n, data)}.${data}`
+    try {
+      // When the direct path is authenticated and carries a business packet that gets no receipt
+      bond.receive(frame(clientMac, 'p', 1))
+      await new Promise(resolve => setTimeout(resolve, 20))
+      const ping = directSends.map(packet => /^W1\.p\.(\d+)\./.exec(packet)?.[1]).find(value => value !== undefined)
+      expect(ping).toBeDefined()
+      receiveDirect?.(frame(clientMac, 'r', Number(ping)))
+      await new Promise(resolve => setTimeout(resolve, 20))
+      expect(bond.send('{sealed}')).toBe(true)
+      await new Promise(resolve => setTimeout(resolve, 20))
+      expect(directSends.some(packet => packet.startsWith('W1.d.'))).toBe(true)
+      // Then the same sealed packet is retried over primary and gets a fresh acknowledgement window
+      const deadline = Date.now() + 2_000
+      while (!primarySends.some(packet => packet.startsWith('W1.d.')) && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 20))
+      }
+      const retried = primarySends.find(packet => packet.startsWith('W1.d.'))
+      expect(retried).toBeDefined()
+      const sequence = Number(/^W1\.d\.(\d+)\./.exec(String(retried))?.[1])
+      await new Promise(resolve => setTimeout(resolve, 300))
+      expect(failed).toBe(false)
+      bond.receive(frame(clientMac, 'a', sequence))
+      await new Promise(resolve => setTimeout(resolve, 50))
+      expect(failed).toBe(false)
+    } finally { bond.stop() }
+  })
+
   it('operator permits only distinct HTTPS regions and publicly routable matchers', () => {
     // Given a credential specific to one region, never a phone secret
     const edge = { origin: 'https://region.example.org', match: '203.0.113.2:3478', secret: randomBytes(32).toString('base64url') }

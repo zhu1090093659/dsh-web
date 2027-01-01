@@ -82,6 +82,7 @@ export interface InventoryView {
   readonly rows: readonly ArchiveSessionRow[]
   readonly workspaces: readonly WorkspaceView[]
   readonly archivedSessionIds: readonly string[]
+  readonly canDeleteSessions?: boolean
   readonly auto: AutoStateView
 }
 

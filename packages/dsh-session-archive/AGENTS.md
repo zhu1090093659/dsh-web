@@ -4,7 +4,9 @@
 
 ## 删除语义（本包的核心契约）
 
-- 物理删除管线顺序固定：归档集合 → 工作区 `sessionIds` → 存储 → 投影缓存 → 归档台账。
+- 物理删除管线优先探测宿主原生删除能力（DSH `0.4.1-alpha.2+` 的 `workspaceRegistry.deleteSession` + boolean `canDeleteSessions`）：
+  `canDeleteSessions === false` 时在任何变更前整批返回 `missing-seam` 拒绝且绝不回退自行 `rm`；可用时仍先经 `planDelete` 保护运行中/当前/attached 家族，再按顶层根 id 调 `workspaceRegistry.deleteSession(rootId, { precondition })`（`precondition` 仅复核不在存活集合且非当前会话，绝不检查 `this.busy`），支持官方 `.segments/sessions.sqlite` 会话安全删除并在完成后清理投影缓存与归档台账。
+- 旧宿主缺原生 seam 时回退预留删除（`sessionPersistence.capabilities` + `reserveDeletion`）与更老路径，顺序固定：归档集合 → 工作区 `sessionIds` → 存储 → 投影缓存 → 归档台账。
   预留路径的存储按成员归属分流：`isSessionRdb` 指纹匹配库中 `hasRdbSession` 命中的 `t_sessions` 行用 `deleteRdbSession` 删除并用
   `hasRdbSession` 复核消失（不调预留）；`dirIndex` 目录用 `reservation.delete()` 删除并核验 `existsSync(dir) === false`（不调 `removeSessionDir`）；
   无目录且无 rdb 行但带 `no-data` issue 的纯残留只清理归档集合/工作区/投影缓存/台账，不做存储删除也不预留。

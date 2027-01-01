@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import {
   IconRefreshOutlineRegular,
   StateDot,
@@ -8,6 +8,12 @@ import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { BrowserActionFeedback, BrowserActionTrace, BrowserPanelState } from '../core/protocol.ts'
 import { BROWSER_VIEW_API_VERSION } from '../core/protocol.ts'
 import type { BrowserViewLiveTitleStore } from './live-title.ts'
+import {
+  safeTabOccurrence,
+  supportsOccurrenceLifecycle,
+  type BrowserViewCloseGuard,
+  type SidebarRightLifecycleFace,
+} from './close-guard.ts'
 import {
   ACTION_FEEDBACK_TTL_MS,
   pointerTravelStart,
@@ -27,14 +33,57 @@ import css from './panel.module.css'
 
 export type BrowserViewSocketFactory = (handlers: BrowserViewSocketHandlers) => BrowserViewSocket
 
+export interface BrowserViewTabInfoLike {
+  readonly tab: { readonly id: string }
+}
+
 export interface BrowserViewPanelFace {
   readonly sessionId?: string
   readonly liveTitle?: BrowserViewLiveTitleStore
+  readonly closeGuard?: BrowserViewCloseGuard
+  readonly sidebarRight?: SidebarRightLifecycleFace
 }
 
 export type BrowserViewPanelProps = PropsLocale<'browser-view'> & Partial<BrowserViewPanelFace> & {
+  readonly useTabInfo?: () => BrowserViewTabInfoLike
   readonly socketFactory?: BrowserViewSocketFactory
   readonly location?: { readonly protocol: string; readonly host: string }
+}
+
+function BrowserViewLifecycleBridge({
+  useTabInfo,
+  sidebarRight,
+  closeGuard,
+  sessionId,
+  active,
+  dirty,
+  onTabId,
+}: {
+  readonly useTabInfo: () => BrowserViewTabInfoLike
+  readonly sidebarRight?: SidebarRightLifecycleFace
+  readonly closeGuard?: BrowserViewCloseGuard
+  readonly sessionId?: string
+  readonly active: boolean
+  readonly dirty: boolean
+  readonly onTabId: (tabId: string) => void
+}) {
+  const tabId = useTabInfo().tab.id
+  useEffect(() => { onTabId(tabId) }, [tabId, onTabId])
+  useEffect(() => {
+    if (!sessionId || !closeGuard) return
+    if (!supportsOccurrenceLifecycle(sidebarRight, sessionId, tabId)) return
+    closeGuard.setActive(sessionId, tabId, active)
+    return () => { closeGuard.clear(sessionId, tabId) }
+  }, [sidebarRight, closeGuard, sessionId, tabId, active])
+  useEffect(() => {
+    if (!active || !sessionId || !supportsOccurrenceLifecycle(sidebarRight, sessionId, tabId)) return
+    return safeTabOccurrence(sidebarRight, sessionId, tabId)?.retain?.()
+  }, [sidebarRight, sessionId, tabId, active])
+  useEffect(() => {
+    if (!dirty || !sessionId || !supportsOccurrenceLifecycle(sidebarRight, sessionId, tabId)) return
+    return safeTabOccurrence(sidebarRight, sessionId, tabId)?.markDirty?.()
+  }, [sidebarRight, sessionId, tabId, dirty])
+  return null
 }
 
 const TRACE_LIMIT = 5
@@ -73,7 +122,8 @@ function cx(...names: ReadonlyArray<string | false | null | undefined>): string 
   return names.filter((name): name is string => typeof name === 'string' && name.length > 0).join(' ')
 }
 
-export function BrowserViewPanel({ t, sessionId, liveTitle, socketFactory, location }: BrowserViewPanelProps) {
+export function BrowserViewPanel({ t, sessionId, liveTitle, closeGuard, sidebarRight, useTabInfo, socketFactory, location }: BrowserViewPanelProps) {
+  const [tabId, setTabId] = useState<string>('')
   const [state, setState] = useState<BrowserPanelState>(EMPTY_STATE)
   const [frame, setFrame] = useState<BrowserViewFrame | null>(null)
   const [traces, setTraces] = useState<ReadonlyArray<BrowserActionTrace>>([])
@@ -164,6 +214,12 @@ export function BrowserViewPanel({ t, sessionId, liveTitle, socketFactory, locat
   }, [factory])
 
   const activeTab = state.tabs.find((tab) => tab.id === state.activeTabId) ?? null
+  const monitoringActive = status === 'open' && state.running && state.tabs.length > 0
+  const monitoringDirty = monitoringActive && (activeTab?.loading === true || state.tabs.some(tab => tab.origin === 'created'))
+  const askingClose = useSyncExternalStore(
+    (listener) => closeGuard?.subscribe(listener) ?? (() => {}),
+    () => (closeGuard !== undefined && sessionId !== undefined && tabId !== '' ? closeGuard.isAsking(sessionId, tabId) : false),
+  )
   const loading = activeTab?.loading === true || status !== 'open'
   const hostError = state.message !== undefined && state.message.length > 0
     ? { code: '', message: state.message }
@@ -201,6 +257,44 @@ export function BrowserViewPanel({ t, sessionId, liveTitle, socketFactory, locat
 
   return (
     <div className={css.root} data-dsh-plugin={BROWSER_VIEW_PLUGIN} data-dsh-part={BROWSER_VIEW_PARTS.panel}>
+      {useTabInfo !== undefined && (
+        <BrowserViewLifecycleBridge
+          useTabInfo={useTabInfo}
+          sidebarRight={sidebarRight}
+          closeGuard={closeGuard}
+          sessionId={sessionId}
+          active={monitoringActive}
+          dirty={monitoringDirty}
+          onTabId={setTabId}
+        />
+      )}
+      {askingClose && sessionId !== undefined && tabId !== '' && (
+        <div className={css.closeConfirm} role="alertdialog" aria-label={t('panel.closeConfirm.title')}>
+          <div className={css.closeConfirmText}>
+            <strong>{t('panel.closeConfirm.title')}</strong>
+            <span>{t('panel.closeConfirm.body')}</span>
+          </div>
+          <div className={css.closeConfirmActions}>
+            <button
+              type="button"
+              className={css.closeConfirmButton}
+              onClick={() => { closeGuard?.dismiss(sessionId, tabId) }}
+            >
+              {t('panel.closeConfirm.cancel')}
+            </button>
+            <button
+              type="button"
+              className={css.closeConfirmDanger}
+              onClick={() => {
+                closeGuard?.confirmClose(sessionId, tabId)
+                sidebarRight?.closeIn?.(sessionId, tabId)
+              }}
+            >
+              {t('panel.closeConfirm.confirm')}
+            </button>
+          </div>
+        </div>
+      )}
       <div className={css.toolbar} data-dsh-part={BROWSER_VIEW_PARTS.toolbar}>
         <div className={css.addressBox} data-dsh-part={BROWSER_VIEW_PARTS.address}>
           <input

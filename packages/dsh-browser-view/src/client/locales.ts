@@ -47,6 +47,13 @@ export const zh = {
   'settings.notExposed': '此部署未提供该插件设置。',
   'settings.readOnly': '只读',
   'settings.saveFailed': '保存失败',
+  'panel.closeConfirm.title': '关闭实时浏览器视图？',
+  'panel.closeConfirm.body': '关闭标签页会断开实时画面监控，不会关闭后台浏览器页面。',
+  'panel.closeConfirm.confirm': '关闭视图',
+  'panel.closeConfirm.cancel': '保留',
+  'tool.screenshot.title': '页面截图',
+  'tool.screenshot.capturing': '正在截取页面',
+  'tool.screenshot.meta': '{width}x{height} 像素 · {bytes} 字节',
 }
 
 export type BrowserViewKey = keyof typeof zh
@@ -100,4 +107,11 @@ export const en: Record<BrowserViewKey, string> = {
   'settings.notExposed': 'This deployment does not expose the plugin settings.',
   'settings.readOnly': 'Read-only',
   'settings.saveFailed': 'Save failed',
+  'panel.closeConfirm.title': 'Close live browser view?',
+  'panel.closeConfirm.body': 'Closing this tab disconnects live preview without closing the background browser page.',
+  'panel.closeConfirm.confirm': 'Close view',
+  'panel.closeConfirm.cancel': 'Keep open',
+  'tool.screenshot.title': 'Page screenshot',
+  'tool.screenshot.capturing': 'Capturing page',
+  'tool.screenshot.meta': '{width}x{height} px · {bytes} bytes',
 }

@@ -107,9 +107,10 @@ describe('browser view plugin wiring', () => {
 
     expect(browserViewInject).not.toContain('sidebarRight')
     expect(browserViewInject).toContain('sidebarRightTabs')
-    expect(shell.awaitedSeats).toEqual(['sidebar.right.pane.tab', 'sidebar.right.pane.tab.title', 'plugins.row.config'])
+    expect(shell.awaitedSeats).toEqual(['sidebar.right.pane.tab', 'tool.call.toolview', 'sidebar.right.pane.tab.title', 'plugins.row.config'])
     expect(shell.registrations.map((registration) => registration.name)).toEqual([
       'sidebar.right.pane.tab',
+      'tool.call.toolview',
       'sidebar.right.pane.tab.title',
       'plugins.row.config',
       'plugins.row.config',

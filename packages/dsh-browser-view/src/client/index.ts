@@ -6,10 +6,12 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { createLiveTitleStore } from './live-title.ts'
+import { createBrowserViewCloseGuard, supportsOccurrenceLifecycle, type SidebarRightLifecycleFace } from './close-guard.ts'
 import { en, zh, type BrowserViewKey } from './locales.ts'
 import { BrowserViewPanel } from './panel.tsx'
-import { BROWSER_VIEW_TAB_ID, browserViewTabDefinition } from './tab-type.ts'
+import { BROWSER_VIEW_TAB_ID, BROWSER_VIEW_TAB_KIND, browserViewTabDefinition } from './tab-type.ts'
 import { BrowserViewTabTitle } from './tab-title.tsx'
+import { registerScreenshotToolview } from './screenshot-toolview-slot.ts'
 import { BROWSER_VIEW_CONFIG_KEYS, BrowserViewConfig } from './config.tsx'
 import { bindBrowserViewSettingsForm, BrowserViewSettingsCard, BrowserViewSettingsCardController } from './BrowserViewSettingsCard.tsx'
 import { installPluginCard } from './plugin-card-seat.ts'
@@ -53,6 +55,33 @@ export function apply(ctx: ClientContext): void {
   }, 'browser-view: tab type')
 
   const liveTitle = createLiveTitleStore()
+  const closeGuard = createBrowserViewCloseGuard()
+  const readSidebarRight = (): SidebarRightLifecycleFace | undefined => {
+    try {
+      return (ctx as unknown as { get?(name: string): unknown }).get?.('sidebarRight') as SidebarRightLifecycleFace | undefined
+    } catch {
+      return undefined
+    }
+  }
+  const sidebarRight = readSidebarRight()
+
+  if (typeof sidebarRight?.registerCloseHandler === 'function') {
+    const registerClose = sidebarRight.registerCloseHandler.bind(sidebarRight)
+    ctx.effect(() => {
+      const unregister = registerClose(BROWSER_VIEW_TAB_KIND, (sessionId, tab) => {
+        if (!supportsOccurrenceLifecycle(sidebarRight, sessionId, tab.id)) return undefined
+        if (!closeGuard.shouldInterceptClose(sessionId, tab.id)) return undefined
+        if (sidebarRight.mounted?.getSnapshot() === sessionId) {
+          sidebarRight.focus?.(tab.id, { reveal: true })
+        }
+        return false
+      })
+      return () => {
+        closeGuard.clearAll()
+        unregister()
+      }
+    }, 'browser-view: close guard')
+  }
 
   ctx.slots.inject('sidebar.right.pane.tab', () => {
     try {
@@ -61,7 +90,7 @@ export function apply(ctx: ClientContext): void {
           name: 'sidebar.right.pane.tab',
           key: BROWSER_VIEW_TAB_ID,
           locale: NS,
-          inject: (sessionId: string) => ({ sessionId, liveTitle }),
+          inject: (sessionId: string) => ({ sessionId, liveTitle, closeGuard, sidebarRight }),
         },
         BrowserViewPanel,
       )
@@ -69,6 +98,8 @@ export function apply(ctx: ClientContext): void {
       return () => {}
     }
   })
+
+  registerScreenshotToolview(ctx, NS)
 
   ctx.slots.inject('sidebar.right.pane.tab.title', () => {
     try {

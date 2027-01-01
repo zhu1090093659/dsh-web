@@ -49,4 +49,11 @@ export const ru: Record<string, string> = {
   'settings.notExposed': 'В этом развёртывании настройки плагина недоступны.',
   'settings.readOnly': 'Только чтение',
   'settings.saveFailed': 'Ошибка сохранения',
+  'panel.closeConfirm.title': 'Закрыть живой вид браузера?',
+  'panel.closeConfirm.body': 'Закрытие вкладки отключит трансляцию экрана, но не закроет фоновую страницу браузера.',
+  'panel.closeConfirm.confirm': 'Закрыть вид',
+  'panel.closeConfirm.cancel': 'Оставить',
+  'tool.screenshot.title': 'Снимок страницы',
+  'tool.screenshot.capturing': 'Создание снимка страницы',
+  'tool.screenshot.meta': '{width}x{height} пикс. · {bytes} байт',
 }

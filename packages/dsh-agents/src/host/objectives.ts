@@ -75,20 +75,27 @@ export function createShellObjectiveRunner(): ObjectiveCommandRunner {
       resolvePromise({ exitCode, timedOut, output })
     }
     const killTree = (): void => {
+      if (settled || graceTimer !== undefined) return
+      clearTimeout(timer)
+      const killShell = (): void => {
+        try { child.kill('SIGKILL') } catch { /* Already exited. */ }
+      }
+      graceTimer = setTimeout(() => { killShell(); finish(null) }, KILL_SETTLE_GRACE_MS)
+      graceTimer.unref?.()
       if (child.pid !== undefined && isPosix) {
         try { process.kill(-child.pid, 'SIGKILL') } catch { /* Process group already gone. */ }
-      }
-      try { child.kill('SIGKILL') } catch { /* Already exited. */ }
-      if (!isPosix && child.pid !== undefined) {
+      } else if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+        // taskkill needs the shell PID alive to discover its descendants.
         try {
-          const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
-          killer.on('error', () => undefined)
-        } catch { /* Best-effort tree kill on Windows. */ }
+          const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+            stdio: 'ignore', windowsHide: true, timeout: KILL_SETTLE_GRACE_MS,
+          })
+          killer.once('error', killShell)
+          killer.once('exit', (code) => { if (code !== 0) killShell() })
+          return
+        } catch { /* Fall back to the shell handle. */ }
       }
-      if (graceTimer === undefined) {
-        graceTimer = setTimeout(() => { finish(null) }, KILL_SETTLE_GRACE_MS)
-        graceTimer.unref?.()
-      }
+      killShell()
     }
     const onAbort = (): void => {
       killTree()
@@ -100,12 +107,12 @@ export function createShellObjectiveRunner(): ObjectiveCommandRunner {
       output = appendTail(output, (output === '' ? '' : '\n') + (error instanceof Error ? error.message : String(error)))
       finish(null)
     })
-    child.on('close', (code) => { finish(code) })
+    child.on('close', (code) => { finish(graceTimer === undefined ? code : null) })
 
     timer = setTimeout(() => {
       timedOut = true
       killTree()
-      finish(null)
+      if (isPosix) finish(null)
     }, timeoutMs)
     timer.unref?.()
 

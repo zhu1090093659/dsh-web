@@ -10,7 +10,6 @@ import { BROWSER_VIEW_API_VERSION } from '../core/protocol.ts'
 import type { BrowserViewLiveTitleStore } from './live-title.ts'
 import {
   safeTabOccurrence,
-  supportsOccurrenceLifecycle,
   type BrowserViewCloseGuard,
   type SidebarRightLifecycleFace,
 } from './close-guard.ts'
@@ -71,17 +70,16 @@ function BrowserViewLifecycleBridge({
   useEffect(() => { onTabId(tabId) }, [tabId, onTabId])
   useEffect(() => {
     if (!sessionId || !closeGuard) return
-    if (!supportsOccurrenceLifecycle(sidebarRight, sessionId, tabId)) return
     closeGuard.setActive(sessionId, tabId, active)
     return () => { closeGuard.clear(sessionId, tabId) }
-  }, [sidebarRight, closeGuard, sessionId, tabId, active])
+  }, [closeGuard, sessionId, tabId, active])
   useEffect(() => {
-    if (!active || !sessionId || !supportsOccurrenceLifecycle(sidebarRight, sessionId, tabId)) return
-    return safeTabOccurrence(sidebarRight, sessionId, tabId)?.retain?.()
+    if (!active || !sessionId) return
+    return safeTabOccurrence(sidebarRight, sessionId, tabId)?.retain()
   }, [sidebarRight, sessionId, tabId, active])
   useEffect(() => {
-    if (!dirty || !sessionId || !supportsOccurrenceLifecycle(sidebarRight, sessionId, tabId)) return
-    return safeTabOccurrence(sidebarRight, sessionId, tabId)?.markDirty?.()
+    if (!dirty || !sessionId) return
+    return safeTabOccurrence(sidebarRight, sessionId, tabId)?.markDirty()
   }, [sidebarRight, sessionId, tabId, dirty])
   return null
 }
@@ -288,7 +286,7 @@ export function BrowserViewPanel({ t, sessionId, liveTitle, closeGuard, sidebarR
               onClick={() => {
                 closeGuard?.confirmClose(sessionId, tabId)
                 try {
-                  sidebarRight?.closeIn?.(sessionId, tabId)
+                  sidebarRight?.closeIn(sessionId, tabId)
                 } finally {
                   closeGuard?.clearBypass(sessionId, tabId)
                 }

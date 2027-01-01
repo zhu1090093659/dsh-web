@@ -8,6 +8,7 @@ import { apply } from '../src/index.ts'
 
 const ROUTES = [
   '/api/plugin-manager/check-updates',
+  '/api/plugin-manager/events',
   '/api/plugin-manager/install',
   '/api/plugin-manager/list',
   '/api/plugin-manager/mode',

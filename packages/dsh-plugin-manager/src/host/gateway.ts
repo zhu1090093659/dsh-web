@@ -529,6 +529,7 @@ interface TolerableExit {
 export class CliGateway {
   private readonly jobs = new Map<string, GatewayJob>()
   private readonly finishedOrder: string[] = []
+  private readonly jobListeners = new Set<(job: GatewayJob) => void>()
   private counter = 0
   // One mutation queue prevents interleaved before/after captures.
   private queue: Promise<void> = Promise.resolve()
@@ -560,6 +561,25 @@ export class CliGateway {
     while (this.finishedOrder.length > MAX_FINISHED_JOBS) {
       const evicted = this.finishedOrder.shift()
       if (evicted !== undefined) this.jobs.delete(evicted)
+    }
+    const job = this.jobs.get(jobId)
+    if (job !== undefined) this.publishJob(job)
+  }
+
+  subscribe(listener: (job: GatewayJob) => void): () => void {
+    this.jobListeners.add(listener)
+    return () => { this.jobListeners.delete(listener) }
+  }
+
+  private publishJob(job: GatewayJob): void {
+    if (this.jobListeners.size === 0) return
+    const snapshot = this.status(job.id)
+    if (snapshot === undefined) return
+    for (const listener of [...this.jobListeners]) {
+      try {
+        listener(snapshot)
+      } catch {
+      }
     }
   }
 
@@ -871,6 +891,7 @@ export class CliGateway {
         if (row === undefined || row.phase === 'error' || entry.kind === 'refused') continue
         job.current = entry.id
         row.phase = 'running'
+        this.publishJob(job)
         const child = entry.kind === 'migrate'
           ? this.newMigrationJob(entry.id, entry.targetId, entry.targetVersion, entry.targetSpec)
           : this.newUpdateJob(entry.id, entry.version)
@@ -885,6 +906,7 @@ export class CliGateway {
           row.phase = 'error'
           row.error = child.error ?? 'plugin-manager: 更新失败'
         }
+        this.publishJob(job)
       }
       job.current = undefined
       job.phase = 'done'

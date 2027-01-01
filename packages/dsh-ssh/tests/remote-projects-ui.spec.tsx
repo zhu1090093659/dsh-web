@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react'
+import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -42,6 +42,8 @@ import {
 import {
   HERO_BRANCH_SLOT_ID,
   HERO_DEVICE_SLOT_ID,
+  HeroRemoteFrameScope,
+  MAIN_HERO_CONTENT_SELECTOR,
   registerRemoteProjectsSurfaces,
   SESSION_HEADER_DEVICE_SLOT_ID,
   SIDEBAR_DEVICE_SLOT_ID,
@@ -378,6 +380,7 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
           'sidebar.session.action': { kind: 'hoc', scope: 'root' },
           'conversation.hero.options': { kind: 'list', scope: 'session' },
           'conversation.hero.workspace': { kind: 'single', scope: 'root' },
+          'conversation.hero.frame': { kind: 'hoc', scope: 'root' },
           'conversation.hero.agentPreset': { kind: 'single', scope: 'root' },
           'conversation.input.model': { kind: 'single', scope: 'root' },
           'conversation.input.permission': { kind: 'single', scope: 'root' },
@@ -421,6 +424,7 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
     expect(heroEntries).toHaveLength(2)
     expect(heroEntries.map(entry => entry.options.id)).toEqual([HERO_BRANCH_SLOT_ID, HERO_DEVICE_SLOT_ID])
     expect(mainEntries.some(e => e.options.key === SSH_REMOTE_SESSION_PANEL_ID)).toBe(true)
+    expect(core.entries('conversation.hero.frame')).toHaveLength(1)
     expect(core.entries('conversation.session.header.actions').map(entry => entry.options.id)).toEqual([SESSION_HEADER_DEVICE_SLOT_ID])
     expect(core.entries('conversation.hero.workspace')).toHaveLength(1)
     expect(core.entries('conversation.hero.agentPreset')).toHaveLength(1)
@@ -468,6 +472,101 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
     expect(core.entries('main')).toHaveLength(0)
     expect(core.entries('conversation.session.header.actions')).toHaveLength(0)
     expect(core.entries('conversation.hero.workspace')).toHaveLength(1)
+    expect(core.entries('conversation.hero.frame')).toHaveLength(0)
+  })
+
+  it('operator shadowHeroSlot ignores embedded heroes for its DOM gate and renders remote model seat only inside main hero scope', async () => {
+    // Given an embedded hero in the document but no main hero, and heroDevice set to remote
+    const core = new SlotCore()
+    core.register(
+      {
+        name: 'root',
+        children: {
+          'sidebar.session.action': { kind: 'hoc', scope: 'root' },
+          'conversation.hero.options': { kind: 'list', scope: 'session' },
+          'conversation.hero.workspace': { kind: 'single', scope: 'root' },
+          'conversation.hero.frame': { kind: 'hoc', scope: 'root' },
+          'conversation.hero.agentPreset': { kind: 'single', scope: 'session-maybe' },
+          'conversation.input.model': { kind: 'single', scope: 'session' },
+          'conversation.input.permission': { kind: 'single', scope: 'session' },
+          'conversation.session.header.actions': { kind: 'list', scope: 'session' },
+          main: { kind: 'keyed', scope: 'root' },
+        },
+      } as never,
+      (() => null) as never,
+    )
+    for (const name of [
+      'conversation.hero.workspace',
+      'conversation.hero.agentPreset',
+      'conversation.input.model',
+      'conversation.input.permission',
+    ]) {
+      core.register({ name } as never, (() => null) as never)
+    }
+    const embedded = document.createElement('div')
+    embedded.setAttribute('data-conversation-content', '')
+    embedded.setAttribute('data-conversation-variant', 'embedded')
+    embedded.setAttribute('data-content-phase', 'hero')
+    document.body.appendChild(embedded)
+    const ctx = {
+      slots: {
+        inject: (_key: string, cb: () => () => void) => cb(),
+        register: (opts: Record<string, unknown>, comp: unknown) => core.register(opts as never, comp as never),
+      },
+    } as unknown as ClientContext
+    const api = new FakeRemoteProjectsApi()
+    const ctrl = createController(api)
+    await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
+    act(() => { ctrl.selectHeroDevice('macbook') })
+    expect(document.querySelector(MAIN_HERO_CONTENT_SELECTOR)).toBeNull()
+
+    const dispose = registerRemoteProjectsSurfaces(ctx, ctrl, api as unknown as SshApi, {})
+    try {
+      await act(async () => { await Promise.resolve(); await Promise.resolve() })
+
+      // Then the embedded hero alone does not trigger model/permission/preset shadows or the hero marker
+      expect(embedded.hasAttribute('data-dsh-ssh-remote-hero')).toBe(false)
+      expect(core.entries('conversation.input.model')).toHaveLength(1)
+      expect(core.entries('conversation.input.permission')).toHaveLength(1)
+      expect(core.entries('conversation.hero.agentPreset')).toHaveLength(1)
+
+      // And when a main hero mounts later, the shadows attach while the embedded hero stays unmarked
+      const mainHero = document.createElement('div')
+      mainHero.setAttribute('data-conversation-content', '')
+      mainHero.setAttribute('data-conversation-variant', 'main')
+      mainHero.setAttribute('data-content-phase', 'hero')
+      document.body.appendChild(mainHero)
+      try {
+        await act(async () => { await Promise.resolve(); await Promise.resolve() })
+        expect(core.entries('conversation.input.model')).toHaveLength(2)
+        expect(embedded.hasAttribute('data-dsh-ssh-remote-hero')).toBe(false)
+        expect(mainHero.hasAttribute('data-dsh-ssh-remote-hero')).toBe(true)
+
+        // And the shadowed component itself renders the remote model chip only under main-hero frame scope
+        const entry = core.entries('conversation.input.model')[0]!
+        const ModelComponent = entry.component as (props: Record<string, unknown>) => unknown
+        const mountSeat = async (heroScope: boolean): Promise<HTMLElement> => {
+          const host = document.createElement('div')
+          document.body.appendChild(host)
+          const root = createRoot(host)
+          roots.push(root)
+          const inner = createElement(ModelComponent as never, { controller: ctrl } as never)
+          await act(async () => {
+            root.render(createElement(HeroRemoteFrameScope, { hero: heroScope }, inner) as never)
+          })
+          return host
+        }
+        const mainSeat = await mountSeat(true)
+        const embeddedSeat = await mountSeat(false)
+        expect(mainSeat.querySelectorAll('[data-ssh-hero-model]')).toHaveLength(1)
+        expect(embeddedSeat.querySelectorAll('[data-ssh-hero-model]')).toHaveLength(0)
+      } finally {
+        mainHero.remove()
+      }
+    } finally {
+      dispose()
+    }
+    embedded.remove()
   })
 
   it('operator opening the sidebar device dropdown switches scope, pins a remote device, and hides cleanly in collapsed rail mode', async () => {
@@ -1050,15 +1149,41 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
     const input = document.createElement('div')
     input.setAttribute('data-composer-input', '')
     input.setAttribute('contenteditable', 'true')
+    card.setAttribute('data-composer-session', 'local-draft-hero')
     input.textContent = 'ship it'
-    let lexicalCleared = false
-    ;(input as HTMLElement & { __lexicalEditor?: unknown }).__lexicalEditor = {
-      update(fn: () => void, options?: { discrete?: boolean }) {
-        expect(options?.discrete).toBe(true)
-        fn()
+    let setDraftCalls: string[] = []
+    let removedAttachmentIds: string[] = []
+    const draftAttachmentIds: string[] = ['draft-img-1']
+    const inputFacade = {
+      setDraft(text: string) {
+        setDraftCalls.push(text)
+        input.textContent = text
       },
-      _pendingEditorState: {
-        _nodes: new Map([['root', { clear: () => { lexicalCleared = true; input.textContent = '' } }]]),
+      removeAttachment(id: string) {
+        removedAttachmentIds.push(id)
+        return true
+      },
+      state: { getSnapshot: () => ({ attachmentIds: draftAttachmentIds }) },
+    }
+    const scopeFace = { sessionId: 'local-draft-hero' }
+    const scopedIds: string[] = []
+    const heroInputCtx = {
+      get: (name: string): unknown => {
+        if (name === 'sessions') {
+          return {
+            scope: (id: string) => {
+              scopedIds.push(id)
+              return id === 'local-draft-hero' ? scopeFace : undefined
+            },
+          }
+        }
+        if (name === 'conversation') {
+          return { input: { for: (scope: unknown) => {
+            expect(scope).toBe(scopeFace)
+            return inputFacade
+          } } }
+        }
+        return undefined
       },
     }
     const send = document.createElement('button')
@@ -1067,7 +1192,7 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
     card.append(input, send)
     content.append(card)
     document.body.append(content)
-    const unmount = mountHeroRemoteSubmit(ctrl)
+    const unmount = mountHeroRemoteSubmit(ctrl, heroInputCtx)
 
     // When pressing Enter in the hero composer
     await act(async () => {
@@ -1080,8 +1205,11 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
     expect(ctrl.getSnapshot().activeSession?.projectPath).toBe('/Users/zcl/code/app')
     expect(ctrl.getSnapshot().activeSession?.streamingTurn?.prompt).toBe('ship it')
     expect(selectedPanels).toContain(SSH_REMOTE_SESSION_PANEL_ID)
-    expect(lexicalCleared).toBe(true)
+    expect(setDraftCalls).toEqual([''])
+    expect(removedAttachmentIds).toEqual(['draft-img-1'])
+    expect(scopedIds).toEqual(['local-draft-hero'])
     expect(input.textContent).toBe('')
+    expect('__lexicalEditor' in input).toBe(false)
 
     // When the operator types another prompt and clicks the primary send button
     input.textContent = 'second prompt'
@@ -1090,9 +1218,48 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
     // Then the remote session receives that prompt too and the local composer clears again
     expect(ctrl.getSnapshot().activeSession?.streamingTurn?.prompt).toBe('second prompt')
     expect(input.textContent).toBe('')
+    expect(setDraftCalls).toEqual(['', ''])
 
     unmount()
     content.remove()
+  })
+
+  it('operator hero remote submit without an input facade clears via DOM editing without Lexical private fields', async () => {
+    // Given a hero draft whose input element carries no Lexical editor private property
+    const api = new FakeRemoteProjectsApi()
+    const ctrl = createController(api)
+    await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
+    act(() => {
+      ctrl.selectHeroDevice('macbook')
+      ctrl.selectHeroWorkspace({ alias: 'macbook', projectPath: '/Users/zcl/code/app', projectTitle: 'mac-app' })
+    })
+    const content = document.createElement('div')
+    content.setAttribute('data-conversation-content', '')
+    content.setAttribute('data-content-phase', 'hero')
+    const card = document.createElement('div')
+    card.setAttribute('data-composer-card', '')
+    const input = document.createElement('div')
+    input.setAttribute('data-composer-input', '')
+    input.textContent = 'plain fallback draft'
+    card.appendChild(input)
+    content.appendChild(card)
+    document.body.appendChild(content)
+    const unmount = mountHeroRemoteSubmit(ctrl)
+    try {
+      // When Enter submits to the remote project
+      await act(async () => {
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+        await Promise.resolve()
+      })
+
+      // Then the draft clears via the DOM fallback without any Lexical private field access
+      expect(ctrl.getSnapshot().activeSession?.streamingTurn?.prompt).toBe('plain fallback draft')
+      expect(input.textContent).toBe('')
+      expect('__lexicalEditor' in input).toBe(false)
+    } finally {
+      unmount()
+      content.remove()
+    }
   })
 
   it('operator selecting a remote hero device sees that device projects in the workspace picker and can open or add one', async () => {
@@ -1329,7 +1496,7 @@ it('operator leaving a remote session or filtering devices updates local region 
     const scrollport = document.createElement('div')
     scrollport.setAttribute('data-sidebar-scrollport', '')
     const localRegion = document.createElement('div')
-    localRegion.className = 'mock_regionArea'
+    localRegion.setAttribute('data-slot', 'sidebar.workspaces')
     scrollport.appendChild(localRegion)
     document.body.appendChild(scrollport)
 
@@ -1385,6 +1552,56 @@ it('operator leaving a remote session or filtering devices updates local region 
 
     await act(async () => { unmountSidebar() })
   })
+
+it('operator sidebar seating uses stable tree hooks and detaches when search results replace the official tree', async () => {
+  // Given an official sidebar scrollport whose list area holds the session tree at HoverCardGroup depth
+  const api = new FakeRemoteProjectsApi()
+  const ctrl = createController(api)
+  const scrollport = document.createElement('div')
+  scrollport.setAttribute('data-sidebar-scrollport', '')
+  const region = document.createElement('div')
+  region.setAttribute('data-slot', 'sidebar.workspaces')
+  const listArea = document.createElement('div')
+  listArea.setAttribute('data-sidebar-list-area', '')
+  const treeBody = document.createElement('div')
+  const tree = document.createElement('div')
+  tree.setAttribute('role', 'tree')
+  treeBody.appendChild(tree)
+  listArea.appendChild(treeBody)
+  region.appendChild(listArea)
+  scrollport.appendChild(region)
+  document.body.appendChild(scrollport)
+  let unmount: () => void = () => undefined
+  const hostAttr = SIDEBAR_REMOTE_PROJECTS_HOST_ATTR
+  try {
+    await act(async () => { unmount = mountSidebarRemoteProjects(ctrl, api as unknown as SshApi) })
+    await act(async () => { await ctrl.loadDevices({ syncStale: false }) })
+    await act(async () => { ctrl.selectDevice('macbook'); await Promise.resolve() })
+
+    expect(tree.querySelectorAll('[' + hostAttr + ']')).toHaveLength(1)
+    const localChild = document.createElement('div')
+    tree.appendChild(localChild)
+    await act(async () => { await Promise.resolve() })
+    expect(localChild.style.display).toBe('none')
+
+    // When search results replace the session tree (nested one wrapper level deeper inside listArea)
+    treeBody.removeChild(tree)
+    const searchList = document.createElement('div')
+    const searchTree = document.createElement('div')
+    searchTree.setAttribute('role', 'tree')
+    searchList.appendChild(searchTree)
+    treeBody.appendChild(searchList)
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+
+    // Then remote seating detaches instead of mounting into search results, and filter hiding is restored
+    expect(searchTree.querySelector('[' + hostAttr + ']')).toBeNull()
+    expect(document.querySelector('[' + hostAttr + ']')).toBeNull()
+    expect(localChild.style.display).toBe('')
+  } finally {
+    unmount()
+    scrollport.remove()
+  }
+})
 
   it('operator completing a first remote turn sees no empty flash, single snapshot read, and preserved hasMoreBefore after manual refresh', async () => {
     // Given a draft remote session whose first turn completes via WS and an API tracking readRemoteSession calls

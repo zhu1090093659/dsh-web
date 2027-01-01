@@ -4,7 +4,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-remote-connection/client'
 import { writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { mountPairEntrySeat } from './pair-entry-seat.tsx'
+import { registerPairEntrySeat } from './pair-entry-seat.tsx'
 import { RemoteConnectionExtension } from './RemoteConnectionExtension.tsx'
 import { readPairToken } from './pair-token.ts'
 import { registerPresentToolview } from './toolview-slot.ts'
@@ -31,14 +31,7 @@ export function apply(ctx: ClientContext): void {
     }
   }, 'remote-bridge: dictionaries')
 
-  ctx.effect(() => mountPairEntrySeat({
-    read: readPairToken,
-    copy: writeClipboard,
-    locale: {
-      bind: (ns: string) => ctx.locale.bind(ns),
-      subscribe: (listener: () => void) => ctx.locale.subscribe(listener),
-    },
-  }), 'remote-bridge: footer pair seat')
+  registerPairEntrySeat(ctx, { read: readPairToken, copy: writeClipboard })
 
   ctx.slots.inject('settings.remoteConnection.extensions', () => {
     try {

@@ -1,4 +1,4 @@
 # Bilingual-pair consistency record: the git blob hash of each side as of the
 # last confirmed-consistent state. Both languages carry equal authority.
-2026-12-19-remote-session-native-mirror.md: ea3b3c80cf5a86177eb42581f4ca1919c4f11e5c
-2026-12-19-remote-session-native-mirror.zh.md: effab8d4d168a73aa966f4f7ca62deed01f2e033
+2026-12-19-remote-session-native-mirror.md: d94b9ee469f9d48e76debdc1a94669d8d9989aab
+2026-12-19-remote-session-native-mirror.zh.md: d4431d94f77d769b260dd52997f96ae72abb6cf7

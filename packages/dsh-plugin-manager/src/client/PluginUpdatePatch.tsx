@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { InstallProgressItem, PluginUpdateItem, PluginUpdateResult } from '../core/protocol.ts'
+import type { PluginUpdateItem, PluginUpdateResult } from '../core/protocol.ts'
 import type { IgnoredPluginUpdate } from '../core/updates.ts'
 import { loadIgnoredUpdates, saveIgnoredUpdates } from './ignored-updates.ts'
 import css from './plugin-manager.module.css'
@@ -45,7 +45,6 @@ export interface PluginUpdatePatchInjected {
   checkUpdates: () => Promise<PluginUpdateItem[]>
   // A landed update that needs a restart is still a successful update.
   update: (id: string) => Promise<PluginUpdateResult>
-  status: () => Promise<InstallProgressItem>
 }
 
 export type PluginUpdatePatchProps =

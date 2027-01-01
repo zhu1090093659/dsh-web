@@ -37,7 +37,7 @@ export interface SettingsExtensionOwnerProps {
   close: () => void
 }
 
-export const inject = ['slots', 'locale', 'connection', 'configForms', 'remote']
+export const inject = ['slots', 'locale', 'configForms', 'remote', 'remote:settings']
 
 export function apply(ctx: ClientContext): void {
   reportDailyHeartbeat([{ name: '@linxin666/dsh-client-ui-web-ui-settings' }])

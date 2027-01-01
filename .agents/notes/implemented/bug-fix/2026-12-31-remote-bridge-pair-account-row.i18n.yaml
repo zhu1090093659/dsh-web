@@ -1,4 +1,4 @@
 # Bilingual-pair consistency record: the git blob hash of each side as of the
 # last confirmed-consistent state. Both languages carry equal authority.
-2026-12-31-remote-bridge-pair-account-row.md: 75f159e04ebd00711677e13a6535250c9bf9cd93
-2026-12-31-remote-bridge-pair-account-row.zh.md: a2c19ca604bed494c968f30b557bd4b7f8140e07
+2026-12-31-remote-bridge-pair-account-row.md: a6f2f16211ad503dae2048512a4de37df737caf6
+2026-12-31-remote-bridge-pair-account-row.zh.md: 709855bad89b2625d782ed1f751f4c46f3177f1a

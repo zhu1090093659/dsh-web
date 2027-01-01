@@ -114,7 +114,18 @@ packages/AGENTS.md 的全局/包级规则。
 - **应用自有 profile 的更新走官方进程内管理器**：打包桌面启动（`facts.desktop`）里 CLI
   拒绝写该 profile（`dsh plugin --profile desktop …` 直接报错），更新必须经宿主挂载的
   官方 `pluginManager` 服务（`ctx.get('pluginManager')`，契约观察不 import）；其余运行时
-  CLI 仍是唯一写入器，两条路径共用同一任务表、状态轮询与版本核对。
+  CLI 仍是唯一写入器，两条路径共用同一任务表、SSE 任务事件推送与版本核对。
+- **浏览器经网关 SSE 推送等待任务，不轮询 HTTP `/status`**：`POST /install`、`/update`、
+  `/updates` 返回 `jobId` 后，客户端用原生 `EventSource` 订阅本机 loopback 路由
+  `GET /api/plugin-manager/events?job=<jobId>`（与既有网关路由一样过 `isLoopbackRequest` 与宿主默认
+  authenticated 门禁）；网关 `CliGateway.subscribe` 在批量行切换与 `retainFinished` 时发布快照，
+  路由立即发当前快照、终态帧后关闭流，连接断开即退订。官方 alpha.2 的
+  `plugin-manager/install-state` / `plugin-manager/update-state`（经 `ctx.remote.$on` 订阅）只推送
+  进程内管理器的步骤迁移（`requestId` 键控，无完成终态、CLI 路径不发出、批量 `updateAll` 子任务另有
+  子 `requestId`），不能单独结算网关任务，因此只把 `plugin-manager/changed` 远端事件接进 `face.onChange`。
+  `PluginManagerService` / `PluginManagerFace` 已移除占位的 `status()` / `failures()`（不再提供
+  `gatewayInflight` 假状态或空失败快照），`updateAll(ids, onRow)` 的 `onRow` 游标来自推送帧里首个
+  `running` 行的 1 基位置。
 - **单条更新只调官方 `updateBundle`，不再自己拼两阶段**：0.2.2-rc.1 起官方管理器自带
   `updateBundle(name, version, { requestId })`——先核验目标（存在、声明 bundle、接受当前 DSH），
   `hmr` 挂载时先移除再安装并沿用原有勾选，安装失败或取消时自己把移除的版本装回。因此

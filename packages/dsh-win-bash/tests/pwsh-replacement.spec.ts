@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import type { Context } from '@deepseek-ai/cordis'
+import { describe, expect, it, vi } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import { installPwshReplacement, registerWinBash } from '../src/index.ts'
 import { CONFIG_DEFAULTS, resolveConfig } from '../src/config.ts'
@@ -47,11 +47,16 @@ interface Recorded {
   readonly listeners: string[]
   readonly globalListeners: string[]
   readonly handlers: Map<string, (...args: any[]) => void>
+  readonly sessionEventHandlers: Array<(session: unknown, event: unknown) => void>
+  readonly sessionEventGlobalOptions: boolean[]
+  readonly injectNames: string[][]
+  readonly disposedEvents: string[]
   effects: number
   readonly warnings: string[]
   schemaReads: number
   rosterReads: number
   policyReads: number
+  syncPolicyService(): void
 }
 
 type PolicyShape = 'service' | 'absent' | 'throws' | 'invalid'
@@ -62,10 +67,42 @@ function hostContext(
 ): { ctx: Context, recorded: Recorded } {
   const recorded: Recorded = {
     sessions, listeners: [], globalListeners: [], handlers: new Map(), effects: 0, warnings: [],
-    schemaReads: 0, rosterReads: 0, policyReads: 0,
+    sessionEventHandlers: [], sessionEventGlobalOptions: [], injectNames: [], disposedEvents: [],
+    schemaReads: 0, rosterReads: 0, policyReads: 0, syncPolicyService: () => {},
   }
   const byAgent = new Map(sessions.map(entry => [entry.agent, entry.state]))
   const bySession = new Map(sessions.map(entry => [entry.state.session, entry.state]))
+  let policyCallback: ((scope: Context) => unknown) | undefined
+  let policyActive = false
+  let policyCleanup: (() => void) | undefined
+  const deactivatePolicy = (): void => {
+    if (!policyActive) return
+    policyActive = false
+    const cleanup = policyCleanup
+    policyCleanup = undefined
+    cleanup?.()
+  }
+  const syncPolicyService = (): void => {
+    const available = options.policy !== 'absent'
+    if (available && !policyActive) {
+      policyActive = true
+      const cleanups: Array<() => void> = []
+      const scope = {
+        effect: (body: () => unknown) => {
+          const dispose = body()
+          if (typeof dispose === 'function') cleanups.push(dispose as () => void)
+          return () => undefined
+        },
+      } as unknown as Context
+      policyCallback?.(scope)
+      policyCleanup = () => {
+        for (const dispose of cleanups.splice(0)) dispose()
+      }
+    } else if (!available && policyActive) {
+      deactivatePolicy()
+    }
+  }
+  recorded.syncPolicyService = syncPolicyService
   const context = {
     logger: { info: () => {}, warn: (message: string) => { recorded.warnings.push(message) }, error: () => {} },
     get: (service: string) => {
@@ -104,26 +141,47 @@ function hostContext(
     on: (event: string, handler: (...args: any[]) => void, listenerOptions?: { global?: boolean }) => {
       recorded.listeners.push(event)
       if (listenerOptions?.global === true) recorded.globalListeners.push(event)
+      if (event === 'session/event') {
+        recorded.sessionEventHandlers.push(handler as (session: unknown, event: unknown) => void)
+        recorded.sessionEventGlobalOptions.push(listenerOptions?.global === true)
+      }
       recorded.handlers.set(event, handler)
       for (const entry of sessions) entry.state.handlers.set(event, handler)
-      return () => {}
+      return () => {
+        recorded.disposedEvents.push(event)
+        const index = recorded.sessionEventHandlers.indexOf(handler as (session: unknown, event: unknown) => void)
+        if (index >= 0) recorded.sessionEventHandlers.splice(index, 1)
+        if (recorded.handlers.get(event) === handler) recorded.handlers.delete(event)
+        for (const entry of sessions) {
+          if (entry.state.handlers.get(event) === handler) entry.state.handlers.delete(event)
+        }
+      }
+    },
+    inject: (names: string[], callback: (scope: Context) => unknown) => {
+      recorded.injectNames.push([...names])
+      policyCallback = callback
+      syncPolicyService()
+      return {
+        dispose: async () => {
+          if (policyCallback !== callback) return
+          policyCallback = undefined
+          deactivatePolicy()
+        },
+      }
     },
     effect: (body: () => unknown) => { recorded.effects += 1; return body() },
   } as unknown as Context
   return { ctx: context, recorded }
 }
 
-/**
- * The host dispatches sandbox/mode before committing the log and mode projection.
- * The stand-in preserves that order so the listener can observe the old mode synchronously.
- */
-async function switchMode(state: Session, recorded: Recorded, mode: SandboxMode): Promise<void> {
-  recorded.handlers.get('internal/dispatch')?.('emit', 'session/event', [
-    state.session,
-    { type: 'sandbox/mode', data: { mode } },
-  ])
+function emitSessionEvent(recorded: Recorded, session: unknown, event: unknown): void {
+  for (const handler of [...recorded.sessionEventHandlers]) handler(session, event)
+}
+
+/** The host commits the log and folds sessionData state before session/event observers run. */
+function switchMode(state: Session, recorded: Recorded, mode: SandboxMode): void {
   state.mode = mode
-  await Promise.resolve()
+  emitSessionEvent(recorded, state.session, { type: 'sandbox/mode', data: { mode } })
 }
 
 describe('the host pwsh replacement on Windows', () => {
@@ -331,6 +389,7 @@ describe('the replacement follows whether win_bash can serve the session', () =>
     expect(state.restrictions).toEqual([])
     expect(state.names).toEqual(['win_bash', 'pwsh'])
     expect(recorded.policyReads).toBe(0)
+    expect(recorded.injectNames).toEqual([])
   })
 })
 
@@ -360,21 +419,67 @@ describe('the replacement on a cold start, before the policy service exists', ()
     installPwshReplacement(ctx, { platform: 'win32', warn: () => {} })
     expect(state.names).toEqual(['win_bash', 'pwsh'])
     deployment.policy = 'service'
-    recorded.handlers.get('internal/service')?.('sandboxPolicy')
-    // Then that registration alone decides the open session, with no session
+    recorded.syncPolicyService()
+    // Then the injection activation alone decides the open session, with no session
     expect(state.restrictions).toEqual([['pwsh']])
     expect(state.names).toEqual(['win_bash'])
   })
 
-  it('operator sees an unrelated service registration change nothing', () => {
+  it('operator unrelated session events change nothing while the policy service is absent', () => {
     // Given a session left undecided because no policy service exists yet,
     const { agent, state } = session(['win_bash', 'pwsh'])
     const { ctx, recorded } = hostContext([{ agent, state }], { policy: 'absent' })
     installPwshReplacement(ctx, { platform: 'win32', warn: () => {} })
-    // When some other service registers,
-    recorded.handlers.get('internal/service')?.('terminals')
-    // Then the session keeps its host shell.
+    // When an unrelated committed session event arrives,
+    emitSessionEvent(recorded, state.session, { type: 'user/message', data: {} })
+    // Then only sandboxPolicy was injected and the session keeps its host shell.
+    expect(recorded.injectNames).toEqual([['sandboxPolicy']])
     expect(state.restrictions).toEqual([])
+    expect(state.names).toEqual(['win_bash', 'pwsh'])
+  })
+
+  it('operator policy service removal restores pwsh and its return withdraws pwsh again', () => {
+    // Given a full-access session whose pwsh was withdrawn once policy landed,
+    const { agent, state } = session(['win_bash', 'pwsh'])
+    const deployment: { policy: PolicyShape } = { policy: 'absent' }
+    const { ctx, recorded } = hostContext([{ agent, state }], deployment)
+    installPwshReplacement(ctx, { platform: 'win32', warn: () => {} })
+    deployment.policy = 'service'
+    recorded.syncPolicyService()
+    expect(state.names).toEqual(['win_bash'])
+    // When the policy service is removed from the composition,
+    deployment.policy = 'absent'
+    recorded.syncPolicyService()
+    // Then the injection cleanup restores pwsh without needing a session restart
+    expect(state.names).toEqual(['win_bash', 'pwsh'])
+    expect(state.lifts).toBe(1)
+    // When the policy service registers again,
+    deployment.policy = 'service'
+    recorded.syncPolicyService()
+    // Then the re-run injection withdraws pwsh once more
+    expect(state.names).toEqual(['win_bash'])
+    expect(state.restrictions).toEqual([['pwsh'], ['pwsh']])
+  })
+
+  it('operator unloading the plugin disposes listeners, injection and restrictions together', () => {
+    // Given a full-access session whose pwsh was withdrawn and whose plugin fiber is live,
+    const { agent, state } = session(['win_bash', 'pwsh'])
+    const { ctx, recorded } = hostContext([{ agent, state }])
+    let unload: (() => void) | undefined
+    ;(ctx as unknown as { effect: (body: () => unknown) => unknown }).effect = (body) => {
+      const disposer = body()
+      if (typeof disposer === 'function') unload = disposer as () => void
+      return disposer
+    }
+    installPwshReplacement(ctx, { platform: 'win32' })
+    expect(state.names).toEqual(['win_bash'])
+    // When the plugin fiber unloads,
+    unload?.()
+    // Then every listener and restriction is released and later events are ignored
+    expect(recorded.disposedEvents).toEqual(expect.arrayContaining(['agent/created', 'agent/disposed', 'tools/change', 'session/event']))
+    expect(recorded.sessionEventHandlers).toEqual([])
+    expect(state.names).toEqual(['win_bash', 'pwsh'])
+    switchMode(state, recorded, 'read-only')
     expect(state.names).toEqual(['win_bash', 'pwsh'])
   })
 })
@@ -454,9 +559,10 @@ describe('the replacement follows a mode switch made mid-session', async () => {
     const { ctx, recorded } = hostContext([{ agent, state }])
     // When the install registered its listeners,
     installPwshReplacement(ctx, { platform: 'win32' })
-    // Then the mode listener is registered globally: a session's own log event
-    expect(recorded.listeners).toContain('internal/dispatch')
-    expect(recorded.globalListeners).toEqual(['internal/dispatch'])
+    // Then the mode listener is public session/event with global reach and no internal hooks
+    expect(recorded.sessionEventGlobalOptions).toEqual([true])
+    expect(recorded.globalListeners).toEqual(['session/event'])
+    expect(recorded.listeners.filter(name => name.startsWith('internal/'))).toEqual([])
   })
 
   it('operator restarting a session leaves no stale restriction behind', async () => {
@@ -474,22 +580,66 @@ describe('the replacement follows a mode switch made mid-session', async () => {
     expect(state.lifts).toBe(1)
   })
 
-  it('operator whose mode switch is observed before it commits still gets the new mode applied', async () => {
-    // Given a read-only session whose pwsh was kept,
-    const { agent, state } = session(['win_bash', 'pwsh'], 'read-only')
+  it('operator committed sandbox/mode event applies synchronously before the next microtask', () => {
+    // Given a full-access session whose pwsh was already withdrawn,
+    const { agent, state } = session(['win_bash', 'pwsh'])
     const { ctx, recorded } = hostContext([{ agent, state }])
     installPwshReplacement(ctx, { platform: 'win32' })
-    // When the dispatch of a switch to full access is observed, while the
-    recorded.handlers.get('internal/dispatch')?.('emit', 'session/event', [
-      state.session,
-      { type: 'sandbox/mode', data: { mode: 'danger-full-access' } },
-    ])
-    // Then nothing is decided from that stale read,
-    expect(state.restrictions).toEqual([])
-    state.mode = 'danger-full-access'
-    await Promise.resolve()
-    expect(state.restrictions).toEqual([['pwsh']])
     expect(state.names).toEqual(['win_bash'])
+    // When the committed sandbox/mode event is delivered after the mode updated,
+    switchMode(state, recorded, 'read-only')
+    // Then pwsh is back immediately without deferring to a microtask
+    expect(state.lifts).toBe(1)
+    expect(state.names).toEqual(['win_bash', 'pwsh'])
+  })
+
+  it('operator non-mode session event leaves a withdrawn shell restriction unchanged', () => {
+    // Given a full-access session whose pwsh was withdrawn,
+    const { agent, state } = session(['win_bash', 'pwsh'])
+    const { ctx, recorded } = hostContext([{ agent, state }])
+    installPwshReplacement(ctx, { platform: 'win32' })
+    // When an unrelated committed session event is delivered,
+    emitSessionEvent(recorded, state.session, { type: 'assistant/message', data: {} })
+    // Then the restriction is neither lifted nor stacked
+    expect(state.restrictions).toEqual([['pwsh']])
+    expect(state.lifts).toBe(0)
+    expect(state.names).toEqual(['win_bash'])
+  })
+})
+
+describe('the replacement on a real Cordis context', () => {
+  it('operator with late sandboxPolicy registration withdraws pwsh through ctx.inject and restores on unload', async () => {
+    // Given a real Cordis context with tools and agents but no sandboxPolicy at mount time
+    const ctx = new Context()
+    try {
+      const { agent, state } = session(['win_bash', 'pwsh'])
+      const modes = new Map<unknown, SandboxMode>([[state.session, 'danger-full-access']])
+      ctx.provide('tools', {
+        schemas: () => state.names.map(name => ({ name })),
+      } as never)
+      ctx.provide('agents', { list: () => [agent] } as never)
+      installPwshReplacement(ctx, { platform: 'win32', warn: () => {} })
+      expect(state.restrictions).toEqual([])
+
+      // When sandboxPolicy registers after this plugin has already mounted
+      ctx.provide('sandboxPolicy', {
+        resolve: (request?: { session?: unknown }) => ({ mode: modes.get(request?.session) ?? 'danger-full-access' }),
+      } as never)
+      await vi.waitFor(() => {
+        expect(state.names).toEqual(['win_bash'])
+      })
+      expect(state.restrictions).toEqual([['pwsh']])
+
+      // And when a committed global session/event switches the session to read-only
+      modes.set(state.session, 'read-only')
+      ctx.events.emit('session/event', state.session, { type: 'sandbox/mode', data: { mode: 'read-only' } })
+
+      // Then the committed mode is read synchronously and pwsh returns
+      expect(state.names).toEqual(['win_bash', 'pwsh'])
+      expect(state.lifts).toBe(1)
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 })
 
@@ -597,6 +747,7 @@ describe('the replacement works with DSH 0.2.3-alpha.3 tool-registry-roots', () 
         return undefined
       },
       on: () => () => {},
+      inject: () => ({ dispose: async () => undefined }),
       effect: (body: () => unknown) => body(),
     } as unknown as Context
     // When the replacement installs on win32,
@@ -626,6 +777,7 @@ describe('the replacement works with DSH 0.2.3-alpha.3 tool-registry-roots', () 
         return undefined
       },
       on: () => () => {},
+      inject: () => ({ dispose: async () => undefined }),
       effect: (body: () => unknown) => body(),
     } as unknown as Context
     // When the replacement installs on win32,
@@ -654,6 +806,7 @@ describe('the replacement works with DSH 0.2.3-alpha.3 tool-registry-roots', () 
         return undefined
       },
       on: () => () => {},
+      inject: () => ({ dispose: async () => undefined }),
       effect: (body: () => unknown) => body(),
     } as unknown as Context
     // When the replacement installs on win32,

@@ -1,7 +1,5 @@
 /** @vitest-environment jsdom */
 
-// sidebar.footer.action sits above Settings and cannot host a block, so this container is seated directly above Settings and re-seated when shell mutations displace it.
-
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import {
@@ -24,19 +22,23 @@ afterEach(() => {
 })
 
 
-function shell(): { column: HTMLElement; foot: HTMLElement; settingsArea: HTMLElement } {
+function shell(): { column: HTMLElement; foot: HTMLElement; actions: HTMLElement; settingsArea: HTMLElement } {
   const column = document.createElement('div')
-  column.setAttribute('data-pane', 'sidebar')
   const foot = document.createElement('div')
-  foot.className = 'SidebarRoot-footArea-x'
   const actions = document.createElement('div')
-  actions.className = 'SidebarRoot-footerActions-x'
+  const actionsSlot = document.createElement('div')
+  actionsSlot.setAttribute('data-slot', 'sidebar.footer.action')
+  actionsSlot.style.display = 'contents'
+  actions.append(actionsSlot)
   const settingsArea = document.createElement('div')
-  settingsArea.className = 'SidebarRoot-settingsArea-x'
+  const settingsSlot = document.createElement('div')
+  settingsSlot.setAttribute('data-slot', 'sidebar.settings')
+  settingsSlot.style.display = 'contents'
+  settingsArea.append(settingsSlot)
   foot.append(actions, settingsArea)
   column.append(foot)
   document.body.append(column)
-  return { column, foot, settingsArea }
+  return { column, foot, actions, settingsArea }
 }
 
 
@@ -130,16 +132,18 @@ function shellStore(): { store: SettingsShellStore; opened: string[] } {
 }
 
 describe('mountUsageFootCard placement', () => {
-  it('user finds the card directly above the sidebar Settings row', () => {
-    // Given the shell sidebar with its foot area
-    const { foot, settingsArea } = shell()
+  it('user finds the card between the footer action icons and the Settings row without CSS-hash classes', () => {
+    // Given a shell foot area built only from stable data-slot anchors with no class attributes
+    const { foot, actions, settingsArea } = shell()
 
     // When the foot card mounts
     const dispose = mountUsageFootCard(mountProps())
 
-    // Then its container sits just before the Settings seat, which stays last
+    // Then its container sits after footerActions and directly before Settings, which stays last
     const container = document.querySelector(FOOT_CARD_SELECTOR)
+    expect(foot.querySelector('[class]')).toBeNull()
     expect(container?.parentElement).toBe(foot)
+    expect(container?.previousElementSibling).toBe(actions)
     expect(container?.nextElementSibling).toBe(settingsArea)
     expect(foot.lastElementChild).toBe(settingsArea)
     dispose()

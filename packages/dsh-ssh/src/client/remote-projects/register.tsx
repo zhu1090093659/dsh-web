@@ -8,13 +8,14 @@
  * - Left sidebar `[data-sidebar-scrollport]` tree mount
  */
 
-import type { ReactNode } from 'react'
+import { createContext, createElement, useContext, type ReactNode } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SshApi } from '../api.ts'
 import { SSH_REMOTE_SESSION_PANEL_ID, type RemoteProjectsController } from './controller.ts'
 import { HeroDeviceOption, SidebarDeviceAction, WorkspaceHeaderAddAction } from './DeviceSelector.tsx'
 import { HeroRemoteWorkspacePicker } from './HeroRemoteWorkspacePicker.tsx'
+import type { HeroRemoteWorkspacePickerProps } from './HeroRemoteWorkspacePicker.tsx'
 import {
   HeroRemoteAgentPresetControl,
   HeroRemoteBranchChip,
@@ -35,7 +36,26 @@ export const WORKSPACE_HEADER_ADD_SLOT_ID = 'dsh-ssh-workspace-header-add'
 export const HERO_DEVICE_SLOT_ID = 'dsh-ssh-hero-device'
 export const HERO_BRANCH_SLOT_ID = 'dsh-ssh-hero-branch'
 export const SESSION_HEADER_DEVICE_SLOT_ID = 'dsh-ssh-session-device'
+export const HERO_FRAME_SCOPE_SLOT_ID = 'dsh-ssh-hero-frame-scope'
 const HERO_REMOTE_MARKER = 'data-dsh-ssh-remote-hero'
+/** Main standalone New Session hero body; embedded side-chat or forge heroes carry variant="embedded". */
+export const MAIN_HERO_CONTENT_SELECTOR = '[data-conversation-content][data-content-phase="hero"]:not([data-conversation-variant="embedded"])'
+
+/**
+ * True only inside the main standalone hero frame (conversation.hero.frame owner hero=true).
+ * Slot shadows are global in SlotCore, so guarded seats use this scope to refuse rendering
+ * remote controls inside non-hero or embedded InputBar instances.
+ */
+export const HeroRemoteMainScopeContext = createContext(false)
+
+export function HeroRemoteFrameScope({ hero, children }: { hero?: boolean; children?: ReactNode }): ReactNode {
+  return createElement(HeroRemoteMainScopeContext.Provider, { value: hero === true }, children)
+}
+
+export function isMainHeroContent(element: Element): boolean {
+  return element.getAttribute('data-content-phase') === 'hero'
+    && element.getAttribute('data-conversation-variant') !== 'embedded'
+}
 
 interface SlotsFace {
   inject(key: string, callback: () => () => void): () => void
@@ -73,15 +93,27 @@ function HeroBranchOptionSlot({ controller }: HeroOptionRuntimeProps): ReactNode
 }
 
 function HeroRemoteAgentPresetSlot({ controller }: HeroOptionRuntimeProps): ReactNode {
+  const inMainHero = useContext(HeroRemoteMainScopeContext)
+  if (!inMainHero) return null
   return <HeroRemoteAgentPresetControl controller={controller} />
 }
 
 function HeroRemoteModelSlot({ controller }: HeroOptionRuntimeProps): ReactNode {
+  const inMainHero = useContext(HeroRemoteMainScopeContext)
+  if (!inMainHero) return null
   return <HeroRemoteModelControl controller={controller} />
 }
 
 function HeroRemotePermissionSlot({ controller }: HeroOptionRuntimeProps): ReactNode {
+  const inMainHero = useContext(HeroRemoteMainScopeContext)
+  if (!inMainHero) return null
   return <HeroRemotePermissionControl controller={controller} />
+}
+
+function HeroRemoteWorkspaceShadowSlot(props: HeroRemoteWorkspacePickerProps): ReactNode {
+  const inMainHero = useContext(HeroRemoteMainScopeContext)
+  if (!inMainHero) return null
+  return <HeroRemoteWorkspacePicker {...props} />
 }
 
 function RemoteSessionMainPage({ controller }: RemoteSessionPageRuntimeProps): ReactNode {
@@ -129,7 +161,7 @@ export function registerRemoteProjectsSurfaces(
     if (typeof document === 'undefined') return
     const remote = controller.getSnapshot().heroDevice !== 'local'
     for (const element of document.querySelectorAll<HTMLElement>('[data-conversation-content]')) {
-      const should = remote && element.getAttribute('data-content-phase') === 'hero'
+      const should = remote && isMainHeroContent(element)
       if (should && !element.hasAttribute(HERO_REMOTE_MARKER)) element.setAttribute(HERO_REMOTE_MARKER, '')
       else if (!should && element.hasAttribute(HERO_REMOTE_MARKER)) element.removeAttribute(HERO_REMOTE_MARKER)
     }
@@ -139,12 +171,13 @@ export function registerRemoteProjectsSurfaces(
   if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined') {
     const observer = new MutationObserver((mutations) => {
       const relevant = mutations.some(mutation => {
-        if (mutation.type === 'attributes' && mutation.attributeName === 'data-content-phase') return true
+        if (mutation.type === 'attributes'
+          && (mutation.attributeName === 'data-content-phase' || mutation.attributeName === 'data-conversation-variant')) return true
         if (mutation.type !== 'childList') return false
         const nodes = [...mutation.addedNodes, ...mutation.removedNodes]
         return nodes.some(node => typeof Element !== 'undefined'
           && node instanceof Element
-          && (node.matches('[data-conversation-content]') || node.querySelector('[data-conversation-content]') !== null))
+          && (node.matches(MAIN_HERO_CONTENT_SELECTOR) || node.querySelector(MAIN_HERO_CONTENT_SELECTOR) !== null))
       })
       if (relevant) notifyHeroListeners()
     })
@@ -152,7 +185,7 @@ export function registerRemoteProjectsSurfaces(
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['data-content-phase'],
+      attributeFilter: ['data-content-phase', 'data-conversation-variant'],
     })
     disposers.push(() => { observer.disconnect() })
   }
@@ -166,6 +199,22 @@ export function registerRemoteProjectsSurfaces(
   markHeroRemote()
 
   if (typeof slots?.inject === 'function' && typeof slots?.register === 'function') {
+    try {
+      disposers.push(slots.inject('conversation.hero.frame', () => {
+        try {
+          return slots.register({
+            name: 'conversation.hero.frame',
+            id: HERO_FRAME_SCOPE_SLOT_ID,
+            order: 100,
+          }, HeroRemoteFrameScope as never)
+        } catch {
+          return () => {}
+        }
+      }))
+    } catch {
+      // Hero frame HOC slot undeclared on older shells; DOM gate still applies.
+    }
+
     disposers.push(slots.inject('sidebar.workspaces.header.action', () => {
       let registered: (() => void) | null = null
       try {
@@ -232,7 +281,7 @@ export function registerRemoteProjectsSurfaces(
       const sync = (): void => {
         const should = controller.getSnapshot().heroDevice !== 'local'
           && typeof document !== 'undefined'
-          && document.querySelector('[data-conversation-content][data-content-phase="hero"]') !== null
+          && document.querySelector(MAIN_HERO_CONTENT_SELECTOR) !== null
         if (should === active) return
         active = should
         if (should) {
@@ -277,7 +326,7 @@ export function registerRemoteProjectsSurfaces(
               name: 'conversation.hero.workspace',
               priority: -1,
               inject: () => ({ controller }),
-            }, HeroRemoteWorkspacePicker as never)
+            }, HeroRemoteWorkspaceShadowSlot as never)
           } catch {
             shadow = null
             active = false
@@ -313,7 +362,7 @@ export function registerRemoteProjectsSurfaces(
 
   const metaCache = new SessionMetaCache(api)
   disposers.push(() => { metaCache.dispose() })
-  disposers.push(mountHeroRemoteSubmit(controller))
+  disposers.push(mountHeroRemoteSubmit(controller, ctx))
   disposers.push(mountSidebarRemoteProjects(controller, api, metaCache, ctx, options.sessionRowMeta))
   disposers.push(mountLocalSessionMeta(ctx, metaCache, {
     showLocalDeviceName: options.showLocalDeviceName,

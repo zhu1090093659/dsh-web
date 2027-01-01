@@ -6,7 +6,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { createLiveTitleStore } from './live-title.ts'
-import { createBrowserViewCloseGuard, supportsOccurrenceLifecycle, type SidebarRightLifecycleFace } from './close-guard.ts'
+import { createBrowserViewCloseGuard, type SidebarRightLifecycleFace } from './close-guard.ts'
 import { en, zh, type BrowserViewKey } from './locales.ts'
 import { BrowserViewPanel } from './panel.tsx'
 import { BROWSER_VIEW_TAB_ID, BROWSER_VIEW_TAB_KIND, browserViewTabDefinition } from './tab-type.ts'
@@ -65,14 +65,12 @@ export function apply(ctx: ClientContext): void {
   }
   const sidebarRight = readSidebarRight()
 
-  if (typeof sidebarRight?.registerCloseHandler === 'function') {
-    const registerClose = sidebarRight.registerCloseHandler.bind(sidebarRight)
+  if (sidebarRight !== undefined) {
     ctx.effect(() => {
-      const unregister = registerClose(BROWSER_VIEW_TAB_KIND, (sessionId, tab) => {
-        if (!supportsOccurrenceLifecycle(sidebarRight, sessionId, tab.id)) return undefined
+      const unregister = sidebarRight.registerCloseHandler(BROWSER_VIEW_TAB_KIND, (sessionId, tab) => {
         if (!closeGuard.shouldInterceptClose(sessionId, tab.id)) return undefined
-        if (sidebarRight.mounted?.getSnapshot() === sessionId) {
-          sidebarRight.focus?.(tab.id, { reveal: true })
+        if (sidebarRight.mounted.getSnapshot() === sessionId) {
+          sidebarRight.focus(tab.id, { reveal: true })
         }
         return false
       })

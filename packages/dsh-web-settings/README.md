@@ -12,7 +12,7 @@ English | [中文](README.zh.md)
 
 <p align="center">
   <strong>Unified Settings Enhancement & Plugin Preferences for DeepSeek Harness (DSH)</strong><br>
-  <em>Unified Settings Section · Native ConfigForm Bridge · Legacy Settings Migration · UI Appearance & Preferences</em>
+  <em>Unified Settings Section · Native ConfigForms Binding · Web Extensions Tabs · UI Appearance & Preferences</em>
 </p>
 
 A settings enhancement plugin for DeepSeek Harness (DSH) Web GUI and official desktop client: registers the Web Extensions section in Settings to group extension management pages, enable toggles and configuration forms across the plugin family.
@@ -22,7 +22,7 @@ A settings enhancement plugin for DeepSeek Harness (DSH) Web GUI and official de
 - **One Web Extensions section**: the stable first-level `web-ui-plugins` entry hosts Web Plugins, Skins, Pet, Workshop and Usage as secondary TABs. The Web Plugins TAB holds the remaining dsh web UI family cards (task-board, liangshen, agents, browser-view and others); each card expands independently to show its enable switch and configuration form.
 - **Standalone fallback**: Skin Center, Desktop Pet, Workshop and Usage keep their original first-level settings entries when this parent package is absent. The official Plugins section ships the official installer beside the plugin-manager tab provided by `dsh-plugin-manager`.
 - **The group is optional for the family plugins**: this package declares the `web-ui.plugin.item` list seat the family cards register into. A family plugin registers into that seat while this package is loaded, and into the official keyed `plugins.bundle.config` seat of the plugin manager page when it is not (keyed by the bundle's package name), so a profile that installs a family plugin without this group still reaches every card.
-- **Native settings transport**: the 0.1.7 settings surface addresses every configuration form by profile entry id. The host bridge resolves the entry id that owns each family namespace from the profile roster and reports it on its describe response, so the browser half binds the native shared form (`ctx.configForms`); the loopback HTTP pair stays the fallback for a page where no entry id resolves.
+- **Native settings binding**: the `webUiSettings` service exposes `bind({ namespace, decode? })` backed by the host's shared `ctx.configForms` service. Binding resolves the profile entry that owns the namespace from the native `configForms.describe()` mirror and delegates to `configForms.get(entryId)`, including rows whose Config nests the namespace as a sub-section; the shared mirror and native forms handle invalidation and reconnect refreshes.
 
 ## Install
 
@@ -45,34 +45,18 @@ Restart `dsh web` for the section to appear in the settings page.
 
 ## Config
 
-The bridge remains loopback-only when `trustedProxyHosts` is empty. A deployment whose authenticated reverse proxy runs on the same Host may opt in an exact authority and name the environment variable that holds a shared proxy token:
+This package exposes no plugin configuration schema. Family cards read and write settings entirely through the host native configuration forms and authenticated settings Remote surface; the host half of this package only provides the bundle row that mounts the browser settings group.
 
-```yaml
-- id: ui-web-ui-settings
-  config:
-    trustedProxyHosts:
-      - dsh.example.com
-    proxyTokenEnv: DSH_WEB_UI_SETTINGS_PROXY_TOKEN
-```
+Family namespaces resolve against the namespaces served by `ctx.configForms.describe()`: an exact profile entry id match wins, followed by conventional family row ids (aggregate `web-ui-*` and standalone `ui-*` or bare row ids), then a nested sub-section key declared in a served row's Config value. The namespace's profile entry id must be served by a live, ready plugin row in the profile roster.
 
-Set the named environment variable for both DSH and the reverse proxy. Generate a dedicated high-entropy value; do not put its value in `cordis.patch.yml`. After the authentication handler, replace the internal header before proxying to the loopback-only DSH listener. For Caddy, the upstream portion is:
-
-```caddyfile
-reverse_proxy 127.0.0.1:3080 {
-    header_up X-Dsh-Web-Ui-Settings-Proxy-Token {$DSH_WEB_UI_SETTINGS_PROXY_TOKEN}
-}
-```
-
-`header_up` with a value replaces any client-supplied value. Do not combine that line with a deletion of the same field: Caddy 2.6 applies grouped deletes after sets. If the Caddy systemd unit starts `caddy run --environ`, remove that flag or otherwise protect its output because it prints environment variables at startup.
-
-`web_settings_namespaces` in `settings.yaml` still decides which family namespaces the bridge serves; when absent, the built-in family list applies. The Host imports `settings.yaml` once on first boot and renames it to `settings.yaml.imported`, so the bridge reads the renamed import first, the pre-0.1.7 document second, and treats the Host-reported profile patch as a settings document only when its name says it is one. Config changes require a DSH restart, while `web_settings_namespaces` is re-read for every bridge call.
+The returned form implements the native `ConfigForm` contract (`getSnapshot`, `subscribe`, `set`, `unset`, `mutate`) with optional caller-side `decode` narrowing that retains the last accepted value when a section is refused. Batch callers also receive `mutateBatch(fields, expectedRevision?)`, which sends one atomic `ctx.remote.settings.mutate` call with a revision fence, folds the redacted answer into the shared mirror through `acceptView`, and reports per-field landed flags from the read-back user layer and secret-set markers without exposing secret values.
 
 ## Security model
 
-- Remote bridge access is off by default. Direct access requires a loopback socket and a loopback Host exactly as before.
-- Authenticated-proxy access requires a loopback socket, a canonical configured Host, a same-origin browser request, and the shared token injected upstream. The browser never receives the token.
-- The reverse proxy is the authentication boundary: keep DSH bound to loopback, run authentication before `reverse_proxy`, and replace rather than forward the client-supplied internal header.
-- The bridge exposes only the intersection of registered family namespaces and `web_settings_namespaces`. It does not expose credentials, native paths, or any other privileged DSH API.
+- The package registers no HTTP routes on host or client and adds no anonymous endpoint; its host half only provides the bundle row that mounts the browser settings group.
+- All settings reads come from the host settings domain's shared describe mirror (`ctx.configForms`), which reads through the authenticated `settings` Remote namespace under host-side secret redaction.
+- All writes go through native `ConfigForm` mutations or the authenticated `ctx.remote.settings.mutate` Remote API, so host schema validation, cross-field validation, and revision-fence conflict checks always run on the Host.
+- Credentials and schema-declared secrets stay redacted on every read path; batch landed checks read only the redacted user layer and boolean secret-set markers, never secret values.
 
 ## Troubleshooting
 
@@ -90,9 +74,9 @@ See [issue #513](https://github.com/zhu1090093659/dsh-web/issues/513).
 
 ## Known limitations
 
-- The section shows on the dsh settings page only when its prerequisite (`@deepseek-ai/dsh-client-ui-settings`) is present.
-- Authenticated-proxy mode does not provide authentication itself; a deployment without a correctly ordered authentication proxy must leave `trustedProxyHosts` empty.
-- The compatibility bridge serves dsh-web family settings only. It does not make the official DSH settings or credentials plane remotely available.
+- The section shows on the dsh settings page only when its prerequisite (`@deepseek-ai/dsh-client-ui-settings`) is present, and the binder relies on the host's shared `ctx.configForms` and authenticated `remote.settings` services.
+- A family card form becomes ready only while `ctx.configForms.describe()` serves a matching profile entry id (or a row declaring the namespace as a nested section); namespaces absent from an answered mirror report `unavailable` until a matching row is served, and recover automatically when describe updates.
+- Configuration writes require the Host settings provider and profile document to accept writes (`writable`); `mutateBatch` reports Host refusals and transport failures as `ok: false` results with a code and message rather than applying partial local state.
 
 ## Telemetry
 

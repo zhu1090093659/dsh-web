@@ -94,9 +94,11 @@ packages/AGENTS.md 的全局/包级规则。
   无会话、`resolve` 抛错、模式不在词表内）时与 `refuses` 同样处理，绝不撤下。
   漏掉任一条 = 会话既看不到 pwsh 又用不了 win_bash，一个 shell 都没有。
   策略读取的时序同样属于这一层（#2096）：`sandboxPolicy` 在冷启动时可能晚于本行注册，
-  所以每次评估现取、不在挂载时缓存，并在其 `internal/service` 注册时重评所有会话；
-  `internal/dispatch` 早于日志与 mode 投影提交，`sandbox/mode` 的重评必须排到一个
-  microtask 之后，否则读到的是旧模式。
+  所以每次评估现取、不在挂载时缓存，并通过 `ctx.inject(['sandboxPolicy'], ...)`
+  （已显式传入 `options.policy` 时跳过）在服务到达、替换与移除时重评所有会话；模式
+  重评直接监听全局 `session/event`（`{ global: true }`），宿主先提交日志并由
+  `sessionData` 的前置监听器折叠完 `sandbox/mode` 状态后才同步派发该事件，因此
+  监听器内当场读到新模式，无需微任务延迟。
   ② **消息层**——每一条模型可见的拒绝/失败（`SANDBOX_UNSUPPORTED`、
   `BACKGROUND_UNAVAILABLE`、无策略服务、`ShellUnavailableError` 的握手类）都必须指明退路
   （`src/shell.ts` 的 `NATIVE_FALLBACK_HINT`），否则模型会反复重试一个不会恢复的 shell。

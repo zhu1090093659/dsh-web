@@ -1,34 +1,9 @@
-
 import { Service, type Context } from '@deepseek-ai/cordis'
-// Type-only: pulls the shared-forms Context merge (ctx.configForms).
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
-import type { ConfigForm, ConfigFormSnapshot, ConfigForms } from '@deepseek-ai/dsh-client-ui-settings/client'
-import type { SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
-import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
-import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
-import { WEB_UI_SETTINGS_BRIDGE_PREFIX } from '../protocol.ts'
-import type { BridgeDescribeResult, BridgeMutateRequest, BridgeMutateResult } from '../protocol.ts'
+import type { ConfigForm, ConfigFormSnapshot, ConfigForms, SettingsDescribeView } from '@deepseek-ai/dsh-client-ui-settings/client'
+import type { ClientRemote, SettingsNamespaceView, SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
 
 type WireValue = Extract<SettingsPathOpView, { op: 'set' }>['value']
-
-function isBridgeResult(value: unknown): value is BridgeDescribeResult | BridgeMutateResult {
-  if (typeof value !== 'object' || value === null) return false
-  const record = value as Record<string, unknown>
-  if (typeof record.ok !== 'boolean') return false
-  if (record.ok) return typeof record.value === 'object' && record.value !== null
-  return typeof record.code === 'string' && typeof record.message === 'string'
-}
-
-export interface BridgeSettingsFace {
-  settings: {
-    describe: (payload: Record<string, never>) => Promise<{ result: BridgeDescribeResult }>
-    mutate: (payload: BridgeMutateRequest) => Promise<{ result: BridgeMutateResult }>
-  }
-}
-
-interface EnvelopedResult {
-  result: BridgeDescribeResult | BridgeMutateResult
-}
 
 export interface ConfigFormSpec<T> {
   namespace: string
@@ -40,69 +15,42 @@ export interface ConfigFormSpec<T> {
   decode?: (section: unknown) => T | undefined
 }
 
-export interface BridgeBatchOp {
+export interface SettingsBatchOp {
   field: string
   op: 'set' | 'unset'
   value?: unknown
   path?: string[]
 }
 
-export interface BridgeBatchFieldResult {
+export interface SettingsBatchFieldResult {
   field: string
   landed: boolean
 }
 
-/**
- * Result of one batched form mutation. The whole request either applies
- * (every op validated together, so cross-field hooks like baseURL+model pass)
- * or refuses; per-field success is still reported from the read-back view so
- * a field the Host silently failed to hold is not cleared on the card.
- */
-export interface BridgeBatchResult {
+export interface SettingsBatchResult {
   ok: boolean
-  fields: BridgeBatchFieldResult[]
+  fields: SettingsBatchFieldResult[]
   code?: string
   message?: string
 }
 
-/**
- * Build the fetch-backed settings face for the bridge routes. Network and
- * HTTP failures collapse into an ok:false envelope so the controller keeps
- * its unavailable state instead of throwing into plugin activation.
- * @param fetchFn - the same-origin fetch implementation.
- * @returns the settings face.
- */
-export function createBridgeApi(fetchFn: typeof fetch): BridgeSettingsFace {
-  const post = async (path: string, body: unknown): Promise<EnvelopedResult> => {
-    try {
-      const response = await fetchFn(WEB_UI_SETTINGS_BRIDGE_PREFIX + path, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-      if (!response.ok) return { result: { ok: false, code: 'internal', message: 'bridge HTTP ' + response.status } }
-      const parsed: unknown = await response.json()
-      if (!isBridgeResult(parsed)) return { result: { ok: false, code: 'internal', message: 'bridge malformed response' } }
-      return { result: parsed }
-    } catch {
-      return { result: { ok: false, code: 'internal', message: 'settings bridge unreachable' } }
-    }
+export interface SettingsBatchRemote {
+  settings: {
+    mutate: ClientRemote['settings']['mutate']
   }
-  return {
-    settings: {
-      describe: async payload => post('/describe', payload) as Promise<{ result: BridgeDescribeResult }>,
-      mutate: async payload => post('/mutate', payload) as Promise<{ result: BridgeMutateResult }>,
-    },
-  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function readPathInLayer(target: unknown, path: readonly string[]): { found: boolean; value?: unknown } {
   let curr: unknown = target
   for (const seg of path) {
-    if (typeof curr !== 'object' || curr === null || !Object.hasOwn(curr, seg)) {
+    if (!isRecord(curr) || !Object.hasOwn(curr, seg)) {
       return { found: false }
     }
-    curr = (curr as Record<string, unknown>)[seg]
+    curr = curr[seg]
   }
   return { found: true, value: curr }
 }
@@ -122,22 +70,18 @@ function jsonValuesEqual(left: unknown, right: unknown): boolean {
   return keysA.every(key => Object.hasOwn(b, key) && jsonValuesEqual(a[key], b[key]))
 }
 
-/**
- * Judge each requested field against a redacted namespace view. A secret
- * field is redacted from the user layer, so it is judged by the view's
- * secret-set marker; every other field is judged by user-layer
- * presence/value. Shared by the bridge controller and the native batch
- * surface (both answer the same redacted view shape).
- */
-function judgeLandedFields(fields: BridgeBatchOp[], view: { user?: unknown; secrets?: { path: string[]; set: boolean }[] }): BridgeBatchFieldResult[] {
+function judgeLandedFields(
+  fields: readonly SettingsBatchOp[],
+  view: { user?: unknown; secrets?: readonly { path: string[]; set: boolean }[] },
+): SettingsBatchFieldResult[] {
   const secretSet = new Map<string, boolean>()
   for (const secret of view.secrets ?? []) secretSet.set(secret.path.join('.'), secret.set)
   const user = view.user
   return fields.map(({ field, op, value, path }) => {
     const keyPath = path ?? [field]
-    const secretKey = path ? path.join('.') : field
+    const secretKey = keyPath.join('.')
     const secretFlag = secretSet.get(secretKey)
-    if (secretFlag !== undefined) return { field, landed: secretFlag }
+    if (secretFlag !== undefined) return { field, landed: op === 'unset' ? !secretFlag : secretFlag }
     const read = readPathInLayer(user, keyPath)
     if (op === 'set') {
       return { field, landed: read.found && jsonValuesEqual(read.value, value) }
@@ -146,234 +90,66 @@ function judgeLandedFields(fields: BridgeBatchOp[], view: { user?: unknown; secr
   })
 }
 
-const PENDING_SNAPSHOTS = new Map<'loading' | 'unavailable', ConfigFormSnapshot<never>>()
-
-function pendingSnapshot<T>(status: 'loading' | 'unavailable'): ConfigFormSnapshot<T> {
-  const held = PENDING_SNAPSHOTS.get(status)
-  if (held !== undefined) return held as unknown as ConfigFormSnapshot<T>
-  const snapshot: ConfigFormSnapshot<never> = {
-    status,
-    value: undefined,
-    base: undefined,
-    user: undefined,
-    revision: undefined,
-    writable: false,
+function shortNamespaceName(namespace: string): string {
+  for (const prefix of ['dsh-web-ui-', 'dsh-client-ui-', 'web-ui-', 'dsh-web-', 'ui-', 'dsh-'] as const) {
+    if (namespace.startsWith(prefix) && namespace.length > prefix.length) return namespace.slice(prefix.length)
   }
-  PENDING_SNAPSHOTS.set(status, snapshot)
-  return snapshot as unknown as ConfigFormSnapshot<T>
+  return namespace
 }
 
-function unavailableSnapshot<T>(): ConfigFormSnapshot<T> {
-  return pendingSnapshot<T>('unavailable')
-}
-
-type BridgeWriteOp = { op: 'set'; path: string[]; value?: unknown } | { op: 'unset'; path: string[] }
-
-/**
- * A ConfigForm over the bridge face. Mirrors the native controller's ordering
- * (serialized queue, revision-fenced writes, recovery read after a refusal)
- * but trusts the Host-answered view without re-running the wire-schema
- * validation: the Host already validated it, and the family cards bind
- * without a narrowing decoder.
- */
-class BridgeScopeController<T> implements ConfigForm<T> {
-  private readonly store: SnapshotStore<ConfigFormSnapshot<T>>
-  private readonly spec: ConfigFormSpec<T>
-  private tail: Promise<unknown> = Promise.resolve()
-  private disposed = false
-  /** Profile entry id the last accepted view carried; undefined until the Host answers one. */
-  private entryId: string | undefined
-
-  constructor(
-    private readonly api: BridgeSettingsFace,
-    spec: ConfigFormSpec<T>,
-  ) {
-    this.spec = spec
-    this.store = createSnapshotStore<ConfigFormSnapshot<T>>(pendingSnapshot<T>('loading'))
-  }
-
-  getSnapshot(): ConfigFormSnapshot<T> {
-    return this.store.getSnapshot()
-  }
-
-  subscribe(listener: () => void): () => void {
-    return this.store.subscribe(listener)
-  }
-
-  load(): Promise<void> {
-    return this.enqueue(() => this.read())
-  }
-
-  set(field: string, value: unknown): Promise<boolean> {
-    return this.enqueue(() => this.write({ op: 'set', path: [field], value }))
-  }
-
-  unset(field: string): Promise<boolean> {
-    return this.enqueue(() => this.write({ op: 'unset', path: [field] }))
-  }
-
-  /**
-   * Write every staged op in one bridge /mutate so the Host validate hook
-   * judges the whole batch (baseURL+model together) instead of each field in
-   * isolation.
-   * @param fields - the operations to apply, in order.
-   * @param expectedRevision - revision the caller read, when it holds one.
-   * @returns whether the Host accepted the whole batch; a refusal recovers
-   *   with a fresh view and answers false.
-   */
-  mutate(fields: readonly SettingsPathOpView[], expectedRevision?: number): Promise<boolean> {
-    const bridgeFields: BridgeBatchOp[] = fields.map(field => 'value' in field
-      ? { field: field.path.join('.'), op: field.op, value: field.value, path: [...field.path] }
-      : { field: field.path.join('.'), op: field.op, path: [...field.path] })
-    return this.enqueue(async () => (await this.writeBatch(bridgeFields, expectedRevision)).ok)
-  }
-
-  mutateBatch(fields: BridgeBatchOp[], expectedRevision?: number): Promise<BridgeBatchResult> {
-    return this.enqueue(() => this.writeBatch(fields, expectedRevision))
-  }
-
-  resolvedEntryId(): string | undefined {
-    return this.entryId
-  }
-
-  async dispose(): Promise<void> {
-    this.disposed = true
-    await this.tail
-  }
-
-  private enqueue<U>(operation: () => Promise<U>): Promise<U> {
-    if (this.disposed) return Promise.resolve(undefined as U)
-    const task = this.tail.then(async () => {
-      if (this.disposed) return undefined as U
-      return operation()
-    })
-    this.tail = task.catch(() => {})
-    return task
-  }
-
-  private async read(): Promise<void> {
-    let response: { result: BridgeDescribeResult }
-    try {
-      response = await this.api.settings.describe({})
-    } catch {
-      // A dropped bridge call must not strand the card in a permanent
-      // loading state: report the namespace unavailable, which the card
-      // renders as its explanation instead of a form.
-      if (!this.disposed) {
-        this.store.update((draft) => { draft.status = 'unavailable' })
-      }
-      return
-    }
-    if (!response.result.ok || this.disposed) {
-      if (!this.disposed) {
-        this.store.update((draft) => { draft.status = 'unavailable' })
-      }
-      return
-    }
-    const { namespaces, writable } = response.result.value
-    const view = namespaces.find(candidate => candidate.ns === this.spec.namespace)
-    if (view === undefined) {
-      this.entryId = undefined
-      this.store.update((draft) => {
-        draft.status = 'unavailable'
-        draft.writable = writable
-      })
-      return
-    }
-    this.accept(view.value, view, writable)
-  }
-
-  private async write(op: BridgeWriteOp): Promise<boolean> {
-    const revision = this.getSnapshot().revision
-    let response: { result: BridgeMutateResult }
-    try {
-      response = await this.api.settings.mutate({
-        ns: this.spec.namespace,
-        ops: [op],
-        ...revision === undefined ? {} : { expectedRevision: revision },
-      })
-    } catch {
-      await this.read()
-      return false
-    }
-    if (!response.result.ok || this.disposed) {
-      await this.read()
-      return false
-    }
-    this.accept(response.result.value.value, response.result.value, undefined)
-    return true
-  }
-
-  private async writeBatch(fields: BridgeBatchOp[], expectedRevision?: number): Promise<BridgeBatchResult> {
-    const revision = expectedRevision ?? this.getSnapshot().revision
-    const ops = fields.map(({ field, op, value, path }) => op === 'set'
-      ? { op, path: path ?? [field], value }
-      : { op, path: path ?? [field] })
-    let response: { result: BridgeMutateResult }
-    try {
-      response = await this.api.settings.mutate({
-        ns: this.spec.namespace,
-        ops,
-        ...revision === undefined ? {} : { expectedRevision: revision },
-      })
-    } catch {
-      await this.read()
-      return { ok: false, fields: [], code: 'internal', message: 'settings bridge unreachable' }
-    }
-    if (!response.result.ok || this.disposed) {
-      const refusal = response.result.ok === false ? response.result : { code: 'internal', message: 'settings bridge unreachable' }
-      await this.read()
-      return { ok: false, fields: [], code: refusal.code, message: refusal.message }
-    }
-    this.accept(response.result.value.value, response.result.value, undefined)
-    return { ok: true, fields: judgeLandedFields(fields, response.result.value) }
-  }
-
-  private accept(section: unknown, view: { base?: unknown; user?: unknown; revision: number; entryId?: string }, writable: boolean | undefined): void {
-    const decoded = this.spec.decode === undefined ? section as T : this.spec.decode(section)
-    this.entryId = view.entryId
-    this.store.update((draft) => {
-      draft.revision = view.revision
-      draft.base = view.base
-      draft.user = view.user
-      if (writable !== undefined) draft.writable = writable
-      if (decoded === undefined) return
-      draft.status = 'ready'
-      draft.value = decoded
-    })
-  }
-}
-
-export interface CompatScope<T> extends ConfigForm<T> {
-  /** Re-read the bridge controller's Host view (a no-op once the native form is bound). */
-  load(): Promise<void>
-  entryId(): string | undefined
-  mutateBatch?: (fields: BridgeBatchOp[], expectedRevision?: number) => Promise<BridgeBatchResult>
-  dispose(): void
-}
-
-interface DecodedSnapshot<T> {
-  source: ConfigFormSnapshot<T>
-  projected: ConfigFormSnapshot<T>
-}
-
-export interface CompatScopeOptions<T> {
-  namespace: string
-  decode?: (section: unknown) => T | undefined
-  /**
-   * The shared configuration forms service (ctx.configForms). Present on every
-   * 0.1.7 host: the wrapper then binds the native form of the profile entry
-   * that owns this namespace as soon as the bridge resolves its entry id —
-   * the transport that also works off loopback.
-   */
-  configForms?: ConfigForms
-  fetchFn?: typeof fetch
+function candidateEntryIds(namespace: string): string[] {
+  const short = shortNamespaceName(namespace)
+  return [...new Set([
+    namespace,
+    'web-ui-' + short,
+    'web-ui-' + namespace,
+    'ui-' + short,
+    'ui-' + namespace,
+    short,
+    'dsh-' + short,
+  ])]
 }
 
 /**
- * Narrow one ready native snapshot's section, keeping the value a previous
- * decode accepted when the decoder refuses the section.
+ * Resolve a family namespace to a profile entry id in the native describe mirror.
+ * Direct entry ids and conventional profile row ids win first; only then may a
+ * nested Config section (such as a skin-center sub-namespace) claim the namespace.
  */
+function resolveServedEntryId(rows: readonly SettingsNamespaceView[], namespace: string): string | undefined {
+  const servedIds = new Set(rows.map(row => row.ns))
+  for (const candidate of candidateEntryIds(namespace)) {
+    if (servedIds.has(candidate)) return candidate
+  }
+  for (const row of rows) {
+    if (isRecord(row.value) && Object.hasOwn(row.value, namespace) && isRecord(row.value[namespace])) {
+      return row.ns
+    }
+  }
+  return undefined
+}
+
+const LOADING_SNAPSHOT: ConfigFormSnapshot<never> = Object.freeze({
+  status: 'loading',
+  value: undefined,
+  base: undefined,
+  user: undefined,
+  revision: undefined,
+  writable: false,
+})
+
+const UNAVAILABLE_SNAPSHOTS: Readonly<Record<'writable' | 'readonly', ConfigFormSnapshot<never>>> = Object.freeze({
+  writable: Object.freeze({ ...LOADING_SNAPSHOT, status: 'unavailable' as const, writable: true }),
+  readonly: Object.freeze({ ...LOADING_SNAPSHOT, status: 'unavailable' as const, writable: false }),
+})
+
+function loadingSnapshot<T>(): ConfigFormSnapshot<T> {
+  return LOADING_SNAPSHOT as ConfigFormSnapshot<T>
+}
+
+function unavailableSnapshot<T>(writable: boolean): ConfigFormSnapshot<T> {
+  return (writable ? UNAVAILABLE_SNAPSHOTS.writable : UNAVAILABLE_SNAPSHOTS.readonly) as ConfigFormSnapshot<T>
+}
+
 function projectDecoded<T>(
   source: ConfigFormSnapshot<T>,
   decode: (section: unknown) => T | undefined,
@@ -381,180 +157,189 @@ function projectDecoded<T>(
 ): ConfigFormSnapshot<T> {
   const value = decode(source.value)
   if (value !== undefined) return { ...source, value }
-  if (previous === undefined) return { ...source, status: 'loading', value: undefined }
+  if (previous === undefined || previous.status !== 'ready') return { ...source, status: 'loading', value: undefined }
   return { ...source, status: previous.status, value: previous.value }
 }
 
+export interface CompatScope<T> extends ConfigForm<T> {
+  mutateBatch: (fields: readonly SettingsBatchOp[], expectedRevision?: number) => Promise<SettingsBatchResult>
+  dispose(): void
+}
+
+export interface CompatScopeOptions<T> {
+  namespace: string
+  decode?: (section: unknown) => T | undefined
+  configForms: ConfigForms
+  remote: SettingsBatchRemote
+}
+
 /**
- * Wrap the family transport: the native per-entry form when the Host serves
- * one for this namespace, the loopback bridge controller otherwise.
- * @param options - the namespace, the shared forms service, and the fetch seat.
- * @returns the compatibility form implementing the ConfigForm contract.
+ * Family ConfigForm over native ctx.configForms and the authenticated settings Remote.
+ * Namespace resolution follows the shared describe mirror without HTTP requests
+ * or extra invalidation listeners: the native mirror and form own refreshes.
  */
 export function createCompatScope<T>(options: CompatScopeOptions<T>): CompatScope<T> {
-  const { namespace, configForms, decode } = options
-  const fallback = options.fetchFn === undefined
-    ? undefined
-    : new BridgeScopeController<T>(createBridgeApi(options.fetchFn), { namespace, ...decode === undefined ? {} : { decode } })
-  /** The native per-entry form, bound the moment its profile entry id is known. */
-  let native: ConfigForm<T> | undefined
-  let nativeEntryId: string | undefined
-  let nativeUnsubscribe: (() => void) | undefined
-  let decoded: DecodedSnapshot<T> | undefined
+  const { namespace, decode, configForms, remote } = options
+  const describeFace = configForms.describe()
+  const listeners = new Set<() => void>()
+  let boundEntryId: string | undefined
+  let boundForm: ConfigForm<T> | undefined
+  let offBound: (() => void) | undefined
+  let offDescribe: (() => void) | undefined
+  let decodedCache: { source: ConfigFormSnapshot<T>; projected: ConfigFormSnapshot<T> } | undefined
+  let disposed = false
+  let snapshot: ConfigFormSnapshot<T> = loadingSnapshot<T>()
 
-  const projectNative = (form: ConfigForm<T>): ConfigFormSnapshot<T> => {
+  const readView = (): SettingsDescribeView | undefined => {
+    try {
+      return describeFace.getSnapshot().view
+    } catch {
+      return undefined
+    }
+  }
+
+  const projectBound = (form: ConfigForm<T>): ConfigFormSnapshot<T> => {
     const source = form.getSnapshot()
     if (decode === undefined) return source
-    if (decoded !== undefined && decoded.source === source) return decoded.projected
-    const projected = source.status === 'ready' ? projectDecoded(source, decode, decoded?.projected) : source
-    decoded = { source, projected }
+    if (decodedCache !== undefined && decodedCache.source === source) return decodedCache.projected
+    const projected = source.status === 'ready'
+      ? projectDecoded(source, decode, decodedCache?.projected)
+      : source
+    decodedCache = { source, projected }
     return projected
   }
 
-  function project(): ConfigFormSnapshot<T> {
-    if (native !== undefined) return projectNative(native)
-    return fallback?.getSnapshot() ?? unavailableSnapshot<T>()
+  const publish = (): void => {
+    if (disposed) return
+    const view = readView()
+    const next = boundForm !== undefined
+      ? projectBound(boundForm)
+      : view === undefined
+        ? loadingSnapshot<T>()
+        : unavailableSnapshot<T>(view.writable !== false)
+    if (Object.is(next, snapshot)) return
+    snapshot = next
+    for (const listener of [...listeners]) listener()
   }
 
-  const store = createSnapshotStore<ConfigFormSnapshot<T>>(project())
-  const publish = (): void => { store.set(project()) }
-
-  /**
-   * The profile entry ids the shared mirror serves, or undefined while it has
-   * no answer yet: an unanswered mirror is not evidence of absence.
-   */
-  const servedEntryIds = (): readonly string[] | undefined => {
-    try {
-      return configForms?.describe().getSnapshot().view?.namespaces.map(view => view.ns)
-    } catch {
-      // A mirror that refuses the read leaves the bridge as the only resolver.
-      return []
-    }
+  const unbindNative = (): void => {
+    offBound?.()
+    offBound = undefined
+    boundForm = undefined
+    boundEntryId = undefined
+    decodedCache = undefined
   }
 
-  const bindNative = (entryId: string): void => {
-    if (configForms === undefined || native !== undefined) return
-    let form: ConfigForm<T>
-    try {
-      form = configForms.get<T>(entryId)
-    } catch {
-      // The shared forms service only hands out forms for entries it serves;
-      // a refused id leaves the bridge controller in place.
+  const syncBinding = (): void => {
+    if (disposed) return
+    const view = readView()
+    if (view === undefined) {
+      if (boundForm !== undefined) unbindNative()
+      publish()
       return
     }
-    native = form
-    nativeEntryId = entryId
-    nativeUnsubscribe = form.subscribe(() => { if (native !== undefined) publish() })
+    const nextId = resolveServedEntryId(view.namespaces, namespace)
+    if (nextId === undefined) {
+      unbindNative()
+      publish()
+      return
+    }
+    if (nextId !== boundEntryId || boundForm === undefined) {
+      unbindNative()
+      let form: ConfigForm<T>
+      try {
+        form = configForms.get<T>(nextId)
+      } catch {
+        publish()
+        return
+      }
+      boundEntryId = nextId
+      boundForm = form
+      try {
+        offBound = form.subscribe(() => { publish() })
+      } catch {
+        offBound = undefined
+      }
+    }
     publish()
   }
 
-  /**
-   * Promote the transport to the native form the moment its profile entry id
-   * is known: through the bridge, which is the only place the namespace to
-   * entry-id mapping lives, or — for a caller that already binds by entry id —
-   * by the namespace itself being one of the served entry ids. A mirror that
-   * explicitly lacks the resolved id keeps the bridge: the native form would
-   * only report the namespace unavailable.
-   */
-  const promote = (): void => {
-    if (native !== undefined) return
-    const served = servedEntryIds()
-    const resolved = fallback?.resolvedEntryId()
-    if (resolved !== undefined && (served === undefined || served.includes(resolved))) {
-      bindNative(resolved)
-      return
-    }
-    if (native === undefined && served?.includes(namespace) === true) bindNative(namespace)
+  snapshot = loadingSnapshot<T>()
+  try {
+    offDescribe = describeFace.subscribe(() => { syncBinding() })
+  } catch {
+    offDescribe = undefined
+  }
+  syncBinding()
+  try {
+    void describeFace.ensure().catch(() => {})
+  } catch {
   }
 
-  const unsubscribes: Array<() => void> = []
-  if (fallback !== undefined) {
-    unsubscribes.push(fallback.subscribe(() => {
-      promote()
-      if (native === undefined) publish()
-    }))
-  }
-  if (configForms !== undefined) {
+  const mutateBatch = async (fields: readonly SettingsBatchOp[], expectedRevision?: number): Promise<SettingsBatchResult> => {
+    if (disposed) {
+      return { ok: false, fields: [], code: 'settings-disposed', message: 'the settings form is disposed' }
+    }
+    const view = readView()
+    const targetId = view === undefined ? undefined : resolveServedEntryId(view.namespaces, namespace)
+    if (view === undefined || targetId === undefined) {
+      return { ok: false, fields: [], code: 'settings-unavailable', message: 'settings namespace "' + namespace + '" is not served' }
+    }
+    const ops: SettingsPathOpView[] = fields.map(({ field, op, value, path }) => {
+      const targetPath = [...(path ?? [field])]
+      return op === 'set'
+        ? { op: 'set', path: targetPath, value: value as WireValue }
+        : { op: 'unset', path: targetPath }
+    })
+    const revision = expectedRevision ?? view.namespaces.find(row => row.ns === targetId)?.revision
+    let response: Awaited<ReturnType<SettingsBatchRemote['settings']['mutate']>>
     try {
-      unsubscribes.push(configForms.describe().subscribe(() => {
-        promote()
-        if (native === undefined) publish()
-      }))
+      response = await remote.settings.mutate(targetId, ops, revision)
+    } catch (error) {
+      return {
+        ok: false,
+        fields: [],
+        code: 'settings-unreachable',
+        message: error instanceof Error ? error.message : String(error),
+      }
+    }
+    if (!response.ok) {
+      try {
+        void describeFace.ensure({ refresh: true }).catch(() => {})
+      } catch {
+      }
+      return { ok: false, fields: [], code: response.error.code, message: response.error.message }
+    }
+    try {
+      describeFace.acceptView(response.value)
     } catch {
-      // A mirror without a subscription seat: the bridge read still promotes.
     }
-  }
-  promote()
-  if (native === undefined) {
-    // No entry id yet: the bridge read is what resolves it, and a page with
-    // no bridge seat publishes its terminal unavailable state instead.
-    if (fallback !== undefined) void fallback.load()
-    else publish()
-  }
-
-  /** The native batch surface: one atomic mutate, per-field landed flags read back. */
-  const nativeBatch = (form: ConfigForm<T>) => async (fields: BridgeBatchOp[], expectedRevision?: number): Promise<BridgeBatchResult> => {
-    const ops: SettingsPathOpView[] = fields.map(({ field, op, value, path }) => op === 'set'
-      ? { op, path: (path ?? [field]) as unknown as string[], value: value as WireValue }
-      : { op, path: (path ?? [field]) as unknown as string[] })
-    const accepted = await form.mutate(ops, expectedRevision ?? form.getSnapshot().revision)
-    if (!accepted) {
-      return { ok: false, fields: [], code: 'settings-rejected', message: 'the Host refused the settings mutation' }
-    }
-    // A redacted secret never appears in the user layer; the shared mirror
-    // exposes it as a declared secret slot instead, which is what the landed
-    // check reads.
-    const view = configForms?.describe().getSnapshot().view?.namespaces.find(candidate => candidate.ns === nativeEntryId)
     return {
       ok: true,
-      fields: judgeLandedFields(fields, {
-        user: form.getSnapshot().user,
-        ...view?.secrets === undefined ? {} : { secrets: [...view.secrets] },
-      }),
+      fields: judgeLandedFields(fields, { user: response.value.user, secrets: response.value.secrets }),
     }
   }
 
   return {
+    getSnapshot: () => snapshot,
+    subscribe: (listener) => {
+      if (disposed) return () => {}
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    set: (field, value) => boundForm?.set(field, value) ?? Promise.resolve(false),
+    unset: field => boundForm?.unset(field) ?? Promise.resolve(false),
+    mutate: (ops, expectedRevision) => boundForm?.mutate(ops, expectedRevision) ?? Promise.resolve(false),
+    mutateBatch,
     dispose: () => {
-      for (const unsubscribe of unsubscribes.splice(0)) unsubscribe()
-      nativeUnsubscribe?.()
-      nativeUnsubscribe = undefined
-      native = undefined
-      void fallback?.dispose()
-    },
-    entryId: () => nativeEntryId ?? fallback?.resolvedEntryId(),
-    getSnapshot: () => store.getSnapshot(),
-    subscribe: listener => store.subscribe(listener),
-    mutate: (ops: readonly SettingsPathOpView[], expectedRevision?: number) =>
-      native?.mutate(ops, expectedRevision) ?? fallback?.mutate(ops, expectedRevision) ?? Promise.resolve(false),
-    set: (field: string, value: unknown) =>
-      native?.set(field, value) ?? fallback?.set(field, value) ?? Promise.resolve(false),
-    unset: (field: string) =>
-      native?.unset(field) ?? fallback?.unset(field) ?? Promise.resolve(false),
-    load: async () => {
-      // The native form derives from the shared mirror, which refreshes
-      // itself; only the bridge controller needs an explicit re-read.
-      if (native !== undefined) return
-      await fallback?.load()
-    },
-    // Resolve the compatibility batch capability against the active transport
-    // at call time: the bridge controller may still be the transport when this
-    // wrapper is created and be replaced by the native form later.
-    get mutateBatch() {
-      if (native !== undefined) return nativeBatch(native)
-      return fallback?.mutateBatch.bind(fallback)
+      if (disposed) return
+      disposed = true
+      offDescribe?.()
+      offDescribe = undefined
+      unbindNative()
+      listeners.clear()
     },
   }
-}
-
-function isConfigFormsFace(value: unknown): value is ConfigForms {
-  if (typeof value !== 'object' || value === null) return false
-  const face = value as { get?: unknown; describe?: unknown }
-  return typeof face.get === 'function' && typeof face.describe === 'function'
-}
-
-function isRemoteFace(value: unknown): value is { $on: (event: string, callback: (namespace?: unknown) => void) => () => void } {
-  return typeof value === 'object' && value !== null && typeof (value as { $on?: unknown }).$on === 'function'
 }
 
 export interface WebUiSettingsBinderFace {
@@ -562,25 +347,13 @@ export interface WebUiSettingsBinderFace {
 }
 
 /**
- * The family settings binder, provided as the webUiSettings service. Its
- * bind() resolves the profile entry id through the bridge and hands back the
- * native shared form, falling back to the loopback bridge controller for a
- * page the entry id never reaches.
+ * The family settings binder, provided as the webUiSettings service. Every form
+ * binds through the shared native configForms service; writes go through native
+ * forms and the authenticated settings Remote surface.
  */
-export class WebUiSettingsBinder extends Service {
+export class WebUiSettingsBinder extends Service implements WebUiSettingsBinderFace {
   constructor(ctx: Context) {
     super(ctx, 'webUiSettings')
-  }
-
-  /**
-   * The binder itself under the previous cohort's seat name.
-   * @deprecated The 0.1.7 client serves no `ctx.settingsScope` service; this
-   * alias only keeps call sites written as
-   * `ctx.get('webUiSettings') ?? ctx.settingsScope` compiling while they are
-   * migrated to `ctx.get('webUiSettings')`.
-   */
-  get settingsScope(): WebUiSettingsBinder {
-    return this
   }
 
   /**
@@ -590,37 +363,13 @@ export class WebUiSettingsBinder extends Service {
    */
   bind<T>(spec: ConfigFormSpec<T>): ConfigForm<T> {
     const ctx = this.ctx
-    // The shared forms service is read through the service lookup instead of a
-    // hard inject: a deployment that serves no settings provider still loads
-    // this plugin, and the bridge controller then carries the whole form.
-    const forms = ctx.get('configForms')
     const scope = createCompatScope<T>({
       namespace: spec.namespace,
-      ...spec.decode === undefined ? {} : { decode: spec.decode },
-      ...isConfigFormsFace(forms) ? { configForms: forms } : {},
-      ...typeof fetch === 'function' ? { fetchFn: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init) } : {},
+      ...(spec.decode === undefined ? {} : { decode: spec.decode }),
+      configForms: ctx.configForms,
+      remote: ctx.remote,
     })
-    // Bridge refreshes ride the same invalidation edges as the settings
-    // document: forwarded entry updates and connection resets. The forwarded
-    // namespace is a profile entry id, so the resolved entry id is accepted
-    // alongside the family namespace the caller bound.
-    ctx.effect(() => {
-      const disposers: Array<() => void> = []
-      const remote = ctx.get('remote')
-      if (isRemoteFace(remote)) {
-        disposers.push(remote.$on('settings/document-updated', (namespace) => {
-          if (namespace !== undefined && String(namespace) !== spec.namespace && String(namespace) !== scope.entryId()) return
-          void scope.load()
-        }))
-      }
-      disposers.push(ctx.on('connection/reset', () => { void scope.load() }))
-      return () => {
-        for (const dispose of disposers) dispose()
-        // Release the scope's own subscriptions (bridge + native + mirror) so
-        // an unloaded plugin stops republishing into the shared stores.
-        scope.dispose()
-      }
-    }, 'web-ui-settings: compat form invalidation')
+    ctx.effect(() => () => { scope.dispose() }, 'web-ui-settings: bound settings form')
     return scope
   }
 }
@@ -628,12 +377,5 @@ export class WebUiSettingsBinder extends Service {
 declare module '@deepseek-ai/cordis' {
   interface Context {
     webUiSettings: WebUiSettingsBinder
-    /**
-     * @deprecated The previous cohort's settings binder seat. This package
-     * provides no service under this name; the property stays declared so
-     * family call sites written against 0.1.6 keep compiling until they are
-     * migrated to {@link Context.webUiSettings}.
-     */
-    settingsScope?: WebUiSettingsBinder
   }
 }

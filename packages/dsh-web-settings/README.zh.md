@@ -12,7 +12,7 @@
 
 <p align="center">
   <strong>DeepSeek Harness（DSH）官方 Web GUI 与桌面客户端统一偏好设置与插件配置中心</strong><br>
-  <em>全家桶设置分区 · 原生表单通道桥接 · 旧版设置无损迁移 · 界面外观与交互微调 · 模块化卡片槽位</em>
+  <em>全家桶设置分区 · 原生 ConfigForms 绑定 · Web 扩展页签 · 界面外观与交互偏好</em>
 </p>
 
 面向 DSH 设置页的 dsh web UI 设置插件组：在 DSH 设置页注册「Web 扩展」一级菜单项，归组扩展管理页、全家桶插件的启用开关与配置表单。
@@ -22,7 +22,7 @@
 - **统一 Web 扩展分区**：稳定的一级 `web-ui-plugins` 入口以二级 TAB 承载 Web 插件、皮肤、宠物、创意工坊和使用统计。Web 插件 TAB 归组其余 dsh web UI 家族卡片（task-board、liangshen、agents、browser-view 等），各卡独立展开后显示启用开关与配置表单。
 - **独立安装回退**：父级包缺席时，皮肤中心、桌面宠物、创意工坊与使用统计保留各自原一级设置入口；官方「插件」分区内置安装器，插件管理 Tab 由 `dsh-plugin-manager` 提供。
 - **家族插件不依赖本分组**：本包声明家族卡片注册的 list 槽 `web-ui.plugin.item`。本包已加载时家族插件注册进该槽；本包缺席时改注册官方插件管理页的 keyed 槽 `plugins.bundle.config`（以自身 bundle 包名为 key），因此只装家族插件、未装本分组的 profile 同样能触达每张卡片。
-- **原生设置通道**：0.1.7 的设置面以 profile entry id 定位每个配置表单。Host 侧桥接按 profile 行反查各全家桶命名空间所属的 entry id，并在 describe 响应里回传；浏览器半区据此绑定原生共享表单（`ctx.configForms`）。无法解析 entry id 的页面才退回 loopback HTTP 通道。
+- **原生设置绑定**：`webUiSettings` 服务提供由宿主共享 `ctx.configForms` 服务支撑的 `bind({ namespace, decode? })`。绑定从原生 `configForms.describe()` 镜像解析拥有该命名空间的 profile 条目，并委托给 `configForms.get(entryId)`，也支持 Config 将命名空间嵌套为子节的行；失效通知与重连刷新统一由共享镜像与原生表单处理。
 
 ## 安装
 
@@ -45,34 +45,18 @@ dsh plugin --profile web add link:$(pwd)/packages/dsh-web-settings
 
 ## 配置
 
-`trustedProxyHosts` 为空时，桥接仍仅限 loopback。认证反向代理与 DSH 运行在同一 Host 的部署，可以显式加入准确的 authority，并指定保存代理共享令牌的环境变量名：
+本包不提供插件配置 schema。家族卡片完全经由宿主原生配置表单与已认证的 settings Remote 平面读写设置；本包的宿主半区只提供用于挂载浏览器设置分组及其子槽的 bundle 行。
 
-```yaml
-- id: ui-web-ui-settings
-  config:
-    trustedProxyHosts:
-      - dsh.example.com
-    proxyTokenEnv: DSH_WEB_UI_SETTINGS_PROXY_TOKEN
-```
+家族命名空间依据 `ctx.configForms.describe()` 所服务的命名空间解析：先匹配准确的 profile entry id，再按约定的家族行 id（聚合 `web-ui-*`、独立 `ui-*` 或裸行 id）匹配，最后匹配已服务行 Config 值中声明的嵌套子节键。命名空间对应的 profile 条目必须在 profile 名单中有存活且就绪的插件行。
 
-为 DSH 和反向代理设置该环境变量。请生成专用的高熵值，不要把令牌值写入 `cordis.patch.yml`。在认证处理完成后，先替换内部请求头，再把请求转发到仅监听 loopback 的 DSH。Caddy 的 upstream 部分如下：
-
-```caddyfile
-reverse_proxy 127.0.0.1:3080 {
-    header_up X-Dsh-Web-Ui-Settings-Proxy-Token {$DSH_WEB_UI_SETTINGS_PROXY_TOKEN}
-}
-```
-
-带值的 `header_up` 会覆盖客户端提供的同名请求头。不要再同时删除同一字段：Caddy 2.6 会在分组操作中先设置、后删除。如果 Caddy 的 systemd 单元以 `caddy run --environ` 启动，请去掉该参数或严格保护其输出，因为该参数会在启动时打印环境变量。
-
-`settings.yaml` 中的 `web_settings_namespaces` 继续决定桥接开放哪些全家桶命名空间；未配置时使用内置全家桶列表。Host 首次启动时会一次性导入 `settings.yaml` 并重命名为 `settings.yaml.imported`，因此桥接依次读取该改名文件、0.1.7 之前的旧文档，只有在文件名确实指向设置文档时才把 Host 上报的 profile patch 当作设置文档。修改插件配置需要重启 DSH，`web_settings_namespaces` 则在每次桥接调用时重新读取。
+返回的表单实现原生 `ConfigForm` 契约（`getSnapshot`、`subscribe`、`set`、`unset`、`mutate`），并支持调用方可选的 `decode` 收窄：某节被拒绝时保留上一次已接受的值。批量调用方还会拿到 `mutateBatch(fields, expectedRevision?)`：它以一次原子的 `ctx.remote.settings.mutate` 调用携带版本栅栏写入，通过 `acceptView` 把脱敏后的应答折入共享镜像，并依据回读的用户层与密钥已配置标记报告逐字段落地结果，全程不暴露密钥值。
 
 ## 安全模型
 
-- 远程桥接默认关闭。直接访问仍与此前一致，同时要求 loopback socket 和 loopback Host。
-- 认证代理访问要求 loopback socket、规范且已配置的 Host、浏览器同源请求，以及由代理向 upstream 注入的共享令牌。浏览器不会收到该令牌。
-- 反向代理是认证边界：DSH 必须只监听 loopback，认证必须排在 `reverse_proxy` 之前，内部请求头必须由代理替换而不能透传客户端值。
-- 桥接只开放已注册全家桶命名空间与 `web_settings_namespaces` 的交集，不开放凭据、本机路径或其他 DSH 特权 API。
+- 本包在宿主与浏览器两侧都不注册 HTTP 路由，也不新增任何匿名端点；宿主半区只提供挂载浏览器设置分组的 bundle 行。
+- 所有设置读取都来自宿主设置域的共享 describe 镜像（`ctx.configForms`），镜像经由已认证的 `settings` Remote 命名空间在宿主侧脱敏后读取。
+- 所有写入都经过原生 `ConfigForm` 变更或已认证的 `ctx.remote.settings.mutate` Remote API，宿主 schema 校验、跨字段校验与版本栅栏冲突检查始终在 Host 侧执行。
+- 凭据与 schema 声明的密钥在所有读取路径上均保持脱敏；批量落地判断只读取脱敏后的用户层与布尔型密钥已配置标记，绝不读取密钥值。
 
 ## 故障排查
 
@@ -90,9 +74,9 @@ reverse_proxy 127.0.0.1:3080 {
 
 ## 已知限制
 
-- 仅当依赖的 `@deepseek-ai/dsh-client-ui-settings` 存在时，该菜单项才会出现在 dsh 设置页。
-- 认证代理模式本身不提供认证；没有正确配置并排序认证代理的部署必须让 `trustedProxyHosts` 保持为空。
-- 兼容桥只服务 dsh-web 全家桶设置，不会让 DSH 官方设置或凭据平面可被远程访问。
+- 仅当依赖的 `@deepseek-ai/dsh-client-ui-settings` 存在时，该菜单项才会出现在 dsh 设置页；binder 依赖宿主共享的 `ctx.configForms` 与已认证的 `remote.settings` 服务。
+- 家族卡片表单只有在 `ctx.configForms.describe()` 服务了匹配的 profile entry id（或以嵌套子节声明该命名空间的行）时才进入就绪；已应答镜像缺席的命名空间报告 `unavailable` 并在 describe 后续更新时自动恢复。
+- 配置写入要求宿主 settings provider 与 profile 文档接受写入（`writable`）；`mutateBatch` 把 Host 拒绝与传输失败以带 code 和 message 的 `ok: false` 结果返回，不会写入部分本地状态。
 
 ## 数据遥测
 

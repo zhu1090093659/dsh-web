@@ -2,12 +2,13 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { makeRoutes } from '../src/routes.ts'
 import { RUNTIME_ROUTE } from '../src/core/contract.ts'
 
-function fakeCtx() {
-  return { get: () => undefined, logger: { warn: vi.fn() } }
+function fakeCtx(): Context {
+  return { get: () => undefined, logger: { warn: vi.fn() } } as unknown as Context
 }
 
 function fakeRes() {
@@ -48,7 +49,7 @@ describe('mermaid vendor route', () => {
   it('user page loads the runtime from the host with an immutable cache header', () => {
     // Given a staged runtime bundle and a loopback request
     const assetPath = stagedAsset()
-    const route = makeRoutes(fakeCtx() as never, { assetPath })[0]!
+    const route = makeRoutes(fakeCtx(), { assetPath })[0]!
     const res = fakeRes()
     // When the browser half asks for it
     route.handler(request('GET'), res as unknown as ServerResponse)
@@ -62,7 +63,7 @@ describe('mermaid vendor route', () => {
 
   it('operator head probe gets the headers without a body', () => {
     // Given the same route
-    const route = makeRoutes(fakeCtx() as never, { assetPath: stagedAsset() })[0]!
+    const route = makeRoutes(fakeCtx(), { assetPath: stagedAsset() })[0]!
     const res = fakeRes()
     // When a HEAD probe arrives
     route.handler(request('HEAD'), res as unknown as ServerResponse)
@@ -75,7 +76,7 @@ describe('mermaid vendor route', () => {
   it('guest on the LAN is refused before the asset is read', () => {
     // Given the route and a request from the LAN
     const clickCtx = fakeCtx()
-    const route = makeRoutes(clickCtx as never, { assetPath: stagedAsset() })[0]!
+    const route = makeRoutes(clickCtx, { assetPath: stagedAsset() })[0]!
     const res = fakeRes()
     // When that request asks for the bundle
     route.handler(request('GET', '192.168.1.50'), res as unknown as ServerResponse)
@@ -87,7 +88,7 @@ describe('mermaid vendor route', () => {
   it('user page falls back to code blocks when the bundle is missing, with one warning', () => {
     // Given a route whose asset was never copied by the build
     const ctx = fakeCtx()
-    const route = makeRoutes(ctx as never, { assetPath: join(tmpdir(), 'dsh-diagrams-absent', 'mermaid.min.js') })[0]!
+    const route = makeRoutes(ctx, { assetPath: join(tmpdir(), 'dsh-diagrams-absent', 'mermaid.min.js') })[0]!
     const res = fakeRes()
     // When two requests arrive
     route.handler(request('GET'), res as unknown as ServerResponse)
@@ -100,7 +101,7 @@ describe('mermaid vendor route', () => {
   it('user on official Remote loads the runtime when connection admission accepts the request', () => {
     // Given a non-loopback request and the captured official Host connection reader
     const admit = vi.fn(() => ({ peer: { id: 'remote-peer' } }))
-    const route = makeRoutes(fakeCtx() as never, { assetPath: stagedAsset(), connection: () => ({ admit }) })[0]!
+    const route = makeRoutes(fakeCtx(), { assetPath: stagedAsset(), connection: () => ({ admit }) })[0]!
     const req = request('GET', '192.168.1.50')
     const res = fakeRes()
     // When that request asks for the runtime
@@ -115,7 +116,7 @@ describe('mermaid vendor route', () => {
     const readers = [undefined, () => ({ admit: () => ({ rejection: 401 }) }), () => ({ admit: () => { throw new Error('missing inject') } })]
     for (const connection of readers) {
       // When a remote request asks for the runtime
-      const route = makeRoutes(fakeCtx() as never, { assetPath: stagedAsset(), connection })[0]!
+      const route = makeRoutes(fakeCtx(), { assetPath: stagedAsset(), connection })[0]!
       const res = fakeRes()
       route.handler(request('GET', '192.168.1.50'), res as unknown as ServerResponse)
       // Then it stays fenced
@@ -125,8 +126,8 @@ describe('mermaid vendor route', () => {
 
   it('operator using only a paired-device-shaped service is refused', () => {
     // Given a context that exposes no official connection admission
-    const legacyCtx = { get: () => ({ isPairedDevice: () => true }), logger: { warn: vi.fn() } }
-    const route = makeRoutes(legacyCtx as never, { assetPath: stagedAsset() })[0]!
+    const legacyCtx = { get: () => ({ isPairedDevice: () => true }), logger: { warn: vi.fn() } } as unknown as Context
+    const route = makeRoutes(legacyCtx, { assetPath: stagedAsset() })[0]!
     const res = fakeRes()
     // When a remote request asks for the runtime
     route.handler(request('GET', '192.168.1.50'), res as unknown as ServerResponse)
@@ -136,7 +137,7 @@ describe('mermaid vendor route', () => {
 
   it('operator finds the bundle read-only: other methods answer 405', () => {
     // Given the route
-    const route = makeRoutes(fakeCtx() as never, { assetPath: stagedAsset() })[0]!
+    const route = makeRoutes(fakeCtx(), { assetPath: stagedAsset() })[0]!
     const res = fakeRes()
     // When a POST arrives
     route.handler(request('POST'), res as unknown as ServerResponse)

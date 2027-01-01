@@ -51,10 +51,15 @@ function messageOf(error: unknown): string {
 /** A Cordis proxy throws for an absent optional service; absence is not an error here. */
 function readService(ctx: Context, name: string): unknown {
   try {
-    return (ctx as unknown as { get(key: string): unknown }).get(name)
+    const service: unknown = ctx.get(name)
+    return service
   } catch {
     return undefined
   }
+}
+
+function isSandboxModeEvent(event: unknown): boolean {
+  return event !== null && typeof event === 'object' && (event as { readonly type?: unknown }).type === 'sandbox/mode'
 }
 
 function policyReader(ctx: Context, injected: SessionPolicyReader | undefined): SessionPolicyReader | undefined {
@@ -133,7 +138,9 @@ export function installPwshReplacement(ctx: Context, options: PwshReplacementOpt
   // Resolve on every evaluation because sandboxPolicy may register after this plugin mounts.
   const read = (): SessionPolicyReader | undefined => policyReader(ctx, options.policy)
   const watched = new Map<AgentScopeLike, WatchedScope>()
+  const listenerDisposers: Array<() => void> = []
   let warned = false
+  let stopped = false
   const warn = (message: string): void => {
     if (options.warn !== undefined) {
       try {
@@ -184,7 +191,7 @@ export function installPwshReplacement(ctx: Context, options: PwshReplacementOpt
 
   /** restrict() rejects unknown global names; tools/change retries after the host shell mounts. */
   const evaluate = (scope: AgentScopeLike): void => {
-    if (scope === null || typeof scope !== 'object') return
+    if (stopped || scope === null || typeof scope !== 'object') return
     const record = watch(scope)
     const verdict = servingVerdict(read(), record.session)
     if (verdict === 'unknown') {
@@ -232,31 +239,32 @@ export function installPwshReplacement(ctx: Context, options: PwshReplacementOpt
   }
 
   // Serial event listeners must return undefined rather than void.
-  ctx.on('agent/created', ({ agent }) => {
+  listenerDisposers.push(ctx.on('agent/created', ({ agent }) => {
     evaluate(agent as AgentScopeLike)
     return undefined
-  })
-  ctx.on('agent/disposed', ({ agent }) => { forget(agent as AgentScopeLike) })
+  }))
+  listenerDisposers.push(ctx.on('agent/disposed', ({ agent }) => { forget(agent as AgentScopeLike) }))
   // The host pwsh row may mount after this plugin; tools/change triggers a retry.
-  ctx.on('tools/change', () => {
+  listenerDisposers.push(ctx.on('tools/change', () => {
     for (const scope of [...watched.keys()]) evaluate(scope)
-  })
-  // A cold start may register sandboxPolicy after this plugin.
-  ctx.on('internal/service', (name: unknown) => {
-    if (options.policy !== undefined || name !== 'sandboxPolicy') return
-    for (const scope of [...watched.keys()]) evaluate(scope)
-  })
-  /**
-   * Session log events are not dispatched to this plugin scope, so listen globally.
-   * internal/dispatch precedes the log commit; defer one microtask to read the new mode.
-   */
-  ctx.on('internal/dispatch', (_mode, eventName, args) => {
-    if (eventName !== 'session/event') return
-    if (!Array.isArray(args)) return
-    const [session, event] = args as [unknown, { type?: unknown } | undefined]
-    if (event?.type !== 'sandbox/mode') return
-    queueMicrotask(() => { reevaluate(session) })
-  }, { global: true })
+  }))
+  // Re-run on service arrival or replacement; effect cleanup re-evaluates when the service leaves.
+  let policySubscription: { dispose: () => Promise<void> } | undefined
+  if (options.policy === undefined) {
+    policySubscription = ctx.inject(['sandboxPolicy'], (scope) => {
+      scope.effect(() => {
+        for (const watchedScope of [...watched.keys()]) evaluate(watchedScope)
+        return () => {
+          for (const watchedScope of [...watched.keys()]) evaluate(watchedScope)
+        }
+      }, 'dsh-win-bash: sandbox policy lifecycle')
+    })
+  }
+  // session/event fires after log commit and prepended sessionData folding, so the new mode is readable now.
+  listenerDisposers.push(ctx.on('session/event', (session, event) => {
+    if (!isSandboxModeEvent(event)) return
+    reevaluate(session)
+  }, { global: true }))
 
   const registry = readService(ctx, 'agents') as { list?: () => unknown[] } | undefined
   if (registry !== undefined && typeof registry.list === 'function') {
@@ -269,6 +277,16 @@ export function installPwshReplacement(ctx: Context, options: PwshReplacementOpt
   }
 
   ctx.effect(() => () => {
+    stopped = true
+    for (const dispose of listenerDisposers.splice(0)) {
+      try {
+        dispose()
+      } catch {
+      }
+    }
+    if (policySubscription !== undefined) {
+      void Promise.resolve(policySubscription.dispose()).catch(() => undefined)
+    }
     // Snapshot before forgetting scopes because forget mutates the map.
     for (const scope of [...watched.keys()]) forget(scope)
   }, 'dsh-win-bash: host pwsh replacement')

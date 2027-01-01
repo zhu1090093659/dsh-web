@@ -18,9 +18,7 @@ import {
   parseUpdateList,
   parseUpdateOutcomes,
   type InstalledPluginItem,
-  type InstallProgressItem,
   type PluginBatchUpdateResult,
-  type PluginFailuresSnapshot,
   type PluginUpdateItem,
   type PluginUpdateResult,
   type RestartMode,
@@ -28,6 +26,7 @@ import {
 } from '../core/protocol.ts'
 import { PLUGIN_MANAGER_SERVICE, type PluginManagerService } from '../core/service.ts'
 import { reportDailyHeartbeat } from './telemetry.ts'
+import type { UpdateCursor } from './PluginListToolbar.tsx'
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     'settings.pluginManager': PluginManagerKey
@@ -40,7 +39,6 @@ const RESTART_ENDPOINT = 'restart'
 
 // The GUI uses <base href="./">, so gateway URLs resolve from the entry directory.
 const GATEWAY_PREFIX = 'api/plugin-manager'
-const JOB_POLL_MS = 500
 const JOB_WAIT_MS = 7 * 60_000
 
 export const inject = ['slots', 'locale', 'connection']
@@ -54,18 +52,31 @@ interface GatewayJobWire {
   results?: unknown
 }
 
+export interface JobEventStream {
+  onmessage: ((event: MessageEvent<string>) => void) | null
+  onerror: ((event: Event) => void) | null
+  close(): void
+}
+
+export interface PluginManagerFaceOptions {
+  openJobStream?: (url: string) => JobEventStream
+  fetch?: typeof fetch
+}
+
 export type PluginManagerFace = PluginUpdatePatchInjected & PluginManagerService & {
   // Official channels expose no restart method, so restart always uses this loopback route.
   restart: () => Promise<RestartMode>
   restartPlan: () => Promise<RestartPlanWire>
-  updateAll: (ids: readonly string[]) => Promise<PluginBatchUpdateResult>
+  updateAll: (ids: readonly string[], onRow?: (row: UpdateCursor) => void) => Promise<PluginBatchUpdateResult>
 }
 
-export function createPluginManagerFace(ctx: ClientContext): PluginManagerFace {
+export function createPluginManagerFace(ctx: ClientContext, options: PluginManagerFaceOptions = {}): PluginManagerFace {
   const connection = ctx.get('connection') as ConnectionHandle
+  const fetchImpl: typeof fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init))
+  const openJobStream = options.openJobStream ?? ((url: string): JobEventStream => new EventSource(url))
 
   const gatewayJson = async (path: string, init?: RequestInit): Promise<unknown> => {
-    const response = await fetch(path, {
+    const response = await fetchImpl(path, {
       ...init,
       headers: { 'content-type': 'application/json', ...init?.headers },
     })
@@ -79,75 +90,87 @@ export function createPluginManagerFace(ctx: ClientContext): PluginManagerFace {
     return response.json()
   }
 
-  const waitJob = async (jobId: string): Promise<GatewayJobWire> => {
-    const deadline = Date.now() + JOB_WAIT_MS
-    for (;;) {
-      const body = await gatewayJson(`${GATEWAY_PREFIX}/status?job=${encodeURIComponent(jobId)}`) as { job?: GatewayJobWire }
-      const job = body.job
-      if (job === undefined) throw new Error('plugin-manager: gateway job vanished')
-      if (job.phase === 'done') return job
-      if (job.phase === 'error') throw new Error(job.error ?? 'plugin-manager: gateway job failed')
-      if (Date.now() > deadline) throw new Error('plugin-manager: gateway job timed out')
-      await new Promise(resolve => { setTimeout(resolve, JOB_POLL_MS) })
-    }
-  }
-
-  let gatewayInflight = false
+  const waitJob = (jobId: string, onJob?: (job: GatewayJobWire) => void): Promise<GatewayJobWire> =>
+    new Promise<GatewayJobWire>((resolve, reject) => {
+      let settled = false
+      let deadline: ReturnType<typeof setTimeout> | undefined
+      const source = openJobStream(`${GATEWAY_PREFIX}/events?job=${encodeURIComponent(jobId)}`)
+      const finish = (settle: () => void): void => {
+        if (settled) return
+        settled = true
+        if (deadline !== undefined) clearTimeout(deadline)
+        source.close()
+        settle()
+      }
+      source.onmessage = (event) => {
+        if (settled) return
+        let body: { job?: GatewayJobWire }
+        try {
+          body = JSON.parse(event.data) as { job?: GatewayJobWire }
+        } catch {
+          return
+        }
+        const job = body?.job
+        if (job === undefined || job === null || typeof job !== 'object') return
+        if (job.phase === 'done') finish(() => { resolve(job) })
+        else if (job.phase === 'error') finish(() => { reject(new Error(job.error ?? 'plugin-manager: gateway job failed')) })
+        else onJob?.(job)
+      }
+      source.onerror = () => {
+        finish(() => { reject(new Error('plugin-manager: gateway job stream closed')) })
+      }
+      deadline = setTimeout(() => {
+        finish(() => { reject(new Error('plugin-manager: gateway job timed out')) })
+      }, JOB_WAIT_MS)
+    })
 
   const gateway = {
     list: async (): Promise<InstalledPluginItem[]> =>
       parsePluginList(await gatewayJson(`${GATEWAY_PREFIX}/list`)),
     install: async (spec: string): Promise<InstalledPluginItem> => {
-      gatewayInflight = true
-      try {
-        const started = await gatewayJson(`${GATEWAY_PREFIX}/install`, {
-          method: 'POST',
-          body: JSON.stringify({ spec }),
-        }) as { jobId?: string }
-        if (started.jobId === undefined) throw new Error('plugin-manager: gateway install returned no job')
-        const job = await waitJob(started.jobId)
-        return parseInstalledPlugin({ plugin: job.plugin })
-      } finally {
-        gatewayInflight = false
-      }
+      const started = await gatewayJson(`${GATEWAY_PREFIX}/install`, {
+        method: 'POST',
+        body: JSON.stringify({ spec }),
+      }) as { jobId?: string }
+      if (started.jobId === undefined) throw new Error('plugin-manager: gateway install returned no job')
+      const job = await waitJob(started.jobId)
+      return parseInstalledPlugin({ plugin: job.plugin })
     },
     update: async (id: string): Promise<PluginUpdateResult> => {
-      gatewayInflight = true
-      try {
-        const started = await gatewayJson(`${GATEWAY_PREFIX}/update`, {
-          method: 'POST',
-          body: JSON.stringify({ id }),
-        }) as { jobId?: string }
-        if (started.jobId === undefined) throw new Error('plugin-manager: gateway update returned no job')
-        const job = await waitJob(started.jobId)
-        return {
-          plugin: parseInstalledPlugin({ plugin: job.plugin }),
-          // A done job may still need a restart before this process loads the update.
-          restartRequired: parseRestartRequired(job.restartRequired),
-        }
-      } finally {
-        gatewayInflight = false
+      const started = await gatewayJson(`${GATEWAY_PREFIX}/update`, {
+        method: 'POST',
+        body: JSON.stringify({ id }),
+      }) as { jobId?: string }
+      if (started.jobId === undefined) throw new Error('plugin-manager: gateway update returned no job')
+      const job = await waitJob(started.jobId)
+      return {
+        plugin: parseInstalledPlugin({ plugin: job.plugin }),
+        // A done job may still need a restart before this process loads the update.
+        restartRequired: parseRestartRequired(job.restartRequired),
       }
     },
-    updateAll: async (ids: readonly string[]): Promise<PluginBatchUpdateResult> => {
-      gatewayInflight = true
-      try {
-        const started = await gatewayJson(`${GATEWAY_PREFIX}/${UPDATES_ENDPOINT}`, {
-          method: 'POST',
-          body: JSON.stringify({ ids: [...ids] }),
-        }) as { jobId?: string }
-        if (started.jobId === undefined) throw new Error('plugin-manager: gateway updates returned no job')
-        const job = await waitJob(started.jobId)
-        return batchUpdateResult(parseUpdateOutcomes(job.results))
-      } finally {
-        gatewayInflight = false
-      }
+    updateAll: async (ids: readonly string[], onRow?: (row: UpdateCursor) => void): Promise<PluginBatchUpdateResult> => {
+      const started = await gatewayJson(`${GATEWAY_PREFIX}/${UPDATES_ENDPOINT}`, {
+        method: 'POST',
+        body: JSON.stringify({ ids: [...ids] }),
+      }) as { jobId?: string }
+      if (started.jobId === undefined) throw new Error('plugin-manager: gateway updates returned no job')
+      let lastCursor = ''
+      const job = await waitJob(started.jobId, (current) => {
+        if (onRow === undefined) return
+        const outcomes = parseUpdateOutcomes(current.results)
+        const runningIndex = outcomes.findIndex(row => row.phase === 'running')
+        const row = runningIndex < 0 ? undefined : outcomes[runningIndex]
+        if (row === undefined) return
+        const key = `${row.id}:${String(runningIndex)}:${String(outcomes.length)}`
+        if (key === lastCursor) return
+        lastCursor = key
+        onRow({ id: row.id, index: runningIndex + 1, total: outcomes.length })
+      })
+      return batchUpdateResult(parseUpdateOutcomes(job.results))
     },
     checkUpdates: async (): Promise<PluginUpdateItem[]> =>
       parseUpdateList(await gatewayJson(`${GATEWAY_PREFIX}/check-updates`)),
-    status: async (): Promise<InstallProgressItem> =>
-      gatewayInflight ? { kind: 'install', stage: 'download' } : { kind: 'idle', stage: 'fetch' },
-    failures: async (): Promise<PluginFailuresSnapshot> => ({ items: [], pluginRoot: '', safeMode: false }),
     restartPlan: async (): Promise<RestartPlanWire> =>
       parseRestartPlan(await gatewayJson(`${GATEWAY_PREFIX}/${RESTART_ENDPOINT}`)),
     restart: async (): Promise<RestartMode> =>
@@ -165,6 +188,18 @@ export function createPluginManagerFace(ctx: ClientContext): PluginManagerFace {
     }
   }
 
+  ctx.inject(['remote'], inner => {
+    inner.effect(() => {
+      const remote = inner.get('remote') as { $on?: (event: string, listener: () => void) => () => void } | undefined
+      let off: (() => void) | undefined
+      try {
+        off = remote?.$on?.('plugin-manager/changed', () => { notifyChange() })
+      } catch {
+      }
+      return () => { off?.() }
+    }, 'plugin-manager: face change feed')
+  })
+
   return {
     isLoopback: connection.isLoopback,
     list: () => gateway.list(),
@@ -178,8 +213,8 @@ export function createPluginManagerFace(ctx: ClientContext): PluginManagerFace {
       notifyChange()
       return item
     },
-    updateAll: async ids => {
-      const result = await gateway.updateAll(ids)
+    updateAll: async (ids, onRow) => {
+      const result = await gateway.updateAll(ids, onRow)
       // Notify consumers only when at least one batch row landed.
       if (result.applied.length > 0) notifyChange()
       return result
@@ -193,8 +228,6 @@ export function createPluginManagerFace(ctx: ClientContext): PluginManagerFace {
     checkUpdates: () => gateway.checkUpdates(),
     restartPlan: () => gateway.restartPlan(),
     restart: () => gateway.restart(),
-    status: () => gateway.status(),
-    failures: () => gateway.failures(),
     onChange: cb => {
       listeners.add(cb)
       return () => { listeners.delete(cb) }
@@ -236,7 +269,6 @@ export function apply(ctx: ClientContext): void {
         props: () => ({
           isLoopback: face.isLoopback,
           checkUpdates: face.checkUpdates,
-          update: face.update,
           updateAll: face.updateAll,
           restartPlan: face.restartPlan,
           restart: face.restart,

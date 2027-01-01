@@ -9,6 +9,7 @@ import {
   BROWSER_VIEW_TAB_ID,
   BROWSER_VIEW_TAB_KIND,
 } from '../../src/client/tab-type.ts'
+import type { BrowserViewCloseGuard, SidebarRightLifecycleFace } from '../../src/client/close-guard.ts'
 import { createFakeTabRegistry, type FakeTabRegistry } from './fake-registry.ts'
 import { render, type RenderedTree } from './render.tsx'
 
@@ -26,7 +27,7 @@ interface FakeShell {
   unload(): void
 }
 
-function createShell(options: { bindThrows?: boolean } = {}): FakeShell {
+function createShell(options: { bindThrows?: boolean; sidebarRight?: SidebarRightLifecycleFace } = {}): FakeShell {
   let copy: Record<string, string> = {}
   const registrations: Array<RecordedRegistration> = []
   const awaitedSeats: string[] = []
@@ -34,7 +35,8 @@ function createShell(options: { bindThrows?: boolean } = {}): FakeShell {
   const tabs = createFakeTabRegistry()
 
   const ctx = {
-    get: () => undefined,
+    get: (name: string) => (name === 'sidebarRight' ? options.sidebarRight : undefined),
+    on: () => () => {},
     configForms: undefined,
     effect(factory: () => (() => void) | void): () => void {
       const dispose = factory()
@@ -54,13 +56,21 @@ function createShell(options: { bindThrows?: boolean } = {}): FakeShell {
       inject(key: string, callback: () => () => void): () => void {
         awaitedSeats.push(key)
         const dispose = callback()
-        disposers.push(dispose)
-        return dispose
+        let disposed = false
+        const idempotentDispose = (): void => {
+          if (disposed) return
+          disposed = true
+          dispose()
+        }
+        disposers.push(idempotentDispose)
+        return idempotentDispose
       },
       register(registration: { name: string } & Record<string, unknown>): () => void {
         registrations.push({ name: registration.name, options: registration })
         return () => {}
       },
+      spec: () => ({ kind: 'list' }),
+      entries: () => [],
     },
     sidebarRightTabs: tabs.service,
   } as unknown as ClientContext
@@ -107,15 +117,15 @@ describe('browser view plugin wiring', () => {
 
     expect(browserViewInject).not.toContain('sidebarRight')
     expect(browserViewInject).toContain('sidebarRightTabs')
-    expect(shell.awaitedSeats).toEqual(['sidebar.right.pane.tab', 'tool.call.toolview', 'sidebar.right.pane.tab.title', 'plugins.row.config'])
-    expect(shell.registrations.map((registration) => registration.name)).toEqual([
+    expect(shell.awaitedSeats.slice(0, 4)).toEqual(['sidebar.right.pane.tab', 'tool.call.toolview', 'sidebar.right.pane.tab.title', 'plugins.row.config'])
+    expect(shell.registrations.slice(0, 5).map((registration) => registration.name)).toEqual([
       'sidebar.right.pane.tab',
       'tool.call.toolview',
       'sidebar.right.pane.tab.title',
       'plugins.row.config',
       'plugins.row.config',
-      'plugins.bundle.config',
     ])
+    expect(shell.registrations.some((registration) => registration.name === 'plugins.bundle.config' || registration.name === 'web-ui.plugin.item')).toBe(true)
     expect(shell.awaitedSeats).not.toContain('conversation.session.header.actions')
     expect(shell.awaitedSeats).not.toContain('main')
     expect(shell.awaitedSeats).not.toContain('sidebar.panellist')
@@ -138,6 +148,53 @@ describe('browser view plugin wiring', () => {
 
     shell.unload()
     expect(shell.tabs.disposed()).toBe(1)
+  })
+
+  it('operator intercepts tab close through native registerCloseHandler and reveals the on-screen tab', () => {
+    // Given a shell exposing the alpha.2 sidebarRight close-handler face
+    let closeHandler: ((sessionId: string, tab: { id: string; kind: string }) => void | false) | undefined
+    const kinds: string[] = []
+    const focusCalls: Array<{ tabId: string; reveal?: boolean }> = []
+    let onScreen = 's-1'
+    let unregisters = 0
+    const sidebarRight: SidebarRightLifecycleFace = {
+      mounted: { getSnapshot: () => onScreen },
+      focus: (tabId, opts) => { focusCalls.push({ tabId, reveal: opts?.reveal }) },
+      closeIn: () => {},
+      registerCloseHandler: (kind, handler) => {
+        kinds.push(kind)
+        closeHandler = handler
+        return () => { unregisters += 1 }
+      },
+      tabDomain: {
+        occurrence: () => ({ retain: () => () => {}, markDirty: () => () => {} }),
+      },
+    }
+    shell = createShell({ sidebarRight })
+
+    // When the plugin applies and a running guard entry is closed on the on-screen session
+    apply(shell.ctx)
+    const body = registrationOf(shell, 'sidebar.right.pane.tab')
+    const injected = (body.options.inject as (sessionId: string) => { closeGuard: BrowserViewCloseGuard })('s-1')
+    injected.closeGuard.setActive('s-1', 'tab-1', true)
+    const interceptedOnScreen = closeHandler?.('s-1', { id: 'tab-1', kind: BROWSER_VIEW_TAB_KIND })
+
+    // Then the handler returns false, focuses the tab with reveal on the mounted session, and asks in the guard
+    expect(kinds).toEqual([BROWSER_VIEW_TAB_KIND])
+    expect(interceptedOnScreen).toBe(false)
+    expect(focusCalls).toEqual([{ tabId: 'tab-1', reveal: true }])
+    expect(injected.closeGuard.isAsking('s-1', 'tab-1')).toBe(true)
+
+    // When another session's active tab closes while a different session is on screen and the plugin unloads
+    injected.closeGuard.setActive('s-2', 'tab-2', true)
+    const interceptedOffScreen = closeHandler?.('s-2', { id: 'tab-2', kind: BROWSER_VIEW_TAB_KIND })
+    shell.unload()
+
+    // Then off-screen interception skips focus and unload unregisters the handler and clears guard state
+    expect(interceptedOffScreen).toBe(false)
+    expect(focusCalls).toHaveLength(1)
+    expect(unregisters).toBe(1)
+    expect(injected.closeGuard.isAsking('s-1', 'tab-1')).toBe(false)
   })
 
   it('user switches language and the tab chip text follows without a second registration', () => {

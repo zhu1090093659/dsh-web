@@ -1,8 +1,7 @@
 /**
- * Selects the family seat from the dsh-web-settings service, never from seat declaration.
- * Official seats exist before external plugins apply, so probing them misroutes every card in family deployments.
- * Reconciles on slots/changed because the group may load later; the old entry is disposed before replacement.
- * Structural context types keep the shared tree independent of the client SDK.
+ * Selects the family seat from the dsh-web-settings service, never from seat declaration alone.
+ * Both candidate seats are watched through native ctx.slots.inject so registrations follow slot declaration lifetimes.
+ * The family seat is used only while the family group service and the family slot are both live.
  */
 
 export const FAMILY_PLUGIN_CARD_SEAT = 'web-ui.plugin.item'
@@ -13,14 +12,13 @@ export const FAMILY_GROUP_SERVICE = 'webUiSettings'
 
 export interface PluginCardSlots {
   register(options: never, component: never): unknown
-  /** Optional declaration probe; the target seat may appear after this plugin applies. */
-  spec?(key: string): unknown
+  inject(key: string, callback: () => () => void): () => void
 }
 
 export interface PluginCardContext {
   slots: PluginCardSlots
   get?(name: string): unknown
-  on?(event: never, listener: never): unknown
+  effect?(factory: () => () => void, label?: string): unknown
 }
 
 export interface SettingsPluginItemOwnerProps {
@@ -47,7 +45,6 @@ export function familyGroupLoaded(ctx: PluginCardContext): boolean {
   try {
     return get.call(ctx, FAMILY_GROUP_SERVICE) !== undefined
   } catch {
-    // A refused service lookup means the family group is absent.
     return false
   }
 }
@@ -56,7 +53,6 @@ function warnRefusedSeat(seat: string, error: unknown): void {
   try {
     console.warn(`[dsh-web] plugin card registration into "${seat}" was refused; the card will not render`, error)
   } catch {
-    // A failed warning must not break the plugin.
   }
 }
 
@@ -65,54 +61,92 @@ export function installPluginCard(ctx: PluginCardContext, seat: PluginCardSeat):
   const component = seat.component as never
   const inject = seat.inject as never
 
-  let dispose: (() => void) | undefined
-  let current: string | undefined
-  /** Registry changes fire synchronously from register and dispose; the latch prevents recursive duplicate registration. */
-  let reconciling = false
+  const registerSeat = (target: string): (() => void) => {
+    return slots.register((target === FAMILY_PLUGIN_CARD_SEAT
+      ? {
+        name: FAMILY_PLUGIN_CARD_SEAT,
+        id: seat.id,
+        ...(seat.order === undefined ? {} : { order: seat.order }),
+        ...(seat.label === undefined ? {} : { label: seat.label }),
+        locale: seat.locale,
+        ...(seat.children === undefined ? {} : { children: seat.children }),
+        ...(seat.inject === undefined ? {} : { inject }),
+      }
+      : {
+        name: OFFICIAL_PLUGIN_CARD_SEAT,
+        key: seat.bundle,
+        locale: seat.locale,
+        ...(seat.children === undefined ? {} : { children: seat.children }),
+        ...(seat.inject === undefined ? {} : { inject }),
+      }) as never, component) as () => void
+  }
 
-  const reconcile = (): void => {
-    if (reconciling) return
-    const target = familyGroupLoaded(ctx) ? FAMILY_PLUGIN_CARD_SEAT : OFFICIAL_PLUGIN_CARD_SEAT
-    if (current === target) return
-    // The family child seat may be declared after this card applies; wait instead of logging a refusal on every boot.
-    if (typeof slots.spec === 'function' && slots.spec(target) === undefined) return
-    reconciling = true
-    const previous = dispose
-    dispose = undefined
-    current = undefined
-    previous?.()
-    try {
-      dispose = slots.register((target === FAMILY_PLUGIN_CARD_SEAT
-        ? {
-          name: FAMILY_PLUGIN_CARD_SEAT,
-          id: seat.id,
-          ...(seat.order === undefined ? {} : { order: seat.order }),
-          ...(seat.label === undefined ? {} : { label: seat.label }),
-          locale: seat.locale,
-          ...(seat.children === undefined ? {} : { children: seat.children }),
-          ...(seat.inject === undefined ? {} : { inject }),
+  const setup = (): (() => void) => {
+    let disposed = false
+    let familySlotLive = false
+    let officialSlotLive = false
+    let current: string | undefined
+    let currentDispose: (() => void) | undefined
+    let reconciling = false
+
+    const desiredSeat = (): string | undefined => {
+      if (familySlotLive && familyGroupLoaded(ctx)) return FAMILY_PLUGIN_CARD_SEAT
+      return officialSlotLive ? OFFICIAL_PLUGIN_CARD_SEAT : undefined
+    }
+
+    const reconcile = (): void => {
+      if (disposed || reconciling) return
+      if (current === desiredSeat()) return
+      reconciling = true
+      try {
+        const previousDispose = currentDispose
+        currentDispose = undefined
+        current = undefined
+        previousDispose?.()
+        const target = desiredSeat()
+        if (disposed || target === undefined) return
+        try {
+          currentDispose = registerSeat(target)
+          current = target
+        } catch (error) {
+          warnRefusedSeat(target, error)
         }
-        : {
-          name: OFFICIAL_PLUGIN_CARD_SEAT,
-          key: seat.bundle,
-          locale: seat.locale,
-          ...(seat.children === undefined ? {} : { children: seat.children }),
-          ...(seat.inject === undefined ? {} : { inject }),
-        }) as never, component) as () => void
-      current = target
-    } catch (error) {
-      warnRefusedSeat(target, error)
-    } finally {
-      reconciling = false
+      } finally {
+        reconciling = false
+      }
+    }
+
+    const offFamily = slots.inject(FAMILY_PLUGIN_CARD_SEAT, () => {
+      familySlotLive = true
+      reconcile()
+      return () => {
+        familySlotLive = false
+        reconcile()
+      }
+    })
+    const offOfficial = slots.inject(OFFICIAL_PLUGIN_CARD_SEAT, () => {
+      officialSlotLive = true
+      reconcile()
+      return () => {
+        officialSlotLive = false
+        reconcile()
+      }
+    })
+
+    return () => {
+      if (disposed) return
+      disposed = true
+      offFamily()
+      offOfficial()
+      currentDispose?.()
+      currentDispose = undefined
+      current = undefined
     }
   }
 
-  if (typeof ctx.on === 'function') {
-    try {
-      ctx.on('slots/changed' as never, (() => { reconcile() }) as never)
-    } catch {
-      // A refused subscription leaves the initial seat choice in place.
-    }
+  if (typeof ctx.effect === 'function') {
+    ctx.effect(setup, 'dsh-web: plugin card seat')
+  } else {
+    setup()
   }
-  reconcile()
 }

@@ -7,16 +7,17 @@ const ENTRY_IDS = ['web-ui-example', 'ui-example', 'example'] as const
 
 function fakeForm(entryId: string) {
   const listeners = new Set<() => void>()
+  let snapshot = {
+    status: 'ready' as const,
+    value: { enabled: true },
+    base: undefined,
+    user: undefined,
+    revision: 1,
+    writable: true,
+  }
   return {
     entryId,
-    getSnapshot: () => ({
-      status: 'ready' as const,
-      value: { enabled: true },
-      base: undefined,
-      user: undefined,
-      revision: 1,
-      writable: true,
-    }),
+    getSnapshot: () => snapshot,
     subscribe: (listener: () => void) => {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
@@ -24,17 +25,25 @@ function fakeForm(entryId: string) {
     set: async () => true,
     unset: async () => true,
     mutate: async () => true,
+    activeListeners: () => listeners.size,
+    publishEnabled: (enabled: boolean, revision: number) => {
+      snapshot = { ...snapshot, value: { enabled }, revision }
+      for (const listener of [...listeners]) listener()
+    },
   }
 }
 
 function service(rows?: string[]) {
   const requests: string[] = []
+  const created: Array<ReturnType<typeof fakeForm>> = []
   const mirrorListeners = new Set<() => void>()
   const state = { rows }
   const forms = {
     get: vi.fn((entryId: string) => {
       requests.push(entryId)
-      return fakeForm(entryId)
+      const form = fakeForm(entryId)
+      created.push(form)
+      return form
     }),
     describe: () => ({
       getSnapshot: () => (state.rows === undefined
@@ -53,6 +62,14 @@ function service(rows?: string[]) {
   return {
     forms,
     requests,
+    mirrorListenerCount: () => mirrorListeners.size,
+    activeBoundListeners: (entryId?: string) =>
+      created
+        .filter(form => entryId === undefined || form.entryId === entryId)
+        .reduce((sum, form) => sum + form.activeListeners(), 0),
+    publishBound: (entryId: string, enabled: boolean, revision: number) => {
+      for (const form of created.filter(item => item.entryId === entryId)) form.publishEnabled(enabled, revision)
+    },
     answer: (next: string[]) => {
       state.rows = next
       for (const listener of [...mirrorListeners]) listener()
@@ -147,5 +164,86 @@ describe('createServedEntryForm', () => {
     await expect(form.set('enabled', false)).resolves.toBe(true)
     await expect(form.unset('enabled')).resolves.toBe(true)
     await expect(form.mutate([])).resolves.toBe(true)
+  })
+})
+
+describe('createServedEntryForm subscription lifecycle', () => {
+  it('user last unsubscribe releases both the describe subscription and the bound form subscription', () => {
+    // Given a subscribed fallback form bound to the aggregate row
+    const h = service(['web-ui-example'])
+    const form = createServedEntryForm<{ enabled: boolean }>({ forms: h.forms, entryIds: ENTRY_IDS })
+    const unsubscribe = form.subscribe(() => {})
+    expect(h.mirrorListenerCount()).toBe(1)
+    expect(h.activeBoundListeners('web-ui-example')).toBe(1)
+    // When the last listener unsubscribes
+    unsubscribe()
+    // Then both upstream subscriptions are released
+    expect(h.mirrorListenerCount()).toBe(0)
+    expect(h.activeBoundListeners()).toBe(0)
+  })
+
+  it('user unsubscribe of one of two listeners keeps the shared subscriptions alive until the last one leaves', () => {
+    // Given two listeners attached to the same fallback form
+    const h = service(['web-ui-example'])
+    const form = createServedEntryForm<{ enabled: boolean }>({ forms: h.forms, entryIds: ENTRY_IDS })
+    const firstSeen: boolean[] = []
+    const secondSeen: boolean[] = []
+    const offFirst = form.subscribe(() => { firstSeen.push(form.getSnapshot().value.enabled) })
+    const offSecond = form.subscribe(() => { secondSeen.push(form.getSnapshot().value.enabled) })
+    // When only the first listener unsubscribes and the bound form later publishes
+    offFirst()
+    h.publishBound('web-ui-example', false, 2)
+    // Then upstream stays subscribed, only the second listener is notified, and the final leave releases both
+    expect(h.mirrorListenerCount()).toBe(1)
+    expect(h.activeBoundListeners()).toBe(1)
+    expect(firstSeen).toEqual([])
+    expect(secondSeen).toEqual([false])
+    offSecond()
+    expect(h.mirrorListenerCount()).toBe(0)
+    expect(h.activeBoundListeners()).toBe(0)
+  })
+
+  it('user next subscribe after release rebinds to the current mirror answer and resumes updates', () => {
+    // Given a form that subscribed, unsubscribed its last listener, and missed a mirror row move while idle
+    const h = service(['web-ui-example'])
+    const form = createServedEntryForm<{ enabled: boolean }>({ forms: h.forms, entryIds: ENTRY_IDS })
+    const firstUnsubscribe = form.subscribe(() => {})
+    firstUnsubscribe()
+    h.answer(['ui-example'])
+    expect(h.requests).toEqual(['web-ui-example'])
+    const seen: boolean[] = []
+    // When a new listener subscribes and the rebound native form publishes
+    const secondUnsubscribe = form.subscribe(() => { seen.push(form.getSnapshot().value.enabled) })
+    h.publishBound('ui-example', false, 7)
+    // Then it binds the mirror's current row, delegates snapshot reads and forwards fresh events
+    expect(h.requests).toEqual(['web-ui-example', 'ui-example'])
+    expect(h.mirrorListenerCount()).toBe(1)
+    expect(h.activeBoundListeners('web-ui-example')).toBe(0)
+    expect(h.activeBoundListeners('ui-example')).toBe(1)
+    expect(form.getSnapshot().value).toEqual({ enabled: false })
+    expect(form.getSnapshot().revision).toBe(7)
+    expect(seen).toEqual([true, false])
+    secondUnsubscribe()
+    expect(h.mirrorListenerCount()).toBe(0)
+    expect(h.activeBoundListeners('ui-example')).toBe(0)
+  })
+
+  it('user unmount cleanup stops forwarding native form updates after last unsubscribe', () => {
+    // Given a listener that already received one live update before unmount
+    const h = service(['web-ui-example'])
+    const form = createServedEntryForm<{ enabled: boolean }>({ forms: h.forms, entryIds: ENTRY_IDS })
+    const seen: Array<{ enabled: boolean; revision: number }> = []
+    const unsubscribe = form.subscribe(() => {
+      const snap = form.getSnapshot()
+      seen.push({ enabled: snap.value.enabled, revision: snap.revision ?? 0 })
+    })
+    h.publishBound('web-ui-example', false, 2)
+    // When the listener unmounts and the native form keeps changing
+    unsubscribe()
+    h.publishBound('web-ui-example', true, 3)
+    // Then no post-unmount notification reaches the unmounted consumer
+    expect(seen).toEqual([{ enabled: false, revision: 2 }])
+    expect(h.activeBoundListeners()).toBe(0)
+    expect(h.mirrorListenerCount()).toBe(0)
   })
 })

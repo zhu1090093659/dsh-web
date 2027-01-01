@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { readJsonBody, withIdentityEncoding, writeJson } from './http.ts'
 import { isLoopbackRequest } from './loopback.ts'
-import { findDshBinary, spawnDsh, unsafeSpecReason, type CliGateway, type GatewayUpdateEntry } from './gateway.ts'
+import { findDshBinary, spawnDsh, unsafeSpecReason, type CliGateway, type GatewayJob, type GatewayUpdateEntry } from './gateway.ts'
 import { dshRequirementOf, parseDshVersion } from '../core/version.ts'
 import { evaluateDshCompatibility } from './dsh-compat.ts'
 import { readManifestVersion, readPatchText, type ProfileFacts } from './profile.ts'
@@ -26,6 +26,8 @@ const VERSION_ESCALATION_TIMEOUT_MS = 5_000
 const VERSION_PROBE_TTL_MS = 5 * 60_000
 
 const VERSION_PROBE_COOLDOWN_MS = 60_000
+
+const JOB_EVENTS_HEARTBEAT_MS = 25_000
 
 
 
@@ -427,6 +429,67 @@ export function makeGatewayRoutes(deps: GatewayRouteDeps): WebRoute[] {
     writeJson(res, 200, { job })
   }
 
+  const eventsHandler = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    if (req.method !== 'GET') {
+      writeJson(res, 405, { error: 'plugin-manager: events needs GET' })
+      return
+    }
+    const jobId = new URL(req.url ?? '/', 'http://localhost').searchParams.get('job')
+    if (jobId === null || jobId === '') {
+      writeJson(res, 400, { error: 'plugin-manager: events needs a job id' })
+      return
+    }
+    if (gateway.status(jobId) === undefined) {
+      writeJson(res, 404, { error: 'plugin-manager: unknown job' })
+      return
+    }
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache',
+      connection: 'keep-alive',
+    })
+    let heartbeat: ReturnType<typeof setInterval> | undefined
+    let release: (() => void) | undefined
+    const cleanup = (): void => {
+      if (heartbeat !== undefined) {
+        clearInterval(heartbeat)
+        heartbeat = undefined
+      }
+      const unsubscribe = release
+      release = undefined
+      unsubscribe?.()
+    }
+    const stop = (): void => {
+      if (heartbeat === undefined && release === undefined) return
+      cleanup()
+      if (!res.writableEnded && !res.destroyed) res.end()
+    }
+    const drop = (): void => {
+      if (heartbeat === undefined && release === undefined) return
+      cleanup()
+      res.destroy()
+    }
+    const write = (chunk: string): void => {
+      if (heartbeat === undefined || res.writableEnded || res.destroyed) return
+      res.write(chunk, (error) => { if (error !== null && error !== undefined) drop() })
+    }
+    const push = (job: GatewayJob): void => {
+      write(`data: ${JSON.stringify({ job })}\n\n`)
+      if (job.phase !== 'running') stop()
+    }
+    release = gateway.subscribe((job) => {
+      if (job.id === jobId) push(job)
+    })
+    heartbeat = setInterval(() => {
+      write(': ping\n\n')
+    }, JOB_EVENTS_HEARTBEAT_MS)
+    req.once('close', stop)
+    res.once('close', stop)
+    res.on('error', () => { drop() })
+    const current = gateway.status(jobId)
+    if (current !== undefined) push(current)
+  }
+
   // Legacy /plugin-installer RPC detection is retired; keep /mode returning ok for callers such as dsh-usage.
   const modeHandler = async (_req: IncomingMessage, res: ServerResponse): Promise<void> => {
     writeJson(res, 200, { official: false })
@@ -535,6 +598,7 @@ export function makeGatewayRoutes(deps: GatewayRouteDeps): WebRoute[] {
     { kind: 'exact', path: `${GATEWAY_PREFIX}/update`, handler: guard(updateHandler) },
     { kind: 'exact', path: `${GATEWAY_PREFIX}/updates`, handler: guard(updatesHandler) },
     { kind: 'exact', path: `${GATEWAY_PREFIX}/status`, handler: guard(statusHandler) },
+    { kind: 'exact', path: `${GATEWAY_PREFIX}/events`, handler: guard(eventsHandler) },
     { kind: 'exact', path: `${GATEWAY_PREFIX}/mode`, handler: guard(modeHandler) },
     { kind: 'exact', path: `${GATEWAY_PREFIX}/check-updates`, handler: guard(checkUpdatesHandler) },
     { kind: 'exact', path: `${GATEWAY_PREFIX}/restart`, handler: guard(restartHandler) },

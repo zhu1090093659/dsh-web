@@ -15,9 +15,7 @@ interface LookupCtx {
 export function isConnectionOrLoopbackAllowed(ctx: LookupCtx, request: IncomingMessage): boolean {
   if (isLoopbackRequest(request)) return true
   try {
-    const candidate = typeof ctx.get === 'function'
-      ? ctx.get('connection')
-      : ctx.connection
+    const candidate = ctx.get?.('connection') ?? ctx.connection
     if (candidate === undefined || candidate === null || typeof (candidate as ConnectionAdmitAccess).admit !== 'function') {
       return false
     }

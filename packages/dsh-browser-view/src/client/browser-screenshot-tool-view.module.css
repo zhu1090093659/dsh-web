@@ -14,12 +14,6 @@
   color: var(--dsw-alias-label-secondary);
 }
 
-.dims {
-  font-size: 11px;
-  color: var(--dsw-alias-label-tertiary);
-  white-space: nowrap;
-}
-
 .body {
   display: flex;
   flex-direction: column;

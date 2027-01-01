@@ -15,7 +15,7 @@ import type { SshEngine } from './engine.ts'
 import { hasClusterSelector } from './engine/cluster.ts'
 import { TerminalSessionRegistry } from './engine/terminal-sessions.ts'
 import { RemoteProjectsManager } from './remote-projects/manager.ts'
-import { RemoteSessionMirror } from './remote-projects/mirror.ts'
+import { RemoteSessionMirror, type MirrorContext } from './remote-projects/mirror.ts'
 import { makeRemoteProjectsRoutes } from './remote-projects/routes.ts'
 import { createRemoteHarnessBridge } from './remote-projects/harness.ts'
 import { readJsonBody, writeJson } from './http.ts'
@@ -63,7 +63,7 @@ export interface SshRoutesDeps {
 
   maxDownloadBytes?: number
   remoteProjects?: RemoteProjectsManager
-  ctx?: { get?(name: string): unknown; logger?: { warn?(message: string): void } }
+  ctx?: MirrorContext
 }
 
 

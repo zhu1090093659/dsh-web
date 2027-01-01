@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { createBrowserViewCloseGuard, supportsOccurrenceLifecycle, type SidebarRightLifecycleFace } from '../src/client/close-guard.ts'
+import { createBrowserViewCloseGuard, type SidebarRightLifecycleFace } from '../src/client/close-guard.ts'
 import { BrowserViewPanel, type BrowserViewSocketFactory } from '../src/client/panel.tsx'
 import type { BrowserViewSocketHandlers } from '../src/client/socket.ts'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -44,6 +44,8 @@ describe('browser-view right-pane lifecycle guard', () => {
     const sidebarRight: SidebarRightLifecycleFace = {
       mounted: { getSnapshot: () => 's-1' },
       closeIn: (sessionId, tabId) => { closes.push({ sessionId, tabId }) },
+      focus: () => {},
+      registerCloseHandler: () => () => {},
       tabDomain: {
         occurrence: () => ({
           retain: () => {
@@ -100,20 +102,48 @@ describe('browser-view right-pane lifecycle guard', () => {
     act(() => { buttonsAgain[1]?.click() })
     expect(closes).toEqual([{ sessionId: 's-1', tabId: 'tab-1' }])
     // When that closeIn did not run the registered close handler, the bypass is not left armed
-    expect(closeGuard.shouldInterceptClose('s-1', 'tab-1')).toBe(true)
+    let rearmed = false
+    act(() => { rearmed = closeGuard.shouldInterceptClose('s-1', 'tab-1') })
+    expect(rearmed).toBe(true)
   })
 
-  it('operator on a sidebarRight without occurrence retain/markDirty sees silent degradation', () => {
-    // Given a sidebarRight double without retain/markDirty
-    const legacySidebar: SidebarRightLifecycleFace = {
+  it('operator keeps the panel mounted when tabDomain occurrence throws for an unreconciled record', () => {
+    // Given a sidebarRight whose occurrence lookup throws until the record is reconciled
+    let lookups = 0
+    const throwingSidebar: SidebarRightLifecycleFace = {
       mounted: { getSnapshot: () => 's-1' },
-      tabDomain: { occurrence: () => ({}) },
+      focus: () => {},
+      closeIn: () => {},
+      registerCloseHandler: () => () => {},
+      tabDomain: {
+        occurrence: () => {
+          lookups += 1
+          throw new Error('record has not been reconciled')
+        },
+      },
     }
-    // When probing lifecycle support
-    const supported = supportsOccurrenceLifecycle(legacySidebar, 's-1', 'tab-1')
-    // Then both legacy and absent sidebar surfaces report unsupported
-    expect(supported).toBe(false)
-    expect(supportsOccurrenceLifecycle(undefined, 's-1', 'tab-1')).toBe(false)
+    const closeGuard = createBrowserViewCloseGuard()
+    let handlers!: BrowserViewSocketHandlers
+    const socketFactory: BrowserViewSocketFactory = (h) => {
+      handlers = h
+      return { send: vi.fn(), close: vi.fn(), status: () => 'open' }
+    }
+    const useTabInfo = () => ({ tab: { id: 'tab-1' } })
+
+    // When the panel mounts and monitoring becomes active and dirty
+    const el = renderPanel({ t, sessionId: 's-1', closeGuard, sidebarRight: throwingSidebar, useTabInfo, socketFactory })
+    act(() => {
+      handlers.onStatus?.('open')
+      handlers.onState?.({
+        running: true,
+        activeTabId: 'p-1',
+        tabs: [{ id: 'p-1', url: 'https://example.com', title: 'Example', origin: 'created', loading: false }],
+      })
+    })
+
+    // Then native occurrence lookups ran without pre-probing and the panel stayed mounted
+    expect(lookups).toBeGreaterThan(0)
+    expect(el.querySelector('[data-dsh-part="panel"]')?.getAttribute('data-dsh-plugin')).toBe('browser-view')
   })
 
   it('operator confirming close lets exactly one close handler pass and re-arms when closeIn does not run it', () => {

@@ -115,8 +115,9 @@ export function registerWinBash(ctx: Context, config: WinBashConfig, runtime: Ru
     const id = (session as { readonly id?: unknown }).id
     if (typeof id !== 'string' || id === '') return undefined
     try {
-      const registry = (ctx as { get?: (name: string) => unknown }).get?.('agents') as { get?: (sid: string) => unknown } | undefined
-      const found = registry?.get?.(id)
+      const registry = ctx.get('agents')
+      if (registry === undefined) return undefined
+      const found = registry.get(id as Parameters<typeof registry.get>[0])
       return found !== null && typeof found === 'object' ? found : undefined
     } catch {
       return undefined

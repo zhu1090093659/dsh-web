@@ -75,8 +75,7 @@ interface ProjcacheRecordShape {
  * harness names the file from the id form it is holding, so a session's cache
  * lives under the canonical `session-<id>` spelling or the bare one. The
  * canonical spelling is tried first: it is what every archive id already is,
- * so a cache written under it costs exactly one read. `scrubProjcache` deletes
- * under both spellings for the same reason.
+ * so a cache written under it costs exactly one read.
  */
 function projcacheSpellings(id: string): readonly string[] {
   const canonical = canonicalSessionId(id)

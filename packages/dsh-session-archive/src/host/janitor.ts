@@ -1,5 +1,4 @@
 
-import { existsSync, readFileSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import {
@@ -14,7 +13,6 @@ import type {
   AutoStateView,
   BatchResponse,
   InventoryView,
-  OpReason,
   OpResult,
   RunStats,
   SessionPreviewView,
@@ -31,22 +29,10 @@ import {
 } from './ledger.ts'
 import { DirIndexCache } from './dir-index-cache.ts'
 import { TtlMemo } from './ttl-memo.ts'
-import {
-  assertSessionDirInsideRoot,
-  canonicalSessionId,
-  deleteRdbSession,
-  hasOfficialSqliteMarker,
-  hasRdbSession,
-  indexSessionDirs,
-  isSessionRdb,
-  officialSqliteDbPath,
-  rdbDbPaths,
-  readOfficialSqliteSessionIds,
-  removeSessionDir,
-} from './session-files.ts'
+import { canonicalSessionId, indexSessionDirs } from './session-files.ts'
 import { dshHome as resolveDshHome } from '../dsh-home.ts'
 import { combineAbortSignals, readFiberSignal, runAsFiberTask, tryRunAsFiberTask } from './fiber-lifecycle.ts'
-import { archiveSession, canDeleteSessionsOf, nativeDeleteSeam, removeFromWorkspaceRows, unarchiveSeamAvailable, unarchiveSessions } from './workspace-store.ts'
+import { archiveSession, removeFromWorkspaceRows, unarchiveSeamAvailable, unarchiveSessions, type NativeDeleteRegistry } from './workspace-store.ts'
 
 export class PlanMismatchError extends Error {
   readonly plan: ReturnType<typeof planDelete>
@@ -60,33 +46,6 @@ export class BusyError extends Error {
   constructor() {
     super('another archive operation is running')
   }
-}
-
-interface DeletionReservationLike {
-  delete(): Promise<void>
-  release(): Promise<void>
-}
-
-interface TargetStoragePlan {
-  readonly dir: string | undefined
-  readonly rdbDbs: readonly string[]
-}
-
-interface SessionPersistenceDeletionFace {
-  capabilities?: () => { delete?: unknown } | undefined
-  reserveDeletion?: (id: string) => Promise<DeletionReservationLike>
-}
-
-type ActiveSessionPersistence = SessionPersistenceDeletionFace & {
-  capabilities: () => { delete?: unknown }
-  reserveDeletion: (id: string) => Promise<DeletionReservationLike>
-}
-
-function sessionPersistenceDeleteSeam(value: unknown): ActiveSessionPersistence | undefined {
-  if (value === null || typeof value !== 'object') return undefined
-  const face = value as SessionPersistenceDeletionFace
-  if (typeof face.capabilities !== 'function' || typeof face.reserveDeletion !== 'function') return undefined
-  return face as ActiveSessionPersistence
 }
 
 /**
@@ -409,13 +368,13 @@ export class ArchiveService {
     const signal = combineAbortSignals(AbortSignal.timeout(30_000), readFiberSignal(this.ctx)) ?? AbortSignal.timeout(30_000)
     const built = await buildInventory(this.sources(), signal)
     const workspaces: WorkspaceView[] = built.workspaces
-    const canDelete = canDeleteSessionsOf(this.ctx.workspaceRegistry, this.serviceFace<unknown>('sessionPersistence'))
+    const canDelete = (this.ctx.workspaceRegistry as unknown as NativeDeleteRegistry).canDeleteSessions
     return {
       generatedAt: Date.now(),
       rows: built.rows,
       workspaces,
       archivedSessionIds: built.archivedSessionIds,
-      ...(canDelete !== undefined ? { canDeleteSessions: canDelete } : {}),
+      canDeleteSessions: canDelete,
       auto: this.autoView(),
     }
   }
@@ -539,15 +498,9 @@ export class ArchiveService {
       if (typeof options.expectedTotal === 'number' && plan.targets.length > options.expectedTotal) {
         throw new PlanMismatchError(plan)
       }
-      if (nativeDeleteSeam(this.ctx.workspaceRegistry) === undefined && !unarchiveSeamAvailable(this.ctx.workspaceRegistry)) {
-        return {
-          results: plan.targets.map((id) => ({ id, status: 'failed' as const, reason: 'missing-seam' as const, detail: 'workspace registry seam unavailable' })),
-          freedBytes: 0,
-        }
-      }
       for (const id of plan.targets) this.busy.add(id)
       try {
-        return await this.executeDelete(plan, built, options.currentSessionId)
+        return await this.executeNativeDelete(plan, built, options.currentSessionId)
       } finally {
         for (const id of plan.targets) this.busy.delete(id)
       }
@@ -555,56 +508,23 @@ export class ArchiveService {
   }
 
   /**
-   * The deletion pipeline, in the crash-safe order: archive markers, then
-   * workspace rows, then per-session storage (`reservation.delete()` when the
-   * persistence seam supports deletion, else rdb rows and session dirs), then
-   * the projection cache, then the archive ledger. Reservations are taken and
-   * lock-checked before any of those steps; every held reservation is released
-   * in `finally` (`release` is idempotent after `delete`).
+   * Native workspaceRegistry deletion: planDelete protects running, current,
+   * attached, and in-flight families before any host mutation, then each safe
+   * family delegates to workspaceRegistry.deleteSession under a precondition
+   * that checks only the current session (upstream already stopped the deletion
+   * set and holds its write locks before calling it). Only confirmed deletions
+   * clean the archive ledger; projection-cache rows belong to the Host's
+   * workspace/session-deleted listener.
    */
-  private async executeDelete(
+  private async executeNativeDelete(
     plan: ReturnType<typeof planDelete>,
     built: Awaited<ReturnType<typeof buildInventory>>,
     currentSessionId?: string,
   ): Promise<BatchResponse> {
     const sizeById = new Map(built.rows.map((row) => [row.id, row.sizeBytes]))
-    const native = nativeDeleteSeam(this.ctx.workspaceRegistry)
-    if (native !== undefined) {
-      return await this.executeNativeDelete(plan, built, sizeById, native, currentSessionId)
-    }
-    const officialSqliteIds = readOfficialSqliteSessionIds(officialSqliteDbPath(this.dshHome))
-    const seam = sessionPersistenceDeleteSeam(this.serviceFace<unknown>('sessionPersistence'))
-    if (seam !== undefined) {
-      return await this.executeReservedDelete(plan, new Map<string, OpResult>(), built, sizeById, seam, officialSqliteIds)
-    }
-
+    const registry = this.ctx.workspaceRegistry as unknown as NativeDeleteRegistry
     const results = new Map<string, OpResult>()
-    const legacyTargets: string[] = []
-    for (const id of plan.targets) {
-      if (officialSqliteIds.has(id) || hasOfficialSqliteMarker(this.dshHome, id, built.nativeIds[id])) {
-        results.set(id, {
-          id,
-          status: 'failed',
-          reason: 'missing-seam',
-          detail: 'session is stored in official SQLite persistence (.segments/sessions.sqlite), which does not expose a delete seam',
-        })
-      } else {
-        legacyTargets.push(id)
-      }
-    }
-    if (legacyTargets.length === 0) return this.deleteBatchResponse(plan, results, 0)
-    return await this.executeLegacyDelete(plan, legacyTargets, results, built, sizeById)
-  }
-
-  private async executeNativeDelete(
-    plan: ReturnType<typeof planDelete>,
-    built: Awaited<ReturnType<typeof buildInventory>>,
-    sizeById: ReadonlyMap<string, number | undefined>,
-    native: NonNullable<ReturnType<typeof nativeDeleteSeam>>,
-    currentSessionId?: string,
-  ): Promise<BatchResponse> {
-    const results = new Map<string, OpResult>()
-    if (!native.canDeleteSessions) {
+    if (!registry.canDeleteSessions) {
       for (const id of plan.targets) {
         results.set(id, {
           id,
@@ -627,7 +547,7 @@ export class ArchiveService {
         return parent === undefined || !familySet.has(parent)
       })
       const targets = roots.length > 0 ? roots : [family[0]!]
-      const precondition = (): boolean => {
+      const precondition = async (): Promise<boolean> => {
         // Upstream has already stopped this deletion set and holds its write
         // reservations before calling the precondition, so re-reading
         // ctx.sessions.list() here would reject sessions whose release is still
@@ -638,7 +558,7 @@ export class ArchiveService {
       }
       for (const rootId of targets) {
         try {
-          const removed = await native.deleteSession(built.nativeIds[rootId] ?? rootId, { precondition })
+          const removed = await registry.deleteSession(built.nativeIds[rootId] ?? rootId, { precondition })
           const removedSet = new Set(removed.map((id) => canonicalSessionId(id)))
           if (removedSet.size === 0) {
             for (const member of family) {
@@ -726,7 +646,7 @@ export class ArchiveService {
       }
     }
 
-    await this.finishDeletedBookkeeping(deleted, built, { scrubCache: false })
+    await this.finishDeletedBookkeeping(deleted, built)
     return this.deleteBatchResponse(plan, results, this.freedBytesOf(deleted, sizeById))
   }
 
@@ -744,16 +664,14 @@ export class ArchiveService {
   private async finishDeletedBookkeeping(
     deleted: ReadonlySet<string>,
     built: Awaited<ReturnType<typeof buildInventory>>,
-    options: { readonly scrubCache?: boolean } = {},
   ): Promise<void> {
     if (deleted.size > 0) {
       this.dirIndex.invalidate()
       // The native workspace/session-deleted listener owns projection-cache row
       // deletion on the host path; drop the retained parse and leave the
       // storage-domain write chain to that owner.
-      if (options.scrubCache === false) this.projcacheIndex.invalidate()
+      this.projcacheIndex.invalidate()
     }
-    if (options.scrubCache !== false) await this.scrubProjcache(deleted, built.nativeIds)
     for (const id of deleted) {
       delete this.ledger.entries[id]
       const native = built.nativeIds[id]
@@ -770,295 +688,6 @@ export class ArchiveService {
     }
     return freedBytes
   }
-
-  private prepareTargetStoragePlan(
-    id: string,
-    built: Awaited<ReturnType<typeof buildInventory>>,
-    rowById: ReadonlyMap<string, ArchiveSessionRow>,
-    rdbPaths: readonly string[],
-  ): { ok: true; storage: TargetStoragePlan } | { ok: false; reason: OpReason; detail: string } {
-    const dir = built.dirIndex.byId.get(id)
-    if (dir !== undefined) {
-      try {
-        assertSessionDirInsideRoot(dir, join(this.dshHome, 'sessions'))
-      } catch (error) {
-        return { ok: false, reason: 'error', detail: detailOf(error) }
-      }
-    }
-    const native = built.nativeIds[id]
-    const spellings = native !== undefined && native !== id ? [id, native] : [id]
-    const rdbDbs: string[] = []
-    try {
-      for (const dbPath of rdbPaths) {
-        if (spellings.some(spelling => hasRdbSession(dbPath, spelling))) rdbDbs.push(dbPath)
-      }
-    } catch (error) {
-      return { ok: false, reason: 'error', detail: `session rdb check failed: ${detailOf(error)}` }
-    }
-    if (dir === undefined && rdbDbs.length === 0 && rowById.get(id)?.issues.includes('no-data') !== true) {
-      return { ok: false, reason: 'unreadable', detail: 'no session storage found' }
-    }
-    return { ok: true, storage: { dir, rdbDbs } }
-  }
-
-  private async executeReservedDelete(
-    plan: ReturnType<typeof planDelete>,
-    results: Map<string, OpResult>,
-    built: Awaited<ReturnType<typeof buildInventory>>,
-    sizeById: ReadonlyMap<string, number | undefined>,
-    seam: ActiveSessionPersistence,
-    officialSqliteIds: ReadonlySet<string>,
-  ): Promise<BatchResponse> {
-    let deleteCapable = false
-    let capabilityError: unknown
-    try {
-      deleteCapable = seam.capabilities()?.delete === true
-    } catch (error) {
-      capabilityError = error
-      deleteCapable = false
-    }
-    if (!deleteCapable) {
-      const detail = capabilityError === undefined
-        ? 'session persistence backend does not support session deletion (capabilities().delete is false)'
-        : `session persistence capabilities() failed: ${detailOf(capabilityError)}`
-      for (const id of plan.targets) {
-        results.set(id, { id, status: 'failed', reason: 'missing-seam', detail })
-      }
-      return this.deleteBatchResponse(plan, results, 0)
-    }
-
-    const rdbPaths = rdbDbPaths(this.dshHome).filter((path) => isSessionRdb(path))
-    const rowById = new Map(built.rows.map((row) => [row.id, row]))
-    const storageById = new Map<string, TargetStoragePlan>()
-    const reservations = new Map<string, DeletionReservationLike>()
-    const releaseHeld = async (held: Iterable<DeletionReservationLike>): Promise<void> => {
-      for (const reservation of [...held].reverse()) {
-        try {
-          await reservation.release()
-        } catch {
-        }
-      }
-    }
-
-    try {
-      const refused = new Set<string>()
-      for (const family of groupDeleteFamilies(built.rows, plan.targets)) {
-        const refuseFamily = (reason: OpReason, detail: string): void => {
-          for (const id of family) {
-            refused.add(id)
-            results.set(id, { id, status: 'failed', reason, detail })
-          }
-        }
-
-        if (family.some(id => officialSqliteIds.has(id) || hasOfficialSqliteMarker(this.dshHome, id, built.nativeIds[id]))) {
-          refuseFamily('missing-seam', 'session is stored in official SQLite persistence (.segments/sessions.sqlite), which does not expose a delete seam')
-          continue
-        }
-
-        let storageFailure: { reason: OpReason; detail: string } | undefined
-        for (const id of family) {
-          if (storageFailure !== undefined) break
-          const prepared = this.prepareTargetStoragePlan(id, built, rowById, rdbPaths)
-          if (prepared.ok) storageById.set(id, prepared.storage)
-          else storageFailure = { reason: prepared.reason, detail: prepared.detail }
-        }
-        if (storageFailure !== undefined) {
-          refuseFamily(storageFailure.reason, storageFailure.detail)
-          continue
-        }
-
-        const familyHeld: DeletionReservationLike[] = []
-        let failure: unknown
-        let failed = false
-        for (const id of family) {
-          if (storageById.get(id)?.dir === undefined) continue
-          try {
-            const reservation = await seam.reserveDeletion(built.nativeIds[id] ?? id)
-            familyHeld.push(reservation)
-            reservations.set(id, reservation)
-          } catch (error) {
-            failed = true
-            failure = error
-            break
-          }
-        }
-        if (failed) {
-          await releaseHeld(familyHeld)
-          for (const id of family) reservations.delete(id)
-          const reason = isDeleteUnsupported(failure) ? 'missing-seam' : isLockConflict(failure) ? 'busy' : 'error'
-          const prefix = isDeleteUnsupported(failure)
-            ? 'SESSION_DELETE_UNSUPPORTED'
-            : reason === 'busy'
-              ? 'session write lock conflict'
-              : 'session deletion reservation failed'
-          refuseFamily(reason, `${prefix}: ${detailOf(failure)}`)
-        }
-      }
-
-      const readyTargets = plan.targets.filter((id) => !refused.has(id))
-      if (readyTargets.length === 0) return this.deleteBatchResponse(plan, results, 0)
-
-      try {
-        await unarchiveSessions(this.ctx.workspaceRegistry, readyTargets.map((id) => built.nativeIds[id] ?? id))
-      } catch (error) {
-        const detail = detailOf(error)
-        for (const id of readyTargets) {
-          results.set(id, { id, status: 'failed', reason: 'missing-seam', detail })
-        }
-        return this.deleteBatchResponse(plan, results, 0)
-      }
-
-      try {
-        await removeFromWorkspaceRows(this.ctx.workspaceRegistry, readyTargets)
-      } catch {
-      }
-
-      const deleted = new Set<string>()
-      for (const id of readyTargets) {
-        const storage = storageById.get(id)
-        if (storage === undefined) {
-          results.set(id, { id, status: 'failed', reason: 'error', detail: 'missing target storage plan' })
-          continue
-        }
-        const native = built.nativeIds[id]
-        const spellings = native !== undefined && native !== id ? [id, native] : [id]
-        let failureDetail: string | undefined
-
-        if (storage.rdbDbs.length > 0) {
-          try {
-            let removedAny = false
-            for (const dbPath of storage.rdbDbs) {
-              for (const spelling of spellings) removedAny = deleteRdbSession(dbPath, spelling) || removedAny
-            }
-            let remaining = false
-            for (const dbPath of rdbPaths) {
-              for (const spelling of spellings) if (hasRdbSession(dbPath, spelling)) remaining = true
-            }
-            if (!removedAny || remaining) failureDetail = 'session rdb row was not removed'
-          } catch (error) {
-            failureDetail = detailOf(error)
-          }
-        }
-
-        if (failureDetail === undefined && storage.dir !== undefined) {
-          const reservation = reservations.get(id)
-          if (reservation === undefined) {
-            failureDetail = 'missing deletion reservation for session directory'
-          } else {
-            try {
-              await reservation.delete()
-              if (existsSync(storage.dir)) failureDetail = 'session directory still present after reservation.delete()'
-            } catch (error) {
-              failureDetail = detailOf(error)
-            }
-          }
-        }
-
-        if (failureDetail === undefined) {
-          deleted.add(id)
-          results.set(id, { id, status: 'ok' })
-        } else {
-          results.set(id, { id, status: 'failed', reason: 'error', detail: failureDetail })
-        }
-      }
-
-      await this.finishDeletedBookkeeping(deleted, built)
-      return this.deleteBatchResponse(plan, results, this.freedBytesOf(deleted, sizeById))
-    } finally {
-      await releaseHeld(reservations.values())
-    }
-  }
-
-  private async executeLegacyDelete(
-    plan: ReturnType<typeof planDelete>,
-    deletableTargets: readonly string[],
-    results: Map<string, OpResult>,
-    built: Awaited<ReturnType<typeof buildInventory>>,
-    sizeById: ReadonlyMap<string, number | undefined>,
-  ): Promise<BatchResponse> {
-    try {
-      await unarchiveSessions(this.ctx.workspaceRegistry, deletableTargets.map((id) => built.nativeIds[id] ?? id))
-    } catch (error) {
-      const detail = detailOf(error)
-      for (const id of deletableTargets) {
-        results.set(id, { id, status: 'failed', reason: 'missing-seam', detail })
-      }
-      return this.deleteBatchResponse(plan, results, 0)
-    }
-
-    try {
-      await removeFromWorkspaceRows(this.ctx.workspaceRegistry, deletableTargets)
-    } catch {
-    }
-
-    const rdbPaths = rdbDbPaths(this.dshHome).filter((path) => isSessionRdb(path))
-    const rowById = new Map(built.rows.map((row) => [row.id, row]))
-    const deleted = new Set<string>()
-    for (const id of deletableTargets) {
-      try {
-        const native = built.nativeIds[id]
-        for (const dbPath of rdbPaths) {
-          deleteRdbSession(dbPath, id)
-          if (native !== undefined && native !== id) deleteRdbSession(dbPath, native)
-        }
-        const dir = built.dirIndex.byId.get(id)
-        if (dir !== undefined) {
-          removeSessionDir(dir, join(this.dshHome, 'sessions'))
-        } else if (rdbPaths.length === 0 && rowById.get(id)?.issues.includes('no-data') !== true) {
-          results.set(id, { id, status: 'failed', reason: 'unreadable', detail: 'no session storage found' })
-          continue
-        }
-        deleted.add(id)
-        results.set(id, { id, status: 'ok' })
-      } catch (error) {
-        results.set(id, { id, status: 'failed', reason: 'error', detail: detailOf(error) })
-      }
-    }
-
-    await this.finishDeletedBookkeeping(deleted, built)
-    return this.deleteBatchResponse(plan, results, this.freedBytesOf(deleted, sizeById))
-  }
-
-  private async scrubProjcache(ids: ReadonlySet<string>, nativeIds: Record<string, string> = {}): Promise<void> {
-    const indexPath = join(this.dshHome, 'storages', 'session_projcache.json')
-    // The index this pass rewrites is the memo's input: drop the retained parse
-    // first, so a pass that follows a physical delete cannot answer with the
-    // removed sessions' facts even while the window is still open.
-    if (ids.size > 0) this.projcacheIndex.invalidate()
-    try {
-      if (existsSync(indexPath)) {
-        const parsed = JSON.parse(this.readSync(indexPath)) as { tables?: { sessions?: Record<string, unknown> } }
-        const sessions = parsed.tables?.sessions
-        if (sessions !== undefined) {
-          for (const id of ids) {
-            delete sessions[id]
-            const native = nativeIds[id]
-            if (native !== undefined && native !== id) delete sessions[native]
-          }
-          // Awaited so the scrub lands on disk before deleteSessions reports
-          // success; a fire-and-forget write raced the caller's readers.
-          await writeJsonAtomic(indexPath, parsed)
-        }
-      }
-    } catch {
-    }
-    const perSessionDir = join(this.dshHome, 'storages', 'session_projcache', 'sessions')
-    try {
-      for (const id of ids) {
-        for (const spelling of [id, nativeIds[id]]) {
-          if (spelling === undefined) continue
-          const file = join(perSessionDir, `${spelling}.json`)
-          if (existsSync(file)) unlinkSync(file)
-        }
-      }
-    } catch {
-    }
-  }
-
-  private readSync(path: string): string {
-    return readFileSync(path, 'utf8')
-  }
-
 
   async autoPreview(): Promise<AutoPreviewView> {
     const built = await buildInventory(this.sources(), combineAbortSignals(AbortSignal.timeout(30_000), readFiberSignal(this.ctx)) ?? AbortSignal.timeout(30_000))
@@ -1135,7 +764,7 @@ export class ArchiveService {
           return stats
         }
         const plan = planDelete(built.rows, seeds.map((seed) => seed.id), protectedMap)
-        const response = await this.executeDelete(plan, built)
+        const response = await this.executeNativeDelete(plan, built, currentSessionId)
         const stats = this.statsFrom(response.results, startedAt)
         this.autoState.lastDeleteRun = stats
         await this.flushState()

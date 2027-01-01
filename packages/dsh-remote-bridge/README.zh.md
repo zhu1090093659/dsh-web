@@ -30,7 +30,7 @@
 - **订阅而非轮询。** `session.snapshot` 打开宿主的 follow 流并保持它，基线与其后的每一条增量都走同一条 socket。
 - **审批直达客户端，重连的手机还能拿回仍悬着的那些。** 需要授权的工具以 `approval.request` 事件到达，客户端用 `approval.resolve` 作答；无人应答的请求按拒绝处理，而声明了 `approvals.v1` 的连接会在握手之后再次收到所有未结算的审批。
 - **配对。** 一次性 bootstrap token 加 P-256 挑战应答产出可吊销的设备令牌；未配对连接只能触达三个方法。
-- **一个配对面板，两处入口。** 同一插件行声明 `dsh.client` 浏览器半区：侧栏底部账户行右端放置圆形配对图标按钮（宽栏下与账户登录入口同一行，账户按钮占剩余弹性宽度、仅文字超出时才省略号截断；窄栏折叠或该行缺失时回落到底栏纵向区域顶部、动作行上方），官方「设置 → 远程连接」页同时提供专属配对卡（`settings.remoteConnection.extensions`，`id: 'remote-bridge-ios'`，`order: 20`）；点击侧栏图标或卡片上带文字标签的「配对手机」按钮，都会打开同一个弹窗，展示 30 秒有效的一次性配对二维码与「重新取码」动作。
+- **一个配对面板，两处入口。** 同一插件行声明 `dsh.client` 浏览器半区：侧栏底部官方 `sidebar.footer.action` 槽位（「设置」行上方）放置圆形配对图标按钮（宽栏下位于底部动作行右端，窄栏折叠时居中于底部动作区，直接跟随槽位下发的 `wide` 状态），官方「设置 → 远程连接」页同时提供专属配对卡（`settings.remoteConnection.extensions`，`id: 'remote-bridge-ios'`，`order: 20`）；点击侧栏图标或卡片上带文字标签的「配对手机」按钮，都会打开同一个弹窗，展示 30 秒有效的一次性配对二维码与「重新取码」动作。
 - **跨公网中继的端到端帧级 AEAD。** 协议搭在实例发布的 origin 上，而不可信公网接入（隧道与中继桥接连接器）在任何协议 v1 内层帧被接受之前，必须先完成 P-256 ECDH 与 HKDF 派生密钥的 AES-GCM 握手。
 
 ## 传输
@@ -259,7 +259,7 @@ fork 的方法同样什么都不解释。`session.fork` 把 `sessionId` 与客�
 
 ### Bootstrap token
 
-配对入口有两处：侧栏底部账户行右端的圆形配对图标按钮（宽栏下与「已登录 DeepSeek」等账户入口同一行，账户按钮按内容收窄；窄栏或该行缺失时放在底栏动作行右侧），以及官方「设置 → 远程连接」页面的专属配对卡（`settings.remoteConnection.extensions`）上带文字标签的「配对手机」按钮；两者打开同一个弹窗。该面板只在本机可用：令牌路由 `GET /remote-bridge/pair/token` 受回环门控保护，来源地址与 `Host` header 必须均为本机（非本机或经隧道访问一律返回 403）。
+配对入口有两处：侧栏底部 `sidebar.footer.action` 槽位内的圆形配对图标按钮（位于「设置」行上方，宽栏下在底部动作行右端，窄栏下在底部动作区居中），以及官方「设置 → 远程连接」页面的专属配对卡（`settings.remoteConnection.extensions`）上带文字标签的「配对手机」按钮；两者打开同一个弹窗。该面板只在本机可用：令牌路由 `GET /remote-bridge/pair/token` 受回环门控保护，来源地址与 `Host` header 必须均为本机（非本机或经隧道访问一律返回 403）。
 
 配对码一次性有效且具备 30 秒时效（`BOOTSTRAP_TOKEN_TTL_MS = 30_000`），被首次 `pair.begin` 用掉即失效；在面板中点击「重新取码」会使上一张配对码作废并生成新码。面板中没有「停止」按钮，也没有「吊销所有已连接设备」的操作。本机链接会以 `pair a device with <ws 链接>` 打印到宿主日志，而这一行后面只跟手机侧地址的种类：宿主把这个 origin 叫作局域网地址、或者该字面量本身就只在当前网络内可达时是 `(phone: lan)`，其余情形是 `(phone: public)`，一个地址都没有时不带后缀。配对码本身则渲染在配对面板中供扫码。
 
@@ -389,7 +389,7 @@ curl -s http://127.0.0.1:3080/remote-bridge/pair/token
 
 ## Web GUI 配对面板
 
-浏览器半区存在的理由，是让从不开终端的操作者也有一条发起配对的路径。侧栏配对入口不占用 `sidebar.footer.action` 槽位，而是由 `pair-entry-seat.tsx` 挂载自有 React 根容器（`data-dsh-remote-bridge-seat`、`css.seat`）到侧栏账户行（`settingsArea` 内的 `triggerRow`）末尾，渲染 `PairEntry` 圆形图标按钮（保留 `data-dsh-plugin="remote-bridge"`、`data-dsh-part="entry"`）：宽栏下 36px 容器（`flex: none`）以 `margin-inline-start: auto` 落在行右端，同行启动按钮由宿主自身的 flex 收缩与文字省略号规则分配剩余宽度，不挤压也不挤出二维码；窄栏折叠（`data-collapsed="true"` 或 `triggerRow` 带 `railRow` 类）或该行缺失时，容器移到 `footArea` 纵向堆叠顶部、`footerActions` 上方并沿用窄栏样式，复用共享 `body-mutations` 失效订阅随壳层变化重挂，全程不搬运官方 React 节点，插件停用时容器卸载并移除；悬停提示与无障碍名称均为「配对手机」。官方「设置 → 远程连接」扩展槽位 `settings.remoteConnection.extensions`（`id: 'remote-bridge-ios'`，`order: 20`）渲染带「配对手机」文字标签的 `RemoteConnectionExtension` 配对卡。两处各自维护独立的开关与取码状态，共用 `usePairPanel` 与同一张官方 `Modal` 面板组件，这张无头卡片由本包填充。它渲染的每个控件都是库里已有的 primitive——弹窗、三个动作与它们的字形——因此遮罩、卡片、焦点圈定、Esc、焦点归还，以及每个 hover/focus/disabled 状态都是官方壳自己的行为，而不是本包的一份复制品。它由同一插件行承载：产物是 `exports["./client"]`，`dsh.client` 声明必须先就位的 client 模块。
+浏览器半区存在的理由，是让从不开终端的操作者也有一条发起配对的路径。侧栏配对入口通过 `pair-entry-seat.tsx` 的 `registerPairEntrySeat` 原生挂载到官方 `sidebar.footer.action` 列表槽位（`ctx.slots.inject` 配合 `ctx.slots.register`，`id: 'remote-bridge'`、`order: 20`、`locale: 'remote-bridge'`，`inject` 注入 `read` 与 `copy`），直接在壳层 `footerActions` 区域渲染 `PairEntry` 圆形图标按钮并使用槽位下发的 `wide` 属性和语言 `t`（保留 `data-dsh-plugin="remote-bridge"`、`data-dsh-part="entry"`）：36px 圆形按钮保持 `flex: none` 与 `corner-shape: round` 几何，宽栏下以 `margin-inline-start: auto` 对齐动作行右端、窄栏下居中，不再自建 React 根、查找 `triggerRow` 或订阅 DOM 变动重挂，槽位卸载时由官方注册 disposer 清理；悬停提示与无障碍名称均为「配对手机」。官方「设置 → 远程连接」扩展槽位 `settings.remoteConnection.extensions`（`id: 'remote-bridge-ios'`，`order: 20`）渲染带「配对手机」文字标签的 `RemoteConnectionExtension` 配对卡。两处各自维护独立的开关与取码状态，共用 `usePairPanel` 与同一张官方 `Modal` 面板组件，这张无头卡片由本包填充。它渲染的每个控件都是库里已有的 primitive——弹窗、三个动作与它们的字形——因此遮罩、卡片、焦点圈定、Esc、焦点归还，以及每个 hover/focus/disabled 状态都是官方壳自己的行为，而不是本包的一份复制品。它由同一插件行承载：产物是 `exports["./client"]`，`dsh.client` 声明必须先就位的 client 模块。
 
 面板只做一件事——把活着的那个一次性配对码摆到操作者面前，且只有这一个阅读顺序：
 

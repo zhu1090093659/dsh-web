@@ -65,10 +65,11 @@ describe('browser_screenshot toolview', () => {
     expect(parsed.title).toBe('Example Home')
   })
 
-  it('user sees inline preview when collapsed on inline-capable hosts and compact dims without it', () => {
-    // Given a settled screenshot block and factory renderer
+  it('user sees inline preview in the collapsed header and full gallery when expanded', () => {
+    // Given a settled screenshot block and a factory renderer marking inline occurrences
     const loadImage = vi.fn(async () => 'blob:shot-1')
-    const renderFactorySlot = vi.fn(() => createElement('span', { 'data-testid': 'gallery' }, 'img'))
+    const renderFactorySlot = vi.fn((_name: string, props: Record<string, unknown>) =>
+      createElement('span', { 'data-testid': 'gallery', 'data-inline': props.inline === true ? 'yes' : 'no' }, 'img'))
     const block = {
       kind: 'tool-result',
       content: [
@@ -77,40 +78,35 @@ describe('browser_screenshot toolview', () => {
       ],
     }
 
-    // When rendered collapsed on an inline-capable host
-    renderView({ t, phase: 'result', block, loadImage, renderFactorySlot, supportsInlineImages: true })
-    // Then headerAccessory uses inline: true
+    // When rendered collapsed
+    const collapsedEl = renderView({ t, phase: 'result', block, loadImage, renderFactorySlot })
+    // Then headerAccessory renders conversation.images.content with inline: true and no dimensions fallback
     expect(renderFactorySlot).toHaveBeenCalledWith('conversation.images.content', {
       images: [{ attachment: VALID_IMAGE }],
       loadImage,
       align: 'start',
       inline: true,
     })
+    expect(collapsedEl.querySelector('[data-disclosure-header] [data-testid="gallery"]')?.getAttribute('data-inline')).toBe('yes')
+    expect(collapsedEl.querySelector('[data-disclosure-header]')?.textContent).not.toContain('1280x720')
 
-    // When rendered collapsed on a host without inline preview support
+    // When expanded through host disclosure
     renderFactorySlot.mockClear()
     act(() => { mountedRoot?.unmount() })
-    const legacyEl = renderView({ t, phase: 'result', block, loadImage, renderFactorySlot, supportsInlineImages: false })
-    // Then no inline factory call is sent in the header, and compact dimensions are shown
-    expect(renderFactorySlot).not.toHaveBeenCalledWith('conversation.images.content', expect.objectContaining({ inline: true }))
-    expect(legacyEl.textContent).toContain('1280x720')
-
-    // When expanded, the full gallery renders without inline
-    renderFactorySlot.mockClear()
-    act(() => { mountedRoot?.unmount() })
-    renderView({
+    const expandedEl = renderView({
       t,
       phase: 'result',
       block,
       loadImage,
       renderFactorySlot,
-      supportsInlineImages: false,
       useDisclosure: () => ({ expanded: true, toggle: () => {} }),
     })
+    // Then the expanded body renders the gallery without inline layout
     expect(renderFactorySlot).toHaveBeenCalledWith('conversation.images.content', {
       images: [{ attachment: VALID_IMAGE }],
       loadImage,
       align: 'start',
     })
+    expect(expandedEl.querySelector('[data-testid="gallery"]')?.getAttribute('data-inline')).toBe('no')
   })
 })

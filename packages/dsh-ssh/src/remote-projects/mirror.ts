@@ -63,10 +63,10 @@ interface MirrorSessionStore {
   announce(session: MirrorSessionFace): void
 }
 
-interface MirrorContext {
+export interface MirrorContext {
   get?(name: string): unknown
   emit?(name: string, ...args: unknown[]): void
-  inject?(deps: readonly string[], callback: (inner: MirrorContext) => (() => void) | void): { dispose?: () => unknown }
+  on?(...args: never[]): unknown
   logger?: { warn?(message: string): void }
 }
 
@@ -137,94 +137,6 @@ const SURFACE_EVENT_TYPES = new Set(['system/message', 'developer/message', 'use
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function subjectSessionId(subject: unknown): string {
-  if (!isRecord(subject)) return ''
-  if (typeof subject.id === 'string') return subject.id
-  if (isRecord(subject.header) && typeof subject.header.id === 'string') return subject.header.id
-  return ''
-}
-
-function proxyListenerSet(
-  target: Set<unknown>,
-  wrapFn: (fn: (...args: never[]) => unknown) => (...args: never[]) => unknown,
-): { proxy: Set<unknown>; unwrap: () => void } {
-  const origToWrapped = new Map<Function, Function>()
-  const wrappedToOrig = new Map<Function, Function>()
-  const initialItems = [...target]
-  for (const item of initialItems) {
-    if (typeof item !== 'function') continue
-    const key = item as Function
-    const wrapped = wrapFn(key as (...args: never[]) => unknown)
-    origToWrapped.set(key, wrapped)
-    wrappedToOrig.set(wrapped, key)
-  }
-  if (origToWrapped.size > 0) {
-    target.clear()
-    for (const item of initialItems) {
-      target.add(typeof item === 'function' ? (origToWrapped.get(item as Function) ?? item) : item)
-    }
-  }
-  const handler: ProxyHandler<Set<unknown>> = {
-    get(setTarget, prop) {
-      if (prop === 'add') {
-        return (fn: unknown): Set<unknown> => {
-          if (typeof fn !== 'function') return proxy
-          const key = fn as Function
-          if (wrappedToOrig.has(key)) {
-            setTarget.add(key)
-            return proxy
-          }
-          let wrapped = origToWrapped.get(key)
-          if (wrapped === undefined) {
-            wrapped = wrapFn(key as (...args: never[]) => unknown)
-            origToWrapped.set(key, wrapped)
-            wrappedToOrig.set(wrapped, key)
-          }
-          setTarget.add(wrapped)
-          return proxy
-        }
-      }
-      if (prop === 'delete') {
-        return (fn: unknown): boolean => {
-          let deleted = false
-          const key = fn as Function
-          const mapped = origToWrapped.get(key)
-          if (mapped !== undefined) {
-            origToWrapped.delete(key)
-            wrappedToOrig.delete(mapped)
-            deleted = setTarget.delete(mapped) || deleted
-          }
-          const owner = wrappedToOrig.get(key)
-          if (owner !== undefined) {
-            wrappedToOrig.delete(key)
-            origToWrapped.delete(owner)
-            deleted = setTarget.delete(key) || deleted
-          }
-          return setTarget.delete(key) || deleted
-        }
-      }
-      if (prop === 'clear') {
-        return (): void => {
-          origToWrapped.clear()
-          wrappedToOrig.clear()
-          setTarget.clear()
-        }
-      }
-      const value = Reflect.get(setTarget, prop, setTarget) as unknown
-      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(setTarget) : value
-    },
-  }
-  const proxy = new Proxy(target, handler)
-  const unwrap = (): void => {
-    const items = [...target].map(item => (typeof item === 'function' ? (wrappedToOrig.get(item as Function) ?? item) : item))
-    target.clear()
-    for (const item of items) target.add(item)
-    origToWrapped.clear()
-    wrappedToOrig.clear()
-  }
-  return { proxy, unwrap }
 }
 
 function mirrorRegistryPath(): string {
@@ -342,6 +254,15 @@ function catalogChildIds(events: readonly MirrorEvent[]): string[] {
   return ids
 }
 
+function rewriteCatalogChildId(data: unknown, resolveLocalId: (remoteId: string) => string | undefined): unknown {
+  if (!isRecord(data) || data.mode === 'external') return data
+  const childId = typeof data.childId === 'string' ? data.childId.trim() : ''
+  if (childId === '') return data
+  const localId = resolveLocalId(childId)
+  if (localId === undefined || localId === data.childId) return data
+  return { ...data, childId: localId }
+}
+
 function extractDescriptorMode(
   events: readonly MirrorEvent[],
   current?: 'continuable' | 'one-shot',
@@ -353,8 +274,6 @@ function extractDescriptorMode(
   }
   return mode
 }
-
-const projectionHookOwners = new Map<object, () => void>()
 
 function titleOf(events: readonly MirrorEvent[]): string | undefined {
   let title: string | undefined
@@ -592,12 +511,10 @@ export class RemoteSessionMirror {
   private timer: ReturnType<typeof setTimeout> | undefined
   private disposed = false
   private syncingAll = false
-  private projectionFork: { dispose?: () => unknown } | undefined
-  private readonly liveRestores = new Set<() => void>()
+  private readonly deletionSubscriptions: Array<() => void> = []
+  private readonly removalEpochs = new Map<string, number>()
   private readonly creatingEntries = new Map<string, Promise<MirrorEntry>>()
-  private readonly catalogViewCache = new WeakMap<readonly unknown[], { size: number; mapped: unknown[] }>()
   private readonly resolvingParents = new Set<string>()
-  private readonly pendingAliasByLocal = new Map<string, string>()
 
   constructor(options: { manager: RemoteProjectsManager; ctx?: MirrorContext; pollMs?: number; registryPath?: string; acceptTimeoutMs?: number }) {
     this.manager = options.manager
@@ -606,7 +523,7 @@ export class RemoteSessionMirror {
     this.acceptTimeoutMs = options.acceptTimeoutMs ?? 30_000
     this.registryPath = options.registryPath ?? mirrorRegistryPath()
     this.loadRegistry()
-    this.setupProjectionHooks()
+    this.subscribeDeletionEvents()
     if (this.pollMs > 0) this.schedulePoll()
   }
 
@@ -696,9 +613,9 @@ export class RemoteSessionMirror {
 
   dispose(): void {
     this.disposed = true
-    try { void this.projectionFork?.dispose?.() } catch { /* fork already disposed */ }
-    this.projectionFork = undefined
-    for (const restore of [...this.liveRestores]) restore()
+    for (const dispose of this.deletionSubscriptions.splice(0)) {
+      try { dispose() } catch { /* subscription already removed */ }
+    }
     if (this.timer !== undefined) {
       clearTimeout(this.timer)
       this.timer = undefined
@@ -712,7 +629,6 @@ export class RemoteSessionMirror {
 
   async openMirror(alias: string, sessionId: string, visitedParents?: ReadonlySet<string>): Promise<MirrorOpenResult> {
     if (this.disposed) throw new Error('remote session mirror is disposed')
-    this.ensureProjectionHooks()
     const cleanAlias = alias.trim()
     if (cleanAlias === '') throw new Error('alias is required')
     const cleanSessionId = validateSessionId(sessionId)
@@ -1051,6 +967,70 @@ export class RemoteSessionMirror {
     this.registry.set(entry.localId, record)
   }
 
+  private subscribeDeletionEvents(): void {
+    const rawOn = this.ctx?.on
+    if (typeof rawOn !== 'function') return
+    const subscribe = (event: string, listener: (...args: never[]) => void): void => {
+      try {
+        const dispose = (rawOn as (...args: unknown[]) => unknown).call(this.ctx, event, listener)
+        if (typeof dispose === 'function') this.deletionSubscriptions.push(dispose as () => void)
+      } catch {
+        // Minimal contexts without a live fiber may reject subscriptions.
+      }
+    }
+    subscribe('workspace/session-deleted', (...args) => {
+      if (this.disposed) return
+      const payload: unknown = args[0]
+      if (!isRecord(payload) || !Array.isArray(payload.sessionIds)) return
+      const ids = payload.sessionIds.filter((id): id is string => typeof id === 'string' && id !== '')
+      if (ids.length > 0) this.removeMirrorsForLocalIds(ids)
+    })
+    subscribe('api-session/removed', (...args) => {
+      if (this.disposed) return
+      const sessionId: unknown = args[0]
+      if (typeof sessionId !== 'string' || sessionId === '') return
+      this.removeMirrorsForLocalIds([sessionId])
+    })
+  }
+
+  private removeMirrorsForLocalIds(localIds: readonly string[]): void {
+    if (this.disposed) return
+    const removed = new Set<string>()
+    for (const id of localIds) {
+      if (this.registry.has(id) || this.entries.has(id)) removed.add(id)
+    }
+    if (removed.size === 0) return
+    let grew = true
+    while (grew) {
+      grew = false
+      for (const record of this.registry.values()) {
+        if (removed.has(record.localId)) continue
+        if (record.parentLocalId !== undefined && removed.has(record.parentLocalId)) {
+          removed.add(record.localId)
+          grew = true
+        }
+      }
+    }
+    const detached: MirrorEntry[] = []
+    for (const localId of removed) {
+      this.registry.delete(localId)
+      this.removalEpochs.set(localId, (this.removalEpochs.get(localId) ?? 0) + 1)
+      const entry = this.entries.get(localId)
+      if (entry !== undefined) {
+        this.entries.delete(localId)
+        detached.push(entry)
+      }
+    }
+    for (const [key, localId] of [...this.byRemote]) {
+      if (removed.has(localId)) this.byRemote.delete(key)
+    }
+    for (const entry of detached) {
+      try { entry.detach() } catch { /* session already detached */ }
+      try { void entry.data.close().catch(() => {}) } catch { /* close race */ }
+    }
+    this.writeRegistry()
+  }
+
   private createEntry(params: {
     alias: string
     remoteId: string
@@ -1082,6 +1062,7 @@ export class RemoteSessionMirror {
     parentLocalId?: string
     depth?: number
   }): Promise<MirrorEntry> {
+    const startEpoch = this.removalEpochs.get(params.localId) ?? 0
     const sessionData = this.service<MirrorSessionDataService>('sessionData')
     const sessions = this.service<MirrorSessionStore>('sessions')
     const existingRecord = this.registry.get(params.localId)
@@ -1111,6 +1092,11 @@ export class RemoteSessionMirror {
       if (detach !== undefined) { try { detach() } catch { /* best effort */ } }
       await data?.close().catch(() => {})
       throw error
+    }
+    if (this.disposed || (this.removalEpochs.get(params.localId) ?? 0) !== startEpoch) {
+      try { detach?.() } catch { /* best effort */ }
+      await data.close().catch(() => {})
+      throw new Error(`mirror session ${params.localId} was removed while opening`)
     }
     const record: MirrorRegistryRecord = existingRecord ?? {
       localId: params.localId,
@@ -1144,13 +1130,8 @@ export class RemoteSessionMirror {
     const initialMode = record.mode ?? extractDescriptorMode(params.events)
     if (initialMode !== undefined) entry.mode = initialMode
     try {
-      this.pendingAliasByLocal.set(params.localId, params.alias)
-      try {
-        this.applyEvents(entry, params.events)
-        if (params.raw.fileVersion !== undefined) entry.fileVersion = params.raw.fileVersion
-      } finally {
-        this.pendingAliasByLocal.delete(params.localId)
-      }
+      this.applyEvents(entry, params.events)
+      if (params.raw.fileVersion !== undefined) entry.fileVersion = params.raw.fileVersion
     } catch (error) {
       if (existingRecord !== undefined) this.registry.set(existingRecord.localId, existingRecord)
       else this.registry.delete(entry.localId)
@@ -1195,7 +1176,9 @@ export class RemoteSessionMirror {
         remoteEventCount = event.seq + 1
         continue
       }
-      const mappedData = event.type === 'user/message' ? mapPromptData(event.data, pendingPrompt) : { data: event.data, nextPending: pendingPrompt }
+      const mappedData = event.type === 'user/message'
+        ? mapPromptData(event.data, pendingPrompt)
+        : { data: event.type === 'subagent/catalog' ? rewriteCatalogChildId(event.data, childId => this.localIdForRemote(entry.alias, childId)) : event.data, nextPending: pendingPrompt }
       pendingPrompt = mappedData.nextPending
       const opts = mapSurfaceOptions(localSeqByRemote, event)
       if (opts !== undefined) tuples.push([event.type, mappedData.data, opts])
@@ -1228,7 +1211,6 @@ export class RemoteSessionMirror {
 
   private async syncEntry(entry: MirrorEntry): Promise<void> {
     if (entry.syncing || this.disposed) return
-    this.ensureProjectionHooks()
     entry.syncing = true
     let events: MirrorEvent[] = []
     try {
@@ -1240,8 +1222,10 @@ export class RemoteSessionMirror {
         entry.error = undefined
         return
       }
+      if (this.disposed || this.entries.get(entry.localId) !== entry) return
       events = parseMirrorEvents(raw.eventLines ?? [])
       await this.mirrorChildren(entry.localId, entry.alias, events, entry.depth + 1)
+      if (this.disposed || this.entries.get(entry.localId) !== entry) return
       this.applyEvents(entry, events)
       if (raw.fileVersion !== undefined) entry.fileVersion = raw.fileVersion
       entry.error = undefined
@@ -1304,175 +1288,6 @@ export class RemoteSessionMirror {
     } finally {
       this.resolvingParents.delete(key)
     }
-  }
-
-  private aliasForLocalSession(localId: string): string | undefined {
-    return this.entries.get(localId)?.alias ?? this.registry.get(localId)?.alias ?? this.pendingAliasByLocal.get(localId)
-  }
-
-  private mapCatalogIds(alias: string, value: unknown): unknown {
-    if (!Array.isArray(value)) return value
-    const cached = this.catalogViewCache.get(value)
-    if (cached !== undefined && cached.size === this.registry.size) return cached.mapped
-    let changed = false
-    const mapped: unknown[] = []
-    for (const item of value) {
-      if (!isRecord(item) || typeof item.id !== 'string' || item.id === '' || item.mode === 'external') {
-        mapped.push(item)
-        continue
-      }
-      const localId = this.localIdForRemote(alias, item.id)
-      if (localId === undefined || localId === item.id) {
-        mapped.push(item)
-      } else {
-        mapped.push({ ...item, id: localId })
-        changed = true
-      }
-    }
-    if (!changed) return value
-    this.catalogViewCache.set(value, { size: this.registry.size, mapped })
-    return mapped
-  }
-
-  private setupProjectionHooks(): void {
-    if (typeof this.ctx?.inject === 'function') {
-      try {
-        this.projectionFork = this.ctx.inject(['sessionProjections'], inner => {
-          const restore = this.installProjectionHooks(inner)
-          return () => { restore() }
-        })
-      } catch {
-        this.projectionFork = undefined
-      }
-    }
-    this.ensureProjectionHooks()
-  }
-
-  private ensureProjectionHooks(): void {
-    if (this.disposed || this.liveRestores.size > 0) return
-    this.installProjectionHooks(this.ctx)
-  }
-
-  private installProjectionHooks(sourceCtx: MirrorContext | undefined = this.ctx): () => void {
-    const service = sourceCtx?.get?.('sessionProjections') as Record<string, unknown> | undefined
-    if (service === undefined || service === null || typeof service !== 'object') return () => {}
-    const previousOwner = projectionHookOwners.get(service)
-    if (previousOwner !== undefined) previousOwner()
-    const restores: Array<() => void> = []
-    const defineValue = (name: string, value: unknown): boolean => {
-      const descriptor = Object.getOwnPropertyDescriptor(service, name)
-      try {
-        Object.defineProperty(service, name, {
-          configurable: true,
-          enumerable: descriptor !== undefined ? descriptor.enumerable : true,
-          writable: true,
-          value,
-        })
-        restores.push(() => {
-          try {
-            if (descriptor !== undefined) Object.defineProperty(service, name, descriptor)
-            else delete service[name]
-          } catch { /* projection service already disposed */ }
-        })
-        return true
-      } catch {
-        return false
-      }
-    }
-    const defineSetProxy = (name: string, wrap: (fn: (...args: never[]) => unknown) => (...args: never[]) => unknown): boolean => {
-      if (!(service[name] instanceof Set)) return false
-      const realSet = service[name] as Set<unknown>
-      const descriptor = Object.getOwnPropertyDescriptor(service, name)
-      const proxied = proxyListenerSet(realSet, wrap)
-      try {
-        Object.defineProperty(service, name, {
-          configurable: true,
-          enumerable: descriptor !== undefined ? descriptor.enumerable : true,
-          writable: true,
-          value: proxied.proxy,
-        })
-      } catch {
-        proxied.unwrap()
-        return false
-      }
-      restores.push(() => {
-        try {
-          if (descriptor !== undefined) Object.defineProperty(service, name, descriptor)
-          else Object.defineProperty(service, name, { configurable: true, enumerable: true, writable: true, value: realSet })
-        } catch { /* projection service already disposed */ } finally {
-          proxied.unwrap()
-        }
-      })
-      return true
-    }
-    const defineWrapped = (name: string, wrap: (original: (...args: never[]) => unknown) => (...args: unknown[]) => unknown): void => {
-      const original = service[name]
-      if (typeof original !== 'function') return
-      const wrapped = wrap(original as (...args: never[]) => unknown)
-      defineValue(name, wrapped)
-    }
-    const wrapEventListener = (call: (...inner: unknown[]) => void): ((...inner: unknown[]) => void) => (
-      (session: unknown, changes: unknown, seq: unknown): void => {
-        if (!Array.isArray(changes)) { call(session, changes, seq); return }
-        const localId = subjectSessionId(session)
-        const alias = localId !== '' ? this.aliasForLocalSession(localId) : undefined
-        if (alias === undefined) { call(session, changes, seq); return }
-        let next: unknown[] | undefined
-        for (let index = 0; index < changes.length; index += 1) {
-          const item = changes[index]
-          if (!isRecord(item) || item.key !== 'subagentCatalog') continue
-          const mapped = this.mapCatalogIds(alias, item.val)
-          if (mapped !== item.val) {
-            if (next === undefined) next = changes.slice()
-            next[index] = { ...item, val: mapped }
-          }
-        }
-        call(session, next ?? changes, seq)
-      }
-    )
-    const wrapKeyListener = (call: (...inner: unknown[]) => void): ((...inner: unknown[]) => void) => (
-      (session: unknown, key: unknown, value: unknown, seq: unknown): void => {
-        const localId = key === 'subagentCatalog' ? subjectSessionId(session) : ''
-        const alias = localId !== '' ? this.aliasForLocalSession(localId) : undefined
-        const mapped = alias !== undefined ? this.mapCatalogIds(alias, value) : value
-        call(session, key, mapped, seq)
-      }
-    )
-    defineWrapped('getProjections', original => (...args: unknown[]) => {
-      const snapshot = original.apply(service, args as never[]) as { values?: Record<string, unknown> } | null | undefined
-      if (snapshot === null || snapshot === undefined || typeof snapshot !== 'object' || snapshot.values === undefined) return snapshot
-      const localId = subjectSessionId(args[0])
-      const alias = localId !== '' ? this.aliasForLocalSession(localId) : undefined
-      if (alias === undefined) return snapshot
-      const subagentCatalog = this.mapCatalogIds(alias, snapshot.values.subagentCatalog)
-      if (subagentCatalog === snapshot.values.subagentCatalog) return snapshot
-      return { ...snapshot, values: { ...snapshot.values, subagentCatalog } }
-    })
-    if (!defineSetProxy('eventListeners', fn => wrapEventListener(fn as (...inner: unknown[]) => void))) {
-      defineWrapped('onEventChanged', original => (...args: unknown[]) => {
-        const listener = args[0]
-        if (typeof listener !== 'function') return original.apply(service, args as never[])
-        return original.call(service, wrapEventListener(listener as (...inner: unknown[]) => void) as never)
-      })
-    }
-    if (!defineSetProxy('listeners', fn => wrapKeyListener(fn as (...inner: unknown[]) => void))) {
-      defineWrapped('onChanged', original => (...args: unknown[]) => {
-        const listener = args[0]
-        if (typeof listener !== 'function') return original.apply(service, args as never[])
-        return original.call(service, wrapKeyListener(listener as (...inner: unknown[]) => void) as never)
-      })
-    }
-    let done = false
-    const restoreAll = (): void => {
-      if (done) return
-      done = true
-      for (const restore of restores.splice(0).reverse()) restore()
-      if (projectionHookOwners.get(service) === restoreAll) projectionHookOwners.delete(service)
-      this.liveRestores.delete(restoreAll)
-    }
-    projectionHookOwners.set(service, restoreAll)
-    this.liveRestores.add(restoreAll)
-    return restoreAll
   }
 
   private schedulePoll(): void {

@@ -9,7 +9,6 @@ import {
   type PluginPageSubject,
   type PluginUpdatePatchInjected,
 } from '../src/client/PluginUpdatePatch.tsx'
-import type { InstallProgressItem } from '../src/core/protocol.ts'
 
 afterEach(() => {
   cleanup()
@@ -48,7 +47,6 @@ const injected: PluginUpdatePatchInjected = {
     },
     restartRequired: [],
   }),
-  status: async (): Promise<InstallProgressItem> => ({ kind: 'idle', stage: 'fetch' }),
 }
 
 describe('official native versions section deferral', () => {

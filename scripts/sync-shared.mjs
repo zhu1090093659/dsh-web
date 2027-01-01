@@ -122,7 +122,6 @@ const MANIFEST = [
       'packages/dsh-task-board/src/dsh-home.ts',
       'packages/dsh-plugin-manager/src/host/dsh-home.ts',
       'packages/dsh-ssh/src/dsh-home.ts',
-      'packages/dsh-web-settings/src/dsh-home.ts',
       'packages/dsh-market/src/dsh-home.ts',
       'packages/dsh-usage/src/dsh-home.ts',
       'packages/dsh-session-archive/src/dsh-home.ts',
@@ -154,7 +153,6 @@ const MANIFEST = [
       'packages/dsh-task-board-ssh/src/mount-once.ts',
       'packages/dsh-task-board-team/src/mount-once.ts',
       'packages/dsh-plugin-manager/src/mount-once.ts',
-      'packages/dsh-web-settings/src/mount-once.ts',
       'packages/dsh-skill-explorer/src/mount-once.ts',
       'packages/dsh-market/src/mount-once.ts',
       'packages/dsh-usage/src/mount-once.ts',
@@ -217,7 +215,6 @@ const MANIFEST = [
     targets: [
       'packages/dsh-market/src/http.ts',
       'packages/dsh-skill-explorer/src/http.ts',
-      'packages/dsh-web-settings/src/http.ts',
       'packages/dsh-ssh/src/http.ts',
       'packages/dsh-plugin-manager/src/host/http.ts',
       'packages/dsh-task-board/src/http.ts',
@@ -248,20 +245,16 @@ const MANIFEST = [
     ],
   },
   {
-    // panels, the aggregate shell shims), instead of one per plugin.
+    // Page-wide body invalidation hub shared by the shells and cards that re-seat
+    // DOM mounts when the host page mutates, instead of one observer per plugin.
     file: 'body-mutations.ts',
     source: 'shared/client/body-mutations.ts',
     targets: [
       'packages/dsh-web-all/src/client/body-mutations.ts',
       'packages/dsh-usage/src/client/body-mutations.ts',
       'packages/dsh-remote-bridge/src/client/body-mutations.ts',
-      // re-seats itself with the same page-wide invalidation hub the sidebar
-      // foot card uses instead of paying for a second body observer.
+      // Re-seats the list-level update toolbar on the official Plugins page.
       'packages/dsh-plugin-manager/src/client/body-mutations.ts',
-      // The task board hides the official automation-tasks sidebar row while
-      // it is on, and the shell owns that row: it may mount or replace it at
-      // instead of paying for a second body observer.
-      'packages/dsh-task-board/src/client/body-mutations.ts',
     ],
   },
 ]

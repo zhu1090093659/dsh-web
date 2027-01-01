@@ -1,9 +1,10 @@
 
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { LedgerDocument } from '../src/host/ledger.ts'
 import type { InventorySources } from '../src/host/inventory.ts'
+import { canonicalSessionId, indexSessionDirs } from '../src/host/session-files.ts'
 
 export interface FeedItem {
   sessionId: string
@@ -38,11 +39,16 @@ export interface FakeHost {
   registry: {
     state: FakeRegistryState
     workspaces: FixtureWorkspace[]
+    canDeleteSessions: boolean
     list(): FixtureWorkspace[]
     get archivedSessionIds(): string[]
     get pinnedSessionIds(): string[]
-    archiveSession(id: string): Promise<void>
+    archiveCalls: Array<{ id: string; stopActivity: boolean | undefined }>
+    archiveSession(id: string, options?: { stopActivity?: boolean }): Promise<void>
     unarchiveSession(id: string): Promise<void>
+    deleteSessionCalls: string[]
+    deleteSession(id: string, options?: { precondition?: () => boolean | Promise<boolean> }): Promise<string[]>
+    stoppedSessionIds: string[]
     mutatedWorkspaces: string[]
   }
   sources(): InventorySources
@@ -59,6 +65,8 @@ export function createFakeHost(options: {
   pinnedSessionIds?: string[]
   beforeArchiveSession?: (id: string, state: FakeRegistryState) => void
   dirs?: string[]
+  canDeleteSessions?: boolean
+  activeSessionIds?: readonly string[]
 } = {}): FakeHost {
   const home = mkdtempSync(join(tmpdir(), 'dsh-session-archive-'))
   const sessionsRoot = join(home, 'sessions')
@@ -75,6 +83,7 @@ export function createFakeHost(options: {
 
   const feedItems = options.feedItems ?? []
   const persistedIds = options.persistedIds ?? []
+  const activeSessionIds = options.activeSessionIds ?? []
   const brokenIds = options.brokenIds ?? []
   const state: FakeRegistryState = {
     initialized: true,
@@ -100,10 +109,17 @@ export function createFakeHost(options: {
   const known = (id: string): boolean =>
     feedItems.some((item) => item.sessionId === id) || persistedIds.includes(id)
 
-  const registry = {
+  const archiveCalls: Array<{ id: string; stopActivity: boolean | undefined }> = []
+  const deleteSessionCalls: string[] = []
+  const stoppedSessionIds: string[] = []
+  const registry: FakeHost['registry'] = {
     state,
     workspaces,
+    canDeleteSessions: options.canDeleteSessions ?? true,
     mutatedWorkspaces,
+    archiveCalls,
+    deleteSessionCalls,
+    stoppedSessionIds,
     list(): FixtureWorkspace[] {
       return workspaces
     },
@@ -113,16 +129,74 @@ export function createFakeHost(options: {
     get pinnedSessionIds(): string[] {
       return [...state.pinnedSessionIds]
     },
-    async archiveSession(id: string): Promise<void> {
+    async archiveSession(id: string, archiveOptions?: { stopActivity?: boolean }): Promise<void> {
+      archiveCalls.push({ id, stopActivity: archiveOptions?.stopActivity })
       options.beforeArchiveSession?.(id, state)
       if (!known(id)) throw new Error(`WorkspaceUnknownSessionError: ${id}`)
+      if (archiveOptions?.stopActivity !== true && activeSessionIds.includes(id)) {
+        throw Object.assign(new Error(`session "${id}" is active and cannot be archived`), { name: 'WorkspaceActiveSessionError' })
+      }
       if (!state.archivedSessionIds.includes(id)) state.archivedSessionIds = [...state.archivedSessionIds, id]
+      if (archiveOptions?.stopActivity === true) stoppedSessionIds.push(id)
     },
     async unarchiveSession(id: string): Promise<void> {
       state.archivedSessionIds = state.archivedSessionIds.filter((entry) => entry !== id)
     },
+    async deleteSession(id: string, deleteOptions?: { precondition?: () => boolean | Promise<boolean> }): Promise<string[]> {
+      deleteSessionCalls.push(id)
+      if (!registry.canDeleteSessions) {
+        throw Object.assign(new Error(`Session "${id}" cannot be deleted`), { name: 'WorkspaceSessionDeleteUnsupportedError' })
+      }
+      const canonicalRoot = canonicalSessionId(id)
+      const dirs = indexSessionDirs(sessionsRoot)
+      const knownCanonical = (c: string): boolean =>
+        feedItems.some((item) => canonicalSessionId(item.sessionId) === c)
+        || persistedIds.some((p) => canonicalSessionId(p) === c)
+        || dirs.byId.has(c)
+      if (!knownCanonical(canonicalRoot)) {
+        throw Object.assign(new Error(`session "${id}" is unknown to session persistence`), { name: 'WorkspaceUnknownSessionError', sessionId: id })
+      }
+      const deletionSet = new Set<string>([canonicalRoot])
+      let grew = true
+      while (grew) {
+        grew = false
+        for (const item of feedItems) {
+          const child = canonicalSessionId(item.sessionId)
+          const parent = item.parentSessionId === undefined ? undefined : canonicalSessionId(item.parentSessionId)
+          if (parent !== undefined && deletionSet.has(parent) && !deletionSet.has(child)) {
+            deletionSet.add(child)
+            grew = true
+          }
+        }
+      }
+      if (deleteOptions?.precondition !== undefined && !(await deleteOptions.precondition())) return []
+      const ids = [...deletionSet]
+      for (const cid of ids) {
+        const dir = dirs.byId.get(cid)
+        if (dir !== undefined) rmSync(dir, { recursive: true, force: true })
+      }
+      state.archivedSessionIds = state.archivedSessionIds.filter((sid) => !ids.includes(canonicalSessionId(sid)))
+      for (const ws of workspaces) {
+        ws.sessionIds = ws.sessionIds.filter((sid) => !ids.includes(canonicalSessionId(sid)))
+      }
+      const indexPath = join(storages, 'session_projcache.json')
+      if (existsSync(indexPath)) {
+        const parsed = JSON.parse(readFileSync(indexPath, 'utf8')) as { tables?: { sessions?: Record<string, unknown> } }
+        if (parsed.tables?.sessions !== undefined) {
+          for (const key of Object.keys(parsed.tables.sessions)) {
+            if (ids.includes(canonicalSessionId(key))) delete parsed.tables.sessions[key]
+          }
+          writeFileSync(indexPath, JSON.stringify(parsed))
+        }
+      }
+      const perSessionDir = join(storages, 'session_projcache', 'sessions')
+      for (const cid of ids) {
+        rmSync(join(perSessionDir, `${cid}.json`), { force: true })
+        rmSync(join(perSessionDir, `${cid.slice('session-'.length)}.json`), { force: true })
+      }
+      return ids
+    },
   }
-
   const host: FakeHost = {
     home,
     feedItems,

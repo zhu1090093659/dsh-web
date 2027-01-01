@@ -1,8 +1,9 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
-import { NATIVE_MIRROR_REGISTRY_FILE, NativeAgentMirror, type NativeMirrorData, type NativeMirrorSession, type NativeMirrorSessionDataService, type NativeMirrorSessionStore } from '../src/host/native-mirror.ts'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import { bindNativeMirrorDeletionEvents, NATIVE_MIRROR_REGISTRY_FILE, NativeAgentMirror, type NativeMirrorData, type NativeMirrorSession, type NativeMirrorSessionDataService, type NativeMirrorSessionStore } from '../src/host/native-mirror.ts'
 import { NativeLaunchCoordinator } from '../src/host/native-launch.ts'
 import type { AgentsHostService } from '../src/host/service.ts'
 import type { HarnessHostFace } from '../src/host/harness-service.ts'
@@ -324,6 +325,45 @@ function setup(options: { profile?: HarnessProfile; firstPromptPrefix?: string; 
 
 function framesOf(emitted: Array<{ event: string; args: unknown[] }>): Array<Record<string, unknown>> {
   return emitted.filter(item => item.event === 'agent/assistant-stream').map(item => (item.args[0] as { frame: Record<string, unknown> }).frame)
+}
+
+function setupDeletionHarness(options: { dir?: string; syncDebounceMs?: number } = {}) {
+  const dir = options.dir ?? tempDir()
+  const profile = profileOf()
+  const harness = new FakeHarnessRuntime(profile)
+  const data = new FakeSessionDataService()
+  const store = new FakeSessionStore()
+  const emitted: Array<{ event: string; args: unknown[] }> = []
+  const archiveCalls: string[] = []
+  const changeListeners: Array<(sessionId: string) => void> = []
+  let detachCalls = 0
+  const originalEnter = store.enter.bind(store)
+  store.enter = (session) => {
+    const detach = originalEnter(session)
+    return () => { detachCalls += 1; detach() }
+  }
+  const face = harness.face()
+  face.onSessionChange = (listener: (sessionId: string) => void) => {
+    changeListeners.push(listener)
+    return () => undefined
+  }
+  const mirror = new NativeAgentMirror({
+    harness: face,
+    getService: name => name === 'sessionData' ? data : name === 'sessions' ? store : name === 'workspaceRegistry' ? { archiveSession: async (id: string) => { archiveCalls.push(id) } } : undefined,
+    emit: (event, ...args) => { emitted.push({ event, args }) },
+    dir,
+    now: () => NOW,
+    ...(options.syncDebounceMs === undefined ? { sweepMs: 0 } : { syncDebounceMs: options.syncDebounceMs, sweepMs: 1_000 }),
+  })
+  return {
+    mirror, harness, data, store, emitted, dir, archiveCalls, changeListeners,
+    detachCount: () => detachCalls,
+  }
+}
+
+function readPersistedMirrorIds(dir: string): string[] {
+  const parsed = JSON.parse(readFileSync(join(dir, NATIVE_MIRROR_REGISTRY_FILE), 'utf8')) as { mirrors: Array<{ localId: string }> }
+  return parsed.mirrors.map(row => row.localId)
 }
 
 describe('native agent mirror', () => {
@@ -860,5 +900,161 @@ describe('native agent mirror', () => {
     expect(archived).toEqual([opened.sessionId])
     expect(harness.closedSessions).toEqual(['hs-1'])
     mirror.dispose()
+  })
+
+  it('operator workspace session deletion removes only the deleted mirror and its registry row while cold release keeps it', async () => {
+    // Given two open mirrors and deletion listeners bound on a real Cordis context
+    const ctx = new Context()
+    const { mirror, data, store, archiveCalls, dir } = setupDeletionHarness()
+    const unbind = bindNativeMirrorDeletionEvents(ctx, mirror)
+    try {
+      const kept = await mirror.open({ profile: profileOf(), title: 'kept', baseCwd: '/work' })
+      const gone = await mirror.open({ profile: profileOf(), title: 'gone', baseCwd: '/work' })
+      expect(mirror.ids()).toEqual([kept.sessionId, gone.sessionId])
+      expect(readPersistedMirrorIds(dir)).toEqual([kept.sessionId, gone.sessionId])
+
+      // When a cold release summary lists the kept mirror and deletion announces one unknown id plus the gone mirror
+      ctx.events.emit('api-session/added', { id: kept.sessionId, agentAvailable: false })
+      await ctx.events.parallel('workspace/session-deleted', { sessionIds: ['local-not-a-mirror', gone.sessionId] })
+
+      // Then only the deleted mirror leaves memory and disk and none of it is archived as a discard
+      expect(mirror.ids()).toEqual([kept.sessionId])
+      expect(mirror.isMirror(gone.sessionId)).toBe(false)
+      expect(readPersistedMirrorIds(dir)).toEqual([kept.sessionId])
+      expect(data.closedDataIds).toEqual([gone.sessionId])
+      expect(archiveCalls).toEqual([])
+
+      // And a restarted mirror instance restores only the surviving record
+      const restartedStore = new FakeSessionStore()
+      const restarted = new NativeAgentMirror({
+        harness: new FakeHarnessRuntime(profileOf()).face(),
+        getService: name => name === 'sessionData' ? data : name === 'sessions' ? restartedStore : undefined,
+        emit: () => undefined,
+        dir,
+        now: () => NOW,
+        sweepMs: 0,
+      })
+      try {
+        await restarted.restore()
+        expect(restarted.ids()).toEqual([kept.sessionId])
+        expect(store.detached).toEqual([gone.sessionId])
+      } finally {
+        restarted.dispose()
+      }
+
+      // And after unbinding, a later removal event no longer reaches the mirror
+      unbind()
+      ctx.events.emit('api-session/removed', kept.sessionId)
+      expect(mirror.isMirror(kept.sessionId)).toBe(true)
+    } finally {
+      unbind()
+      mirror.dispose()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('operator api-session/removed drops the mirror immediately and closes stream, CLI, data and detach once', async () => {
+    // Given an open mirror with an in-progress live stream on a real Cordis context
+    const ctx = new Context()
+    const { mirror, harness, data, emitted, archiveCalls, dir, detachCount } = setupDeletionHarness()
+    const unbind = bindNativeMirrorDeletionEvents(ctx, mirror)
+    try {
+      const opened = await mirror.open({ profile: profileOf(), title: 'stream', baseCwd: '/work' })
+      const localId = opened.sessionId
+      await mirror.prompt({ localSessionId: localId, text: 'hi' })
+      harness.appendDelta('hs-1', 'thought', 'partial')
+      mirror.syncNow()
+      expect(framesOf(emitted).some(frame => frame.type === 'start')).toBe(true)
+
+      // When the session controller announces api-session/removed
+      ctx.events.emit('api-session/removed', localId)
+
+      // Then the mirror leaves memory and disk synchronously and backing resources settle once
+      expect(mirror.ids()).toEqual([])
+      expect(mirror.isMirror(localId)).toBe(false)
+      expect(readPersistedMirrorIds(dir)).toEqual([])
+      await vi.waitFor(() => {
+        expect(data.closedDataIds).toEqual([localId])
+      })
+      expect(harness.closedSessions).toEqual(['hs-1'])
+      expect(detachCount()).toBe(1)
+      expect(archiveCalls).toEqual([])
+      const endFrames = framesOf(emitted).filter(frame => frame.type === 'end')
+      expect(endFrames).toHaveLength(1)
+      expect(endFrames[0]).toMatchObject({ outcome: { kind: 'abandoned' } })
+    } finally {
+      unbind()
+      mirror.dispose()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('operator receiving both deletion events in either order disposes and emits stream end only once', async () => {
+    // Given two open mirrors each with a live stream and both host deletion listeners attached
+    const ctx = new Context()
+    const { mirror, harness, data, emitted, archiveCalls, dir, detachCount } = setupDeletionHarness()
+    const unbind = bindNativeMirrorDeletionEvents(ctx, mirror)
+    try {
+      const first = await mirror.open({ profile: profileOf(), title: 'first', baseCwd: '/work' })
+      await mirror.prompt({ localSessionId: first.sessionId, text: 'one' })
+      harness.appendDelta('hs-1', 'thought', 'alpha')
+      const second = await mirror.open({ profile: profileOf(), title: 'second', baseCwd: '/work' })
+      await mirror.prompt({ localSessionId: second.sessionId, text: 'two' })
+      harness.appendDelta('hs-2', 'thought', 'beta')
+      mirror.syncNow()
+      const statusEventsBeforeDelete = emitted.filter(item => item.event === 'api-session/status').length
+
+      // When removed precedes workspace deletion for the first and follows it for the second, repeated again
+      ctx.events.emit('api-session/removed', first.sessionId)
+      await ctx.events.parallel('workspace/session-deleted', { sessionIds: [first.sessionId] })
+      await ctx.events.parallel('workspace/session-deleted', { sessionIds: [second.sessionId] })
+      ctx.events.emit('api-session/removed', second.sessionId)
+      await mirror.removeDeletedSessions([first.sessionId, second.sessionId])
+      await mirror.discard(first.sessionId)
+      mirror.dispose()
+
+      // Then every per-record teardown, CLI close, detach and stream-end frame ran exactly once
+      expect(mirror.ids()).toEqual([])
+      expect(readPersistedMirrorIds(dir)).toEqual([])
+      expect(data.closedDataIds).toEqual([first.sessionId, second.sessionId])
+      expect(harness.closedSessions).toEqual(['hs-1', 'hs-2'])
+      expect(detachCount()).toBe(2)
+      expect(archiveCalls).toEqual([])
+      const abandonedEnds = framesOf(emitted).filter(frame => frame.type === 'end' && (frame.outcome as { kind?: unknown } | undefined)?.kind === 'abandoned')
+      expect(abandonedEnds).toHaveLength(2)
+      expect(emitted.filter(item => item.event === 'api-session/status')).toHaveLength(statusEventsBeforeDelete)
+    } finally {
+      unbind()
+      mirror.dispose()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('operator deleting a mirror cancels its pending sync timer so queued transcript entries never flush into it', async () => {
+    // Given a mirror with a pending debounced sync and an unsynced transcript entry under fake timers
+    vi.useFakeTimers()
+    try {
+      const { mirror, harness, data, changeListeners, dir, detachCount } = setupDeletionHarness({ syncDebounceMs: 50 })
+      const opened = await mirror.open({ profile: profileOf(), title: 'timed', baseCwd: '/work' })
+      const localId = opened.sessionId
+      harness.appendDelta('hs-1', 'assistant', 'not yet synced')
+      harness.endTurn('hs-1')
+      for (const listener of changeListeners) listener('hs-1')
+      const eventsBeforeDelete = data.logs.get(localId)?.events.length ?? -1
+
+      // When the session is deleted before the debounce or sweep fires and time advances well past both
+      await mirror.removeDeletedSessions([localId])
+      vi.advanceTimersByTime(10_000)
+
+      // Then no sync timer or sweep appended to the deleted session and teardown still happened once
+      expect(data.logs.get(localId)?.events.length).toBe(eventsBeforeDelete)
+      expect(data.closedDataIds).toEqual([localId])
+      expect(harness.closedSessions).toEqual(['hs-1'])
+      expect(detachCount()).toBe(1)
+      expect(readPersistedMirrorIds(dir)).toEqual([])
+      mirror.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

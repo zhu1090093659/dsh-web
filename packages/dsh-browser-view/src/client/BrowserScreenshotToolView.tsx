@@ -1,9 +1,7 @@
 import { useState, type ReactNode } from 'react'
-import * as uiPrimitives from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { DisclosureRow } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import css from './browser-screenshot-tool-view.module.css'
-
-const { DisclosureRow } = uiPrimitives
 
 const SCREENSHOT_ICON = (
   <svg width={14} height={14} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -33,15 +31,9 @@ export type BrowserScreenshotToolViewProps = PropsLocale<'browser-view'> & {
   readonly useDisclosure?: () => BrowserScreenshotDisclosureState
   readonly renderFactorySlot?: (name: string, props: Record<string, unknown>) => ReactNode
   readonly loadImage?: (attachment: ScreenshotAttachmentRef) => Promise<string>
-  readonly supportsInlineImages?: boolean
 }
 
 const IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
-
-/** Host ui-primitives >=0.4.1-alpha.2 exports `webImagePreviews` alongside `inline: true` layout support. */
-export function detectInlineImageSupport(): boolean {
-  return typeof (uiPrimitives as Record<string, unknown>).webImagePreviews === 'function'
-}
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -116,23 +108,19 @@ export function BrowserScreenshotToolView(props: BrowserScreenshotToolViewProps)
   const isRunning = phase === 'preparing' || phase === 'start' || (blockRecord !== null && blockRecord.kind === undefined)
   const parsed = parseScreenshotBlock(block)
   const firstImage = parsed.images[0]?.attachment
-  const inlineSupported = props.supportsInlineImages ?? detectInlineImageSupport()
   const canRenderImages = parsed.images.length > 0 && typeof renderFactorySlot === 'function' && typeof loadImage === 'function'
 
-  const dimsText = firstImage !== undefined ? `${firstImage.width}x${firstImage.height}` : undefined
   const headerAccessory = !expanded && canRenderImages
-    ? (inlineSupported
-      ? (
-        <span className={css.inlinePreview}>
-          {renderFactorySlot('conversation.images.content', {
-            images: parsed.images,
-            loadImage,
-            align: 'start',
-            inline: true,
-          })}
-        </span>
-      )
-      : (dimsText !== undefined ? <span className={css.dims}>{dimsText}</span> : undefined))
+    ? (
+      <span className={css.inlinePreview}>
+        {renderFactorySlot('conversation.images.content', {
+          images: parsed.images,
+          loadImage,
+          align: 'start',
+          inline: true,
+        })}
+      </span>
+    )
     : undefined
 
   const metaLine = firstImage !== undefined

@@ -10,7 +10,7 @@ The shipped card hung off the sidebar floor below Settings: the only foot elemen
 
 ## Decision
 
-1. `foot-card-mount.tsx` inserts the container into the foot area directly before the Settings seat, so the foot reads action icons, usage glance, Settings, and Settings stays last. Self-heal follows the anchor (`container.nextElementSibling === settingsArea`), with the foot tail as the fallback when a shell stops exposing the Settings area.
+1. `foot-card-mount.tsx` anchors on the official `[data-slot="sidebar.settings"]` wrapper without CSS-hash selectors: `parentElement` is the Settings area and `parentElement.parentElement` is the foot area, so the container seats directly before the Settings seat and the foot reads action icons, usage glance, Settings, and Settings stays last. Self-heal follows the anchor and re-seats after a pane rebuild, with the foot tail as the fallback when a shell stops exposing the Settings slot.
 2. The card adopts the shell's row geometry instead of card chrome: no border, 12 px radius, the shell's hover fill (`--dsw-alias-interactive-bg-hover`), 8 px padding, and a 36 px minimum height in the collapsed strip. Only the expanded body keeps a faint surface, because it holds four lines.
 
 ## Alternatives considered
@@ -27,6 +27,6 @@ The shipped card hung off the sidebar floor below Settings: the only foot elemen
 
 ## Testing
 
-- `packages/dsh-usage/tests/foot-card-mount.spec.tsx`: placement directly above the Settings seat, self-heal when a node lands between the card and Settings, pane-rebuild re-anchoring, duplicate-mount no-op, dispose, and the settings-navigation replay.
+- `packages/dsh-usage/tests/foot-card-mount.spec.tsx`: placement directly above the Settings slot wrapper using `[data-slot="sidebar.settings"]` (zero CSS-hash selectors), self-heal when a node lands between the card and Settings, pane-rebuild re-anchoring, duplicate-mount no-op, dispose, and the settings-navigation replay.
 - `packages/dsh-usage/tests/foot-card.spec.tsx`: the content rules and the collapsed spending-provider naming.
 - Live GUI evidence: recorded in the delivery report of the change.

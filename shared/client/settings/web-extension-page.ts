@@ -1,4 +1,4 @@
-/** Hands the page to webUiExtensions while that parent is live, otherwise registers the legacy first-level settings section. */
+/** Hands the page to webUiExtensions while that parent is live, otherwise registers the standalone settings section. */
 
 export interface WebExtensionPageService {
   readonly sectionId: string
@@ -17,14 +17,13 @@ export interface WebExtensionPageSeat {
 
 export interface WebExtensionPageSlots {
   register(options: never, component: never): unknown
-  spec?(key: string): unknown
-  entries?(key: string): readonly { component?: unknown; options: Record<string, unknown> }[]
+  inject(key: string, callback: () => () => void): () => void
 }
 
 export interface WebExtensionPageContext {
   slots: WebExtensionPageSlots
   get?(name: string): unknown
-  on?(event: never, listener: never): unknown
+  effect?(factory: () => () => void, label?: string): unknown
 }
 
 const SETTINGS_SECTION = 'settings.section'
@@ -49,30 +48,19 @@ function warn(seat: string, error: unknown): void {
   try {
     console.warn(`[dsh-web-settings] page "${seat}" could not be mounted`, error)
   } catch {
-    // A restricted console must not drop the remaining entry.
   }
 }
 
 /**
  * Keeps one reachable contribution while the parent loads or unloads.
- * Synchronous slot disposal requires a latch so a move cannot recursively register a duplicate.
+ * Both target declarations are tracked through ctx.slots.inject; synchronous slot
+ * disposal requires a latch so a move cannot recursively register a duplicate.
  */
 export function installWebExtensionPage(
   ctx: WebExtensionPageContext,
   page: WebExtensionPageSeat,
 ): () => void {
-  let dispose: (() => void) | undefined
-  let current: 'integrated' | 'legacy' | undefined
-  let reconciling = false
-  let disposed = false
-
-  const present = (seat: 'integrated' | 'legacy'): boolean => {
-    if (typeof ctx.slots.entries !== 'function') return current === seat
-    const slot = seat === 'integrated' ? WEB_EXTENSION_SLOT : SETTINGS_SECTION
-    return ctx.slots.entries(slot).some(entry =>
-      entry.component === page.component
-      && (seat === 'integrated' ? entry.options.key : entry.options.id) === page.key)
-  }
+  const slots = ctx.slots
 
   const registerSeat = (seat: 'integrated' | 'legacy'): (() => void) => {
     if (seat === 'integrated') {
@@ -80,56 +68,100 @@ export function installWebExtensionPage(
       if (service === undefined) throw new Error('webUiExtensions service is unavailable')
       return service.registerPage(page)
     }
-    return ctx.slots.register({
+    return slots.register({
       name: SETTINGS_SECTION,
       id: page.key,
       order: page.order,
       label: page.label,
       locale: page.locale,
-      inject: page.inject as never,
+      inject: page.inject,
       ...(page.children === undefined ? {} : { children: page.children }),
     } as never, page.component as never) as () => void
   }
 
-  const reconcile = (): void => {
-    if (disposed || reconciling) return
-    const target: 'integrated' | 'legacy' = serviceOf(ctx) === undefined ? 'legacy' : 'integrated'
-    if (current === target && present(target)) return
-    const slot = target === 'integrated' ? WEB_EXTENSION_SLOT : SETTINGS_SECTION
-    if (typeof ctx.slots.spec === 'function' && ctx.slots.spec(slot) === undefined) return
-    reconciling = true
-    const previous = current
-    const disposePrevious = dispose
-    current = undefined
-    dispose = undefined
-    disposePrevious?.()
-    try {
-      dispose = registerSeat(target)
-      current = target
-    } catch (error) {
-      warn(target, error)
-      if (previous !== undefined && previous !== target) {
+  const setup = (): (() => void) => {
+    let disposed = false
+    let integratedLive = false
+    let legacyLive = false
+    let current: 'integrated' | 'legacy' | undefined
+    let currentDispose: (() => void) | undefined
+    let reconciling = false
+
+    const desiredSeat = (): 'integrated' | 'legacy' | undefined => {
+      if (integratedLive && serviceOf(ctx) !== undefined) return 'integrated'
+      return legacyLive ? 'legacy' : undefined
+    }
+
+    const reconcile = (): void => {
+      if (disposed || reconciling) return
+      if (current === desiredSeat()) return
+      reconciling = true
+      try {
+        const previous = current
+        const previousDispose = currentDispose
+        current = undefined
+        currentDispose = undefined
+        previousDispose?.()
+        const target = desiredSeat()
+        if (disposed || target === undefined) return
         try {
-          dispose = registerSeat(previous)
-          current = previous
-        } catch (restoreError) {
-          warn(previous, restoreError)
+          currentDispose = registerSeat(target)
+          current = target
+        } catch (error) {
+          warn(target, error)
+          if (previous !== undefined && previous !== target) {
+            try {
+              currentDispose = registerSeat(previous)
+              current = previous
+            } catch (restoreError) {
+              warn(previous, restoreError)
+            }
+          }
         }
+      } finally {
+        reconciling = false
       }
-    } finally {
-      reconciling = false
+    }
+
+    const offIntegrated = slots.inject(WEB_EXTENSION_SLOT, () => {
+      integratedLive = true
+      reconcile()
+      return () => {
+        integratedLive = false
+        reconcile()
+      }
+    })
+    const offLegacy = slots.inject(SETTINGS_SECTION, () => {
+      legacyLive = true
+      reconcile()
+      return () => {
+        legacyLive = false
+        reconcile()
+      }
+    })
+
+    return () => {
+      if (disposed) return
+      disposed = true
+      offIntegrated()
+      offLegacy()
+      currentDispose?.()
+      currentDispose = undefined
+      current = undefined
     }
   }
 
-  if (typeof ctx.on === 'function') {
-    try { ctx.on('slots/changed' as never, reconcile as never) } catch { /* keep the initial entry when subscription is refused */ }
+  let disposeInner: (() => void) | undefined
+  if (typeof ctx.effect === 'function') {
+    ctx.effect(() => {
+      disposeInner = setup()
+      return disposeInner
+    }, 'dsh-web: web extension page')
+  } else {
+    disposeInner = setup()
   }
-  reconcile()
+
   return () => {
-    if (disposed) return
-    disposed = true
-    dispose?.()
-    dispose = undefined
-    current = undefined
+    disposeInner?.()
   }
 }

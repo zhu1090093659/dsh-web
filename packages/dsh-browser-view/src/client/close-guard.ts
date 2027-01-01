@@ -4,16 +4,16 @@ export interface SidebarRightTabRecordLike {
 }
 
 export interface SidebarRightOccurrenceLike {
-  retain?(): () => void
-  markDirty?(): () => void
+  retain(): () => void
+  markDirty(): () => void
 }
 
 export interface SidebarRightLifecycleFace {
-  readonly mounted?: { getSnapshot(): string | undefined }
-  focus?(tabId: string, options?: { readonly reveal?: boolean }): void
-  closeIn?(sessionId: string, tabId: string): void
-  registerCloseHandler?(kind: string, handler: (sessionId: string, tab: SidebarRightTabRecordLike) => void | false): () => void
-  readonly tabDomain?: {
+  readonly mounted: { getSnapshot(): string | undefined }
+  focus(tabId: string, options?: { readonly reveal?: boolean }): void
+  closeIn(sessionId: string, tabId: string): void
+  registerCloseHandler(kind: string, handler: (sessionId: string, tab: SidebarRightTabRecordLike) => void | false): () => void
+  readonly tabDomain: {
     occurrence(sessionId: string, tab: { readonly id: string }): SidebarRightOccurrenceLike
   }
 }
@@ -30,22 +30,11 @@ export function safeTabOccurrence(
   tabId: string | undefined,
 ): SidebarRightOccurrenceLike | undefined {
   if (sidebar === undefined || !sessionId || !tabId) return undefined
-  if (typeof sidebar.tabDomain?.occurrence !== 'function') return undefined
   try {
     return sidebar.tabDomain.occurrence(sessionId, { id: tabId })
   } catch {
     return undefined
   }
-}
-
-/** True when the host sidebarRight tab occurrence supports retain and markDirty. */
-export function supportsOccurrenceLifecycle(
-  sidebar: SidebarRightLifecycleFace | undefined,
-  sessionId: string | undefined,
-  tabId: string | undefined,
-): boolean {
-  const occ = safeTabOccurrence(sidebar, sessionId, tabId)
-  return typeof occ?.retain === 'function' && typeof occ?.markDirty === 'function'
 }
 
 export interface BrowserViewCloseGuard {

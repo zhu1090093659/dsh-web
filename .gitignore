@@ -191,7 +191,6 @@ packages/*/lib/
 /packages/dsh-task-board/src/client/PluginSettingsCard.tsx
 /packages/dsh-task-board/src/client/RangeBubble.tsx
 /packages/dsh-task-board/src/client/SegmentGroup.tsx
-/packages/dsh-task-board/src/client/body-mutations.ts
 /packages/dsh-task-board/src/client/help-hint.module.css
 /packages/dsh-task-board/src/client/main-session.ts
 /packages/dsh-task-board/src/client/plugin-card-seat.ts
@@ -232,8 +231,5 @@ packages/*/lib/
 /packages/dsh-web-settings/src/client/settings-card.module.css
 /packages/dsh-web-settings/src/client/settings-form.ts
 /packages/dsh-web-settings/src/client/telemetry.ts
-/packages/dsh-web-settings/src/dsh-home.ts
-/packages/dsh-web-settings/src/http.ts
-/packages/dsh-web-settings/src/mount-once.ts
 /packages/dsh-web-settings/vitest.setup.ts
 /packages/dsh-win-bash/src/dsh-home.ts

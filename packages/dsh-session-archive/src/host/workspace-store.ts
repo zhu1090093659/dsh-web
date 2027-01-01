@@ -1,41 +1,16 @@
-
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { canonicalSessionId } from './session-files.ts'
 
 interface RegistrySeam {
   unarchiveSession?(sessionId: string): Promise<void>
-  deleteSession?(sessionId: string, options?: { precondition?: () => Promise<boolean> | boolean }): Promise<readonly string[]>
-  canDeleteSessions?: boolean
   archivedSessionIds: readonly string[]
   list(): WorkspaceEntityLike[]
 }
 
-export interface NativeDeleteSeam {
+export interface NativeDeleteRegistry {
   readonly canDeleteSessions: boolean
-  deleteSession(sessionId: string, options?: { precondition?: () => Promise<boolean> | boolean }): Promise<readonly string[]>
-}
-
-export function nativeDeleteSeam(registry: unknown): NativeDeleteSeam | undefined {
-  const seam = registry as RegistrySeam | undefined
-  if (typeof seam?.deleteSession !== 'function' || typeof seam?.canDeleteSessions !== 'boolean') return undefined
-  return {
-    canDeleteSessions: seam.canDeleteSessions,
-    deleteSession: (sessionId, options) => seam.deleteSession!(sessionId, options),
-  }
-}
-
-export function canDeleteSessionsOf(registry: unknown, persistence: unknown): boolean | undefined {
-  const native = nativeDeleteSeam(registry)
-  if (native !== undefined) return native.canDeleteSessions
-  const cap = (persistence as { capabilities?: () => { delete?: unknown } } | undefined)?.capabilities
-  if (typeof cap !== 'function') return undefined
-  try {
-    const value = cap.call(persistence)?.delete
-    return typeof value === 'boolean' ? value : undefined
-  } catch {
-    return undefined
-  }
+  deleteSession(sessionId: string, options?: { precondition?: () => Promise<boolean> }): Promise<readonly string[]>
 }
 
 interface WorkspaceEntityLike {
@@ -75,6 +50,8 @@ export async function archiveSession(ctx: Context, id: string): Promise<void> {
   if (typeof registry?.archiveSession !== 'function') {
     throw new Error('workspace registry does not expose archiveSession')
   }
+  // Omit stopActivity so the host refuses active sessions (WorkspaceActiveSessionError)
+  // instead of archiving first and then stopping their running work.
   await registry.archiveSession(id)
 }
 

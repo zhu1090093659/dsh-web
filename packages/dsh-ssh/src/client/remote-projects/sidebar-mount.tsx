@@ -4,6 +4,18 @@
  * workspaces render as one list. Falls back to the sidebar scrollport when
  * no official list exists (shell variations and tests). Detaches while the
  * sidebar collapses or the shell shows search results.
+ *
+ * Why DOM seating remains on alpha.2: the native sidebar slot tree offers only
+ * `sidebar.workspaces` (`single`, occupied by ui-workspace's WorkspaceBrowser)
+ * and row-internal seats (`sidebar.workspaces.header.action`,
+ * `sidebar.session.row.leading/trailing/hover/action`); `sidebar.session.action`
+ * is an HOC around the New Session button only. There is no list-level slot for
+ * external workspace groups or external row filtering, and replacing
+ * `sidebar.workspaces` wholesale would drop WorkspaceBrowser, which cannot be
+ * value-imported under the browser bundle purity rule. So this module only
+ * touches stable `data-*` / `role` hooks (never hashed CSS-module classes),
+ * hides duplicate local mirror rows and filter-out rows without moving
+ * React-owned nodes, and leaves flat recency interleaving to CSS flex order.
  */
 
 import { createElement, Fragment } from 'react'
@@ -31,21 +43,16 @@ const HIDDEN_MIRROR_ROW_ATTR = 'data-dsh-ssh-hidden-mirror-row'
 function findOfficialTree(): HTMLElement | null {
   const area = document.querySelector<HTMLElement>(LIST_AREA_SELECTOR)
   if (area === null) return null
-  const trees = Array.from(area.querySelectorAll<HTMLElement>('[role="tree"]'))
-    .filter(tree => !/(?:^|\s)[A-Za-z0-9_-]*_searchTree(?:\s|$)/.test(tree.className))
-  for (const tree of trees) {
-    const parent = tree.parentElement
-    if (parent !== null && /(?:^|\s)[A-Za-z0-9_-]*_treeBody(?:\s|$)/.test(parent.className)) return tree
-  }
-  return trees[0] ?? null
+  // Official FlatList/SessionTree renders HoverCardGroup > [role=tree]; SearchResults adds one extra wrapper level.
+  return area.querySelector<HTMLElement>(':scope > * > [role="tree"]')
 }
 
 function findLocalRegion(scrollport: HTMLElement, exclude: HTMLElement | null): HTMLElement | null {
   for (const child of Array.from(scrollport.children)) {
     if (child === exclude || !(child instanceof HTMLElement)) continue
     if (
-      child.querySelector('[data-dsh-slot="sidebar.region"]') !== null
-      || /regionArea/.test(child.className)
+      child.matches('[data-slot="sidebar.workspaces"], [data-dsh-slot="sidebar.region"]')
+      || child.querySelector('[data-slot="sidebar.workspaces"], [data-sidebar-list-area], [data-dsh-slot="sidebar.region"]') !== null
     ) {
       return child
     }
@@ -220,7 +227,7 @@ export function mountSidebarRemoteProjects(
       root.render(createElement(SidebarRemoteProjects, { controller, api, metaCache: cache, viewStore, sessionRowMeta, ctx, contextMenus: menus }))
     }
     const target = tree ?? scrollport
-    if (container.parentElement !== target || target.lastElementChild !== container) {
+    if (container.parentElement !== target) {
       target.appendChild(container)
     }
     applyFilterLayout(tree, scrollport)

@@ -85,8 +85,8 @@ describe('dsh-web-ui-market client store registration', () => {
     const { fakeCtx, injected, registered } = makeCtx()
     // When apply() runs
     apply(fakeCtx as never)
-    // Then a standalone install keeps exactly one first-level store-card section
-    expect(injected).toEqual([])
+    // Then standalone mount watches both candidate declarations and keeps one first-level section
+    expect(injected).toEqual(['web-ui.extension', 'settings.section'])
     expect(registered.filter((entry) => entry.name === 'settings.section')).toHaveLength(1)
 
     const section = registered.find((entry) => entry.name === 'settings.section' && entry.id === 'dsh-workshop') as RegisteredEntry | undefined

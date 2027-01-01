@@ -159,6 +159,7 @@ class FakeHost {
   readonly persisted = new Map<string, FakeData>()
   readonly live = new Map<string, FakeSession>()
   readonly created: FakeData[] = []
+  readonly handlers = new Map<string, Set<(...args: unknown[]) => unknown>>()
   readonly sessionData = {
     create: async (header: Record<string, unknown>, options: { seed?: readonly RawEvent[] } = {}): Promise<FakeData> => {
       const data = new FakeData(header, (options.seed ?? []).map(event => ({ ...event })))
@@ -194,7 +195,27 @@ class FakeHost {
       if (name === 'sessions') return this.sessions
       return undefined
     },
+    on: (name: string, listener: (...args: unknown[]) => unknown): (() => void) => {
+      let set = this.handlers.get(name)
+      if (set === undefined) {
+        set = new Set()
+        this.handlers.set(name, set)
+      }
+      set.add(listener)
+      return () => { set.delete(listener) }
+    },
+    emit: (name: string, ...args: unknown[]): void => {
+      this.dispatch(name, ...args)
+    },
     logger: { warn: (): void => {} },
+  }
+
+  dispatch(name: string, ...args: unknown[]): void {
+    for (const listener of [...(this.handlers.get(name) ?? [])]) listener(...args)
+  }
+
+  handlerCount(name: string): number {
+    return this.handlers.get(name)?.size ?? 0
   }
 }
 
@@ -556,4 +577,215 @@ describe('remote session native mirror', () => {
     }
   })
 
+})
+
+describe('remote session mirror deletion cleanup and catalog data plane', () => {
+  function seedTwoParentsWithChildren(manager: FakeManager): void {
+    manager.setLog('mac', 'parent-a', makeLog({ id: 'parent-a', createdAt: 1, cwd: '/Users/zcl/app', isSeeded: false, delegationDepth: 0 }, [
+      rawEvent('subagent/catalog', 0, { version: 3, childId: 'child-a', childCreatedAt: 2, mode: 'continuable', label: 'worker', name: 'worker' }),
+      rawEvent('subagent/catalog', 1, { version: 3, childId: 'ext-a', childCreatedAt: 3, mode: 'external', label: 'ext' }),
+    ]))
+    manager.setLog('mac', 'child-a', makeLog({ id: 'child-a', createdAt: 2, cwd: '/Users/zcl/app', parentSession: 'parent-a', isSeeded: false, origin: 'subagent', delegationDepth: 1 }, []))
+    manager.setLog('mac', 'parent-b', makeLog({ id: 'parent-b', createdAt: 4, cwd: '/Users/zcl/other', isSeeded: false, delegationDepth: 0 }, []))
+  }
+
+  it('operator sees workspace/session-deleted remove mirror and child mappings, detach live sessions, persist cleanup, and stay idempotent', async () => {
+    // Given two mirrored remote parents where the first has a mirrored child and external catalog entry
+    const manager = new FakeManager()
+    const host = new FakeHost()
+    const registryPath = join(tempDir(), 'mirrors.json')
+    seedTwoParentsWithChildren(manager)
+    const mirror = makeMirror(manager, host, registryPath)
+    try {
+      const first = await mirror.openMirror('mac', 'parent-a')
+      const second = await mirror.openMirror('mac', 'parent-b')
+      const childLocalId = mirror.localIdForRemote('mac', 'child-a')!
+      expect(host.handlerCount('workspace/session-deleted')).toBe(1)
+      expect(host.handlerCount('api-session/removed')).toBe(1)
+      expect(mirror.parentMap()).toEqual({ [childLocalId]: first.sessionId })
+
+      // When a host deletion event removes the first local parent only
+      host.dispatch('workspace/session-deleted', { sessionIds: [first.sessionId, 'local-non-mirror-id'] })
+
+      // Then both parent and its local child mirror records and mappings are gone while the second parent stays
+      expect(mirror.localIdForRemote('mac', 'parent-a')).toBeUndefined()
+      expect(mirror.localIdForRemote('mac', 'child-a')).toBeUndefined()
+      expect(mirror.localIdForRemote('mac', 'parent-b')).toBe(second.sessionId)
+      expect(mirror.sessionIds()).toEqual([second.sessionId])
+      expect(mirror.targets()).toEqual([{ localId: second.sessionId, alias: 'mac', remoteId: 'parent-b' }])
+      expect(mirror.parentMap()).toEqual({})
+      expect(mirror.modeMap()).toEqual({})
+      expect(host.live.has(first.sessionId)).toBe(false)
+      expect(host.live.has(childLocalId)).toBe(false)
+      expect(host.live.has(second.sessionId)).toBe(true)
+      expect(host.persisted.get(first.sessionId)?.closed).toBe(true)
+      expect(host.persisted.get(childLocalId)?.closed).toBe(true)
+      const diskAfterFirst = readFileSync(registryPath, 'utf8')
+      const persisted = JSON.parse(diskAfterFirst) as { version: number; sessions: Record<string, { parentLocalId?: string }> }
+      expect(Object.keys(persisted.sessions)).toEqual([second.sessionId])
+      expect(Object.values(persisted.sessions).every(row => row.parentLocalId === undefined)).toBe(true)
+
+      // And re-emitting the same deletion is an idempotent no-op
+      host.dispatch('workspace/session-deleted', { sessionIds: [first.sessionId] })
+      expect(readFileSync(registryPath, 'utf8')).toBe(diskAfterFirst)
+    } finally {
+      mirror.dispose()
+    }
+  })
+
+  it('operator sees api-session/removed clean the targeted mirror entry and registry file while leaving other mirrors untouched', async () => {
+    // Given two live mirror entries on different aliases
+    const manager = new FakeManager()
+    const host = new FakeHost()
+    const registryPath = join(tempDir(), 'mirrors.json')
+    manager.setLog('mac', 'remote-1', makeLog({ id: 'remote-1', createdAt: 1, cwd: '/Users/zcl/a', isSeeded: false, delegationDepth: 0 }, []))
+    manager.setLog('linux', 'remote-1', makeLog({ id: 'remote-1', createdAt: 1, cwd: '/srv/b', isSeeded: false, delegationDepth: 0 }, []))
+    const mirror = makeMirror(manager, host, registryPath)
+    try {
+      const one = await mirror.openMirror('mac', 'remote-1')
+      const two = await mirror.openMirror('linux', 'remote-1')
+      expect(one.sessionId).not.toBe(two.sessionId)
+      expect(mirror.localIdForRemote('mac', 'remote-1')).toBe(one.sessionId)
+      expect(mirror.localIdForRemote('linux', 'remote-1')).toBe(two.sessionId)
+
+      // When one mirror localId receives api-session/removed and an unknown id is emitted
+      host.dispatch('api-session/removed', one.sessionId)
+      host.dispatch('api-session/removed', 'unknown-local-session')
+      host.dispatch('api-session/removed', '')
+
+      // Then only the targeted localId mapping is removed on disk and in memory
+      expect(mirror.localIdForRemote('mac', 'remote-1')).toBeUndefined()
+      expect(mirror.localIdForRemote('linux', 'remote-1')).toBe(two.sessionId)
+      expect(host.live.has(one.sessionId)).toBe(false)
+      expect(host.live.has(two.sessionId)).toBe(true)
+      const persisted = JSON.parse(readFileSync(registryPath, 'utf8')) as { sessions: Record<string, { localId: string; alias: string; remoteId: string }> }
+      expect(Object.keys(persisted.sessions)).toEqual([two.sessionId])
+      expect(persisted.sessions[two.sessionId]).toMatchObject({ localId: two.sessionId, alias: 'linux', remoteId: 'remote-1' })
+
+      // And a fresh mirror instance over the same registry file loads only surviving records
+      mirror.dispose()
+      const reloaded = makeMirror(manager, host, registryPath)
+      try {
+        expect(reloaded.sessionIds()).toEqual([two.sessionId])
+        expect(reloaded.localIdForRemote('mac', 'remote-1')).toBeUndefined()
+      } finally {
+        reloaded.dispose()
+      }
+    } finally {
+      mirror.dispose()
+    }
+  })
+
+  it('operator ordinary release, session-stop, and mirror dispose never wipe mirror registry entries', async () => {
+    // Given a live mirror entry with persisted registry state
+    const manager = new FakeManager()
+    const host = new FakeHost()
+    const registryPath = join(tempDir(), 'mirrors.json')
+    seedTwoParentsWithChildren(manager)
+    const mirror = makeMirror(manager, host, registryPath)
+    const opened = await mirror.openMirror('mac', 'parent-b')
+    const diskBefore = readFileSync(registryPath, 'utf8')
+
+    // When ordinary release / session-stop lifecycle signals fire for that localId
+    host.dispatch('session/disposed', host.live.get(opened.sessionId))
+    host.dispatch('workspace/session-stop', { sessionIds: [opened.sessionId] })
+
+    // Then the mirror registry and its file remain intact
+    expect(mirror.sessionIds()).toContain(opened.sessionId)
+    expect(mirror.localIdForRemote('mac', 'parent-b')).toBe(opened.sessionId)
+    expect(readFileSync(registryPath, 'utf8')).toBe(diskBefore)
+
+    // When the mirror itself is disposed (detaching live sessions) and late events arrive
+    mirror.dispose()
+    host.dispatch('workspace/session-deleted', { sessionIds: [opened.sessionId] })
+    host.dispatch('api-session/removed', opened.sessionId)
+
+    // Then subscriptions were removed on dispose and persisted registry was not wiped
+    expect(host.handlerCount('workspace/session-deleted')).toBe(0)
+    expect(host.handlerCount('api-session/removed')).toBe(0)
+    expect(host.live.has(opened.sessionId)).toBe(false)
+    expect(readFileSync(registryPath, 'utf8')).toBe(diskBefore)
+  })
+
+  it('operator reopening a deleted mirror from the remote host recreates clean local mappings', async () => {
+    // Given a mirrored parent that was removed via host deletion
+    const manager = new FakeManager()
+    const host = new FakeHost()
+    const registryPath = join(tempDir(), 'mirrors.json')
+    seedTwoParentsWithChildren(manager)
+    const mirror = makeMirror(manager, host, registryPath)
+    try {
+      const first = await mirror.openMirror('mac', 'parent-a')
+      const childFirst = mirror.localIdForRemote('mac', 'child-a')!
+      host.dispatch('workspace/session-deleted', { sessionIds: [first.sessionId] })
+      expect(mirror.localIdForRemote('mac', 'parent-a')).toBeUndefined()
+
+      // When the remote session is opened again later
+      const reopened = await mirror.openMirror('mac', 'parent-a')
+      const childReopened = mirror.localIdForRemote('mac', 'child-a')!
+
+      // Then registry and local catalog point at the recreated live local sessions again
+      expect(reopened.sessionId).toBe(first.sessionId)
+      expect(childReopened).toBe(childFirst)
+      expect(host.live.has(reopened.sessionId)).toBe(true)
+      expect(host.live.has(childReopened)).toBe(true)
+      expect(mirror.parentMap()[childReopened]).toBe(reopened.sessionId)
+      const catalogData = host.live.get(reopened.sessionId)!.log
+        .filter(event => event.type === 'subagent/catalog')
+        .map(event => (event.data as { childId: string }).childId)
+      expect(catalogData).toEqual([childReopened, 'ext-a'])
+    } finally {
+      mirror.dispose()
+    }
+  })
+
+  it('operator gets subagent/catalog childId rewritten to the pre-mirrored local id before session.append for seed and incremental batches', async () => {
+    // Given a remote parent with local and external children and another child arriving incrementally
+    const manager = new FakeManager()
+    const host = new FakeHost()
+    const registryPath = join(tempDir(), 'mirrors.json')
+    seedTwoParentsWithChildren(manager)
+    manager.setLog('mac', 'child-later', makeLog({ id: 'child-later', createdAt: 9, cwd: '/Users/zcl/app', parentSession: 'parent-a', isSeeded: false, origin: 'subagent', delegationDepth: 1 }, []))
+    const appendedInputs: Array<unknown> = []
+    const originalPrepare = host.sessions.prepare
+    host.sessions.prepare = (data, options) => {
+      const session = originalPrepare(data, options)
+      const originalAppend = session.append.bind(session)
+      session.append = ((...args: unknown[]) => {
+        appendedInputs.push(...(Array.isArray(args[0]) ? args[0] : [args]))
+        return (originalAppend as (...inner: unknown[]) => unknown)(...args)
+      }) as typeof session.append
+      return session
+    }
+    const mirror = makeMirror(manager, host, registryPath)
+    try {
+      // When opening the parent and later syncing a new catalog event
+      const opened = await mirror.openMirror('mac', 'parent-a')
+      const childLocalId = mirror.localIdForRemote('mac', 'child-a')!
+      manager.logs.get('mac\0parent-a')!.events.push(
+        rawEvent('subagent/catalog', 2, { version: 3, childId: 'child-later', childCreatedAt: 9, mode: 'continuable', label: 'late', name: 'late' }),
+      )
+      manager.bump('mac', 'parent-a')
+      await mirror.syncNow()
+      const laterLocalId = mirror.localIdForRemote('mac', 'child-later')!
+
+      // Then local log catalog childIds are local mirror ids while external and remote source logs keep their ids
+      const localLog = host.live.get(opened.sessionId)!.log
+      const localCatalog = localLog.filter(event => event.type === 'subagent/catalog').map(event => event.data)
+      expect(localCatalog).toEqual([
+        expect.objectContaining({ childId: childLocalId, mode: 'continuable' }),
+        expect.objectContaining({ childId: 'ext-a', mode: 'external' }),
+        expect.objectContaining({ childId: laterLocalId, mode: 'continuable' }),
+      ])
+      expect(laterLocalId).toMatch(/^child-later-[0-9a-f]{8}$/)
+      expect(appendedInputs.filter(input => Array.isArray(input) && input[0] === 'subagent/catalog').map(input => (input as unknown[])[1]))
+        .toEqual(localCatalog)
+      const remoteCatalog = manager.logs.get('mac\0parent-a')!.events
+        .filter(event => event.type === 'subagent/catalog')
+        .map(event => (event.data as { childId: string }).childId)
+      expect(remoteCatalog).toEqual(['child-a', 'ext-a', 'child-later'])
+    } finally {
+      mirror.dispose()
+    }
+  })
 })

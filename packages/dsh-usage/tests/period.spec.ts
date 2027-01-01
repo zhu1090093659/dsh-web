@@ -356,7 +356,21 @@ function mountClientFace(): { face: ClientFace; dispose: () => void } {
       bind: () => (key: string) => key,
       subscribe: () => () => {},
     },
-    slots: { entries: () => [] },
+    slots: {
+      inject: (_key: string, callback: () => () => void) => {
+        const dispose = callback()
+        let stopped = false
+        const onceDispose = (): void => {
+          if (stopped) return
+          stopped = true
+          dispose()
+        }
+        disposers.push(onceDispose)
+        return onceDispose
+      },
+      register: () => () => {},
+      entries: () => [],
+    },
   }
   const footPlaceholder = document.createElement('div')
   footPlaceholder.setAttribute('data-dsh-usage-foot-card', '')

@@ -18,7 +18,7 @@ import { assembleIdentity, MemberSessionBindings, registerMemberPromptSeam, type
 import { createAgentsTrust, makeAgentsRoutes } from './host/routes.ts'
 import { captureConnection, type HostConnectionReader } from './host/connection-trust.ts'
 import { createHostRunGateway, resolvePinnedPreset, type CommandDispatcherFace, type TypertGatewayFace, type WorkspaceRegistryFace } from './host/run-gateway.ts'
-import { NativeAgentMirror } from './host/native-mirror.ts'
+import { bindNativeMirrorDeletionEvents, NativeAgentMirror } from './host/native-mirror.ts'
 import { NativeLaunchCoordinator } from './host/native-launch.ts'
 import { AGENTS_HARNESS_NATIVE_SERVICE, createAgentsHarnessNativeFace } from './host/remote-harness.ts'
 import { AgentsHostService } from './host/service.ts'
@@ -370,6 +370,7 @@ export function apply(ctx: Context, config?: Config): void {
         dir: agentsHomeDirectory(),
         warn: (message, error) => warn(ctx, '[dsh-agents] ' + message, error),
       })
+      disposers.push(bindNativeMirrorDeletionEvents(ctx, nativeMirror, error => warn(ctx, '[dsh-agents] native mirror session deletion cleanup failed', error)))
       const nativeLaunch = new NativeLaunchCoordinator({
         service,
         harness: harnessService,

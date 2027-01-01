@@ -156,14 +156,7 @@ class FakeProjections {
   getProjections(subject: { id?: string; header?: Record<string, unknown>; log?: Array<Record<string, unknown>> }): { asOfSeq: number; values: Record<string, unknown> } {
     const id = typeof subject.id === 'string' ? subject.id : String(subject.header?.id)
     const events = subject.log ?? []
-    const entries: Array<Record<string, unknown>> = []
-    for (const ev of events) {
-      if (ev.type !== 'subagent/catalog') continue
-      const data = ev.data as Record<string, unknown>
-      const row = { id: data.childId, mode: data.mode, label: data.label }
-      const index = entries.findIndex(entry => entry.id === data.childId)
-      if (index >= 0) { entries[index] = row } else { entries.push(row) }
-    }
+    const entries = catalogFromEvents(events)
     const catalog = entries.length === 0 ? (this.catalogArrays.get(id) ?? []) : entries
     this.catalogArrays.set(id, catalog)
     return { asOfSeq: events.length - 1, values: { subagentCatalog: catalog } }
@@ -174,6 +167,18 @@ class FakeProjections {
     for (const fn of this.eventListeners) fn(session, changes, seq)
     for (const fn of this.listeners) fn(session, 'subagentCatalog', catalog, seq)
   }
+}
+
+function catalogFromEvents(events: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  const entries: Array<Record<string, unknown>> = []
+  for (const ev of events) {
+    if (ev.type !== 'subagent/catalog') continue
+    const data = ev.data as Record<string, unknown>
+    const row = { id: data.childId, mode: data.mode, label: data.label }
+    const index = entries.findIndex(entry => entry.id === data.childId)
+    if (index >= 0) { entries[index] = row } else { entries.push(row) }
+  }
+  return entries
 }
 
 class FakeHost {
@@ -204,7 +209,19 @@ class FakeHost {
       if (options.mode === 'restore' && data.events.at(-1)?.type !== 'session/end-seed') {
         data.events.push({ type: 'session/end-seed', seq: data.events.length, time: 1_700_000_200_000, data: {} })
       }
-      return new FakeSession(data)
+      const session = new FakeSession(data)
+      const originalAppend = session.append.bind(session)
+      session.append = (type: unknown, itemData?: unknown, opts?: unknown): unknown => {
+        const result = originalAppend(type, itemData, opts)
+        const tuples: Array<readonly [string, unknown]> = Array.isArray(type)
+          ? type as Array<readonly [string, unknown]>
+          : [[String(type), itemData]]
+        if (tuples.some(([t]) => t === 'subagent/catalog')) {
+          this.projections.emitCatalog(session, catalogFromEvents(session.log), session.seq - 1)
+        }
+        return result
+      }
+      return session
     },
     enter: (session: FakeSession): (() => void) => {
       this.enterCalls.push(session.id)
@@ -257,6 +274,14 @@ describe('remote mirror subagent catalog and parent address resolution', () => {
     const preEventCalls: Array<unknown> = []
     host.projections.onChanged((_session, key, value) => { preBaselineCalls.push([key, value]) })
     host.projections.onEventChanged((_session, changes) => { preEventCalls.push(changes) })
+    const eventIdsSeen: string[] = []
+    host.projections.onEventChanged((_session, changes) => {
+      for (const change of changes as Array<{ key?: string; val?: Array<{ id: string }> }>) {
+        if (change.key === 'subagentCatalog' && Array.isArray(change.val)) {
+          for (const row of change.val) eventIdsSeen.push(row.id)
+        }
+      }
+    })
     const registryPath = join(makeTempDir('dsh-mirror-sub-'), 'mirrors.json')
     const mirror = makeMirror(manager, host, registryPath)
     closers.push(() => { mirror.dispose() })
@@ -284,19 +309,33 @@ describe('remote mirror subagent catalog and parent address resolution', () => {
     const childTargets = mirror.targets().filter(row => row.localId === childLocalId)
     expect(childTargets).toEqual([{ localId: childLocalId, alias: 'mac', remoteId: 'c-remote' }])
 
-    // When projection change feeds publish a raw remote-id catalog after an incremental append
+    // Then initial synchronous append already published local child ids to pre-registered feeds from the log itself
+    expect(preBaselineCalls.length).toBeGreaterThan(0)
+    expect(preEventCalls.length).toBeGreaterThan(0)
+    expect(eventIdsSeen).toContain(childLocalId)
+    expect(eventIdsSeen).not.toContain('c-remote')
+
+    // When an incremental catalog event arrives later for a second remote child
     const postBaselineCalls: Array<unknown> = []
     const postEventCalls: Array<unknown> = []
     host.projections.onChanged((_session, key, value) => { postBaselineCalls.push([key, value]) })
     host.projections.onEventChanged((_session, changes) => { postEventCalls.push(changes) })
-    const rawCatalog = [{ id: 'c-remote', mode: 'continuable', label: 'Backup audit of historical bugs' }]
-    host.projections.emitCatalog(parentSession, rawCatalog, 3)
+    manager.setLog('mac', 'c-remote-2', { id: 'c-remote-2', cwd: '/Users/zcl/app', origin: 'subagent', parentSession: 'p-remote', delegationDepth: 1 }, [])
+    manager.pushEvent('mac', 'p-remote', catalogEvent(3, 'c-remote-2', 'Second child'))
+    await mirror.syncNow()
+    const child2LocalId = mirror.localIdForRemote('mac', 'c-remote-2') as string
 
-    // Then both listeners registered before and after mirror installation receive mapped local ids
-    expect(preBaselineCalls.at(-1)).toEqual(['subagentCatalog', [{ id: childLocalId, mode: 'continuable', label: 'Backup audit of historical bugs' }]])
-    expect(postBaselineCalls.at(-1)).toEqual(['subagentCatalog', [{ id: childLocalId, mode: 'continuable', label: 'Backup audit of historical bugs' }]])
-    expect(preEventCalls.at(-1)).toEqual([{ key: 'subagentCatalog', val: [{ id: childLocalId, mode: 'continuable', label: 'Backup audit of historical bugs' }] }])
-    expect(postEventCalls.at(-1)).toEqual([{ key: 'subagentCatalog', val: [{ id: childLocalId, mode: 'continuable', label: 'Backup audit of historical bugs' }] }])
+    // Then both pre-existing and post-open listeners receive the appended catalog with local mirror ids only
+    const expectedCatalog = [
+      { id: childLocalId, mode: 'continuable', label: 'Backup audit of historical bugs' },
+      { id: 'c-ext', mode: 'external', label: 'External run' },
+      { id: child2LocalId, mode: 'continuable', label: 'Second child' },
+    ]
+    expect(child2LocalId).not.toBe('c-remote-2')
+    expect(postBaselineCalls.at(-1)).toEqual(['subagentCatalog', expectedCatalog])
+    expect(postEventCalls.at(-1)).toEqual([{ key: 'subagentCatalog', val: expectedCatalog }])
+    expect(preBaselineCalls.at(-1)).toEqual(['subagentCatalog', expectedCatalog])
+    expect(eventIdsSeen).not.toContain('c-remote-2')
   })
 
   it('operator opening a child directly resolves its local parent mirror so header.parentSession matches', async () => {
@@ -325,89 +364,66 @@ describe('remote mirror subagent catalog and parent address resolution', () => {
     ])
   })
 
-  it('operator disposing the mirror restores sessionProjections and leaks neither pre-existing nor new listeners', async () => {
+  it('operator never mutates sessionProjections methods or listener sets across mirror lifetime', async () => {
     // Given listeners subscribed before mirror creation and their official-style disposers
     const manager = new FakeManager()
     const host = new FakeHost()
     seedParentAndChild(manager)
     const originalGetProjections = host.projections.getProjections
+    const originalOnChanged = host.projections.onChanged
+    const originalOnEventChanged = host.projections.onEventChanged
     const originalEventSet = host.projections.eventListeners
     const originalKeySet = host.projections.listeners
     const earlyCalls: Array<unknown> = []
-    const lateCalls: Array<unknown> = []
     const keyCalls: Array<unknown> = []
     const listenerB = (...args: unknown[]): void => { void args }
     const disposeEarly = host.projections.onEventChanged((_session, changes) => { earlyCalls.push(changes) })
     const disposeEarlyKey = host.projections.onChanged((_session, key, value) => { keyCalls.push([key, value]) })
     host.projections.onChanged(listenerB as (...args: unknown[]) => void)
+    const earlySetItems = [...originalEventSet]
     const registryPath = join(makeTempDir('dsh-mirror-disp-'), 'mirrors.json')
     const mirror = makeMirror(manager, host, registryPath)
     await mirror.openMirror('mac', 'p-remote')
     const parentSession = host.live.get(mirror.localIdForRemote('mac', 'p-remote') as string) as FakeSession
 
-    // When an early listener is disposed through its pre-mirror disposer and a late listener is subscribed then disposed
+    // Then mirror never wrapped methods, replaced Sets with Proxy, or injected wrapper listeners
+    expect(host.projections.getProjections).toBe(originalGetProjections)
+    expect(host.projections.onChanged).toBe(originalOnChanged)
+    expect(host.projections.onEventChanged).toBe(originalOnEventChanged)
+    expect(host.projections.eventListeners).toBe(originalEventSet)
+    expect(host.projections.listeners).toBe(originalKeySet)
+    expect([...originalEventSet]).toEqual(earlySetItems)
+    expect(originalKeySet.size).toBe(2)
+
+    // And native append notifications did reach the pre-existing event listener by its original identity
+    expect(earlyCalls.length).toBeGreaterThan(0)
+    expect(keyCalls.length).toBeGreaterThan(0)
+
+    // When pre-existing listeners dispose themselves through their official disposers
     disposeEarly()
-    host.projections.emitCatalog(parentSession, [{ id: 'c-remote', mode: 'continuable', label: 'L' }], 2)
-    const disposeLate = host.projections.onEventChanged((_session, changes) => { lateCalls.push(changes) })
-    host.projections.emitCatalog(parentSession, [{ id: 'c-remote', mode: 'continuable', label: 'L' }], 3)
-    disposeLate()
-    host.projections.emitCatalog(parentSession, [{ id: 'c-remote', mode: 'continuable', label: 'L' }], 4)
-
-    // Then the early event listener stopped at disposeEarly and the late event listener received only the middle emission
-    const eventEntries = lateCalls.filter(entry => Array.isArray(entry))
-    expect(earlyCalls).toEqual([])
-    expect(eventEntries).toEqual([[{ key: 'subagentCatalog', val: [{ id: childIdOf(mirror, 'c-remote'), mode: 'continuable', label: 'L' }] }]])
-
-    // And when the pre-mirror key listener is disposed via its original disposer
     disposeEarlyKey()
-    const keyCallsBefore = keyCalls.length
-    host.projections.emitCatalog(parentSession, [{ id: 'c-remote', mode: 'continuable', label: 'K' }], 5)
-
-    // Then no further key notifications reach the disposed key listener
-    expect(keyCalls.length).toBe(keyCallsBefore)
+    expect(originalEventSet.size).toBe(0)
+    expect([...originalKeySet]).toEqual([listenerB])
 
     // When the mirror itself is disposed
     mirror.dispose()
 
-    // Then sessionProjections methods and Set fields are restored to exact originals and listener B stays subscribed once by reference
+    // Then sessionProjections methods and Sets remain exact originals and listener B stays subscribed once
     expect(host.projections.getProjections).toBe(originalGetProjections)
     expect(host.projections.eventListeners).toBe(originalEventSet)
     expect(host.projections.listeners).toBe(originalKeySet)
-    expect([...originalEventSet]).toEqual([])
     expect([...originalKeySet]).toEqual([listenerB])
-    host.projections.onChanged((_s, _k, v) => { void v })
-    expect(originalKeySet.size).toBe(2)
-    void lateCalls
+    expect(host.projections.getProjections(parentSession).values.subagentCatalog).toEqual([
+      { id: childIdOf(mirror, 'c-remote'), mode: 'continuable', label: 'Backup audit of historical bugs' },
+      { id: 'c-ext', mode: 'external', label: 'External run' },
+    ])
   })
 
   it('operator opening a parent maps subagentCatalog ids in synchronous append delta frames received by pre-registered listeners', async () => {
-    // Given a host session store whose append synchronously publishes subagentCatalog deltas to boot-time listeners
+    // Given a host whose append synchronously publishes subagentCatalog deltas to boot-time listeners
     const manager = new FakeManager()
     const host = new FakeHost()
     seedParentAndChild(manager)
-    const originalPrepare = host.sessions.prepare
-    host.sessions.prepare = (data: FakeData, options: { mode: 'create' | 'restore' }): FakeSession => {
-      const session = originalPrepare(data, options)
-      const originalAppend = session.append.bind(session)
-      session.append = (type: unknown, itemData?: unknown, opts?: unknown): unknown => {
-        const result = originalAppend(type, itemData, opts)
-        const tuples: Array<readonly [string, unknown]> = Array.isArray(type)
-          ? type as Array<readonly [string, unknown]>
-          : [[String(type), itemData]]
-        for (const [t, d] of tuples) {
-          if (t !== 'subagent/catalog' || d === null || typeof d !== 'object') continue
-          const rawCatalog: Array<Record<string, unknown>> = []
-          for (const ev of session.log) {
-            if (ev.type !== 'subagent/catalog') continue
-            const data = ev.data as Record<string, unknown>
-            rawCatalog.push({ id: data.childId, mode: data.mode, label: data.label })
-          }
-          host.projections.emitCatalog(session, rawCatalog, session.seq - 1)
-        }
-        return result
-      }
-      return session
-    }
     const observedIds: string[][] = []
     host.projections.onEventChanged((_session, changes) => {
       for (const change of changes as Array<{ key?: string; val?: Array<{ id: string }> }>) {
@@ -595,24 +611,22 @@ function socketRequest(socketPath: string, payload: unknown): Promise<HostTurnRe
 }
 
 describe('remote mirror review regression coverage', () => {
-  it('operator with sessionProjections mounting after mirror construction gets hooks via ctx.inject and restores them on HMR and dispose', async () => {
-    // Given a Cordis-like ctx.inject that defers callback until sessionProjections becomes available
+  it('operator with ctx.inject present never injects into sessionProjections and maps catalog ids in the log', async () => {
+    // Given a ctx whose inject is instrumented to detect any projection service interception
     const manager = new FakeManager()
     const host = new FakeHost()
     seedParentAndChild(manager)
     const originalGetProjections = host.projections.getProjections
-    let projectionsAvailable = false
-    let capturedCallback: ((inner: { get?(name: string): unknown }) => (() => void) | void) | undefined
-    let forkDisposed = false
-    const fakeInject = (_deps: readonly string[], callback: (inner: { get?(name: string): unknown }) => (() => void) | void) => {
-      capturedCallback = callback
-      return { dispose: () => { forkDisposed = true } }
+    const injectDeps: string[][] = []
+    const fakeInject = (deps: readonly string[], _callback: (inner: { get?(name: string): unknown }) => (() => void) | void) => {
+      injectDeps.push([...deps])
+      return { dispose: () => {} }
     }
     const mirrorCtx = {
       get: (name: string): unknown => {
         if (name === 'sessionData') return host.sessionData
         if (name === 'sessions') return host.sessions
-        if (name === 'sessionProjections' && projectionsAvailable) return host.projections
+        if (name === 'sessionProjections') return host.projections
         return undefined
       },
       inject: fakeInject,
@@ -629,45 +643,32 @@ describe('remote mirror review regression coverage', () => {
 
     // Then hooks are not installed yet while the service is absent
     expect(host.projections.getProjections).toBe(originalGetProjections)
-    expect(typeof capturedCallback).toBe('function')
 
-    // When sessionProjections becomes available and Cordis activates the injected callback
-    projectionsAvailable = true
-    const inner = { get: (name: string) => (name === 'sessionProjections' ? host.projections : undefined) }
-    const restoreCallback = capturedCallback!(inner)
-
-    // Then getProjections is wrapped and catalog ids map to local mirror ids after open
-    expect(host.projections.getProjections).not.toBe(originalGetProjections)
+    // When the operator opens the remote parent
     const opened = await mirror.openMirror('mac', 'p-remote')
     const childLocalId = mirror.localIdForRemote('mac', 'c-remote') as string
-    expect(childLocalId).not.toBe('c-remote')
-    expect(opened.sessionId).not.toBe('')
 
-    // When the injected callback cleanup runs (simulating service HMR teardown) and re-runs on re-provide
-    restoreCallback?.()
+    // Then no sessionProjections injection happened, getProjections is untouched, and log-driven catalog has local ids
+    expect(injectDeps.flat()).not.toContain('sessionProjections')
     expect(host.projections.getProjections).toBe(originalGetProjections)
-    const restoreAgain = capturedCallback!(inner)
-    expect(host.projections.getProjections).not.toBe(originalGetProjections)
-
-    // And when mirror.dispose() runs it disposes the fork handle and restores original getProjections
+    const parentSession = host.live.get(opened.sessionId) as FakeSession
+    expect(host.projections.getProjections(parentSession).values.subagentCatalog).toEqual([
+      { id: childLocalId, mode: 'continuable', label: 'Backup audit of historical bugs' },
+      { id: 'c-ext', mode: 'external', label: 'External run' },
+    ])
     mirror.dispose()
-    expect(forkDisposed).toBe(true)
-    expect(host.projections.getProjections).toBe(originalGetProjections)
-    restoreAgain?.()
     expect(host.projections.getProjections).toBe(originalGetProjections)
   })
 
-  it('operator on a minimal ctx without inject installs hooks lazily on openMirror once sessionProjections appears', async () => {
-    // Given a minimal ctx without inject where sessionProjections is absent at mirror construction
+  it('operator on a minimal ctx without sessionProjections writes local child ids into the mirrored catalog log', async () => {
+    // Given a minimal ctx exposing no sessionProjections service
     const manager = new FakeManager()
     const host = new FakeHost()
     seedParentAndChild(manager)
-    let projectionsReady = false
     const minimalCtx = {
       get: (name: string): unknown => {
         if (name === 'sessionData') return host.sessionData
         if (name === 'sessions') return host.sessions
-        if (name === 'sessionProjections' && projectionsReady) return host.projections
         return undefined
       },
       logger: { warn: (): void => {} },
@@ -675,17 +676,24 @@ describe('remote mirror review regression coverage', () => {
     const originalGetProjections = host.projections.getProjections
     const mirror = makeMirror(manager, { ctx: minimalCtx } as unknown as FakeHost, join(makeTempDir('dsh-mirror-lazy-'), 'mirrors.json'))
     closers.push(() => { mirror.dispose() })
-    expect(host.projections.getProjections).toBe(originalGetProjections)
 
-    // When sessionProjections appears and openMirror runs its lazy ensure before appending events
-    projectionsReady = true
+    // When openMirror appends the parent catalog events to the local session
     const opened = await mirror.openMirror('mac', 'p-remote')
 
-    // Then hooks are installed and parent catalog maps to the local child mirror id
-    expect(host.projections.getProjections).not.toBe(originalGetProjections)
+    // Then persisted local catalog events carry the local child id directly and external ids stay untouched
     const parentSession = host.live.get(opened.sessionId) as FakeSession
+    const childLocalId = mirror.localIdForRemote('mac', 'c-remote') as string
+    const loggedCatalog = parentSession.log
+      .filter(event => event.type === 'subagent/catalog')
+      .map(event => event.data)
+    expect(loggedCatalog).toEqual([
+      expect.objectContaining({ childId: childLocalId, mode: 'continuable' }),
+      expect.objectContaining({ childId: 'c-ext', mode: 'external' }),
+    ])
+    expect(childLocalId).not.toBe('c-remote')
     const catalog = host.projections.getProjections(parentSession).values.subagentCatalog as Array<{ id: string }>
-    expect(catalog[0]?.id).toBe(mirror.localIdForRemote('mac', 'c-remote'))
+    expect(catalog.map(row => row.id)).toEqual([childLocalId, 'c-ext'])
+    expect(host.projections.getProjections).toBe(originalGetProjections)
   })
 
   it('operator concurrent mirrorChildren from syncNow and direct openMirror(child) creates and enters one local child session once', async () => {
@@ -850,4 +858,3 @@ describe('remote mirror review regression coverage', () => {
     ])
   })
 })
-

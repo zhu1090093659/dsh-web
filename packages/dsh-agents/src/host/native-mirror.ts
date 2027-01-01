@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-workspace'
+import type {} from '@deepseek-ai/dsh-api-session-controller/types'
 import { AgentsError, isAgentsError } from '../core/errors.ts'
 import {
   HARNESS_PROMPT_MAX_LENGTH,
@@ -458,18 +461,8 @@ export class NativeAgentMirror {
     const record = this.records.get(localSessionId)
     if (record === undefined) return
     record.closed = true
-    if (record.timer !== undefined) {
-      clearTimeout(record.timer)
-      record.timer = undefined
-    }
-    try {
-      if (record.liveStream !== undefined) {
-        this.emitStreamFrame(record, { type: 'end', attemptId: record.liveStream.attemptId, revision: this.nextRevision(record), index: record.liveStream.chunkCount, outcome: { kind: 'abandoned' } })
-        record.liveStream = undefined
-      }
-    } catch {
-      record.liveStream = undefined
-    }
+    this.stopRecordTimers(record)
+    this.abandonLiveStream(record)
     this.records.delete(record.localId)
     this.persistRegistry()
     try { await this.harness.closeSession?.(record.harnessSessionId) } catch (error) { this.warnFn('dsh-agents native mirror discard CLI close failed', error) }
@@ -479,6 +472,25 @@ export class NativeAgentMirror {
     } catch (error) { this.warnFn('dsh-agents native mirror discard archive failed', error) }
     try { record.detach() } catch (error) { this.warnFn('dsh-agents native mirror discard detach failed', error) }
     try { await record.data.close() } catch (error) { this.warnFn('dsh-agents native mirror discard data close failed', error) }
+  }
+
+  /** Remove mirrors for permanently deleted local sessions; safe when two deletion events race. */
+  async removeDeletedSessions(localSessionIds: Iterable<string>): Promise<void> {
+    const ids = new Set(localSessionIds)
+    if (ids.size === 0) return
+    const removed: MirrorRecord[] = []
+    for (const id of ids) {
+      const record = this.records.get(id)
+      if (record === undefined || record.closed) continue
+      record.closed = true
+      this.records.delete(id)
+      removed.push(record)
+    }
+    if (removed.length === 0) return
+    this.persistRegistry()
+    for (const record of removed) {
+      await this.teardownDeletedRecord(record)
+    }
   }
 
   async permission(input: { localSessionId: string; requestId: string; optionId: string }): Promise<{ ok: true }> {
@@ -656,17 +668,41 @@ export class NativeAgentMirror {
     if (this.sweepTimer !== undefined) clearInterval(this.sweepTimer)
     for (const record of this.records.values()) {
       record.closed = true
-      if (record.timer !== undefined) clearTimeout(record.timer)
-      try {
-        if (record.liveStream !== undefined) {
-          this.emitStreamFrame(record, { type: 'end', attemptId: record.liveStream.attemptId, revision: this.nextRevision(record), index: record.liveStream.chunkCount, outcome: { kind: 'abandoned' } })
-          record.liveStream = undefined
-        }
-      } catch { /* session already detached */ }
+      this.stopRecordTimers(record)
+      this.abandonLiveStream(record)
       try { record.detach() } catch { /* session already detached */ }
       try { void record.data.close().catch(() => undefined) } catch { /* data already closed */ }
     }
     this.records.clear()
+  }
+
+  private stopRecordTimers(record: MirrorRecord): void {
+    if (record.timer !== undefined) {
+      clearTimeout(record.timer)
+      record.timer = undefined
+    }
+  }
+
+  private abandonLiveStream(record: MirrorRecord): void {
+    try {
+      if (record.liveStream !== undefined) {
+        this.emitStreamFrame(record, { type: 'end', attemptId: record.liveStream.attemptId, revision: this.nextRevision(record), index: record.liveStream.chunkCount, outcome: { kind: 'abandoned' } })
+        record.liveStream = undefined
+      }
+    } catch {
+      record.liveStream = undefined
+    }
+  }
+
+  private async teardownDeletedRecord(record: MirrorRecord): Promise<void> {
+    this.stopRecordTimers(record)
+    record.queue.length = 0
+    record.displayQueue.length = 0
+    record.errorNotices.length = 0
+    this.abandonLiveStream(record)
+    try { await this.harness.closeSession?.(record.harnessSessionId) } catch (error) { this.warnFn('dsh-agents native mirror deletion CLI close failed', error) }
+    try { record.detach() } catch (error) { this.warnFn('dsh-agents native mirror deletion detach failed', error) }
+    try { await record.data.close() } catch (error) { this.warnFn('dsh-agents native mirror deletion data close failed', error) }
   }
 
   private requireRecord(localSessionId: string): MirrorRecord {
@@ -722,6 +758,10 @@ export class NativeAgentMirror {
     const openSession = this.harness.openSession
     if (openSession === undefined) throw new AgentsError('harness-adapter-unavailable', 'this host cannot open harness sessions')
     const handle = await openSession.call(this.harness, record.profile, { baseCwd: record.cwd })
+    if (record.closed || this.disposed) {
+      await this.harness.closeSession?.(handle.id).catch(() => undefined)
+      throw new AgentsError('harness-session-closed', 'the native mirror session is closed')
+    }
     record.harnessSessionId = handle.id
     record.cursorSeq = 0
     record.activeHarnessTurn = -1
@@ -746,6 +786,7 @@ export class NativeAgentMirror {
         let view: HarnessLiveSessionView
         try {
           view = await this.ensureHarnessSession(record)
+          if (record.closed || this.disposed) break
           if (view.canFollowUp || view.activeTurn !== undefined || view.status === 'running') record.reopenFailures = 0
         } catch (error) {
           record.reopenFailures += 1
@@ -1252,6 +1293,25 @@ export class NativeAgentMirror {
     } catch (error) {
       this.warnFn('dsh-agents native mirror registry write failed', error)
     }
+  }
+}
+
+/** Subscribe to permanent session deletion signals; ordinary cold release (api-session/added) keeps the mirror. */
+export function bindNativeMirrorDeletionEvents(
+  ctx: Context,
+  mirror: NativeAgentMirror,
+  onError?: (error: unknown) => void,
+): () => void {
+  const handleError = (error: unknown): void => { onError?.(error) }
+  const offWorkspaceDeleted = ctx.on('workspace/session-deleted', ({ sessionIds }) => {
+    return mirror.removeDeletedSessions(sessionIds).catch(handleError)
+  })
+  const offApiSessionRemoved = ctx.on('api-session/removed', (sessionId) => {
+    return mirror.removeDeletedSessions([sessionId]).catch(handleError)
+  })
+  return () => {
+    offWorkspaceDeleted()
+    offApiSessionRemoved()
   }
 }
 

@@ -150,6 +150,21 @@ describe('row mount under an inject-enforcing context', () => {
     }
   })
 
+  it('operator row subscribes to permanent session deletion signals and never to cold release summaries', () => {
+    // Given an inject-enforcing host that serves only the required mount services
+    const host = createFakeHost({}, { strictPropertyReads: true })
+    try {
+      // When the dsh-agents row applies
+      apply(host.ctx, { enabled: true })
+      // Then mirror deletion cleanup listens to both deletion signals and never api-session/added
+      expect(host.events.filter(name => name === 'workspace/session-deleted')).toEqual(['workspace/session-deleted'])
+      expect(host.events.filter(name => name === 'api-session/removed')).toEqual(['api-session/removed'])
+      expect(host.events).not.toContain('api-session/added')
+    } finally {
+      host.release()
+    }
+  })
+
   it('operator registers no session projection of its own', () => {
     // Given a deployment that serves the projection registry, When the row applies, Then it registers no projection at all: agentTeam and subagentCatalog both belong to the Host's runtime, and a second registration of one key is the failure this row must never cause.
     const projections: Array<{ key: string; stateVersion: number }> = []

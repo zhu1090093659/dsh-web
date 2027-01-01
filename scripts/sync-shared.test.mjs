@@ -60,14 +60,17 @@ test('copies cover the settings trio for all consumers plus host and http helper
   // totals to 140 entries / 82 client copies / 47 host copies; four
   // fiber-lifecycle copies plus dsh-usage main-session.ts and
   // dsh-remote-bridge body-mutations.ts consumers bring the combined totals
-  // to 146 entries / 84 client copies / 51 host copies.
+  // to 146 entries / 84 client copies / 51 host copies. Removing the unused
+  // dsh-task-board body-mutations.ts target drops one client copy; removing
+  // the route-free dsh-web-settings copies (dsh-home, mount-once, http) drops
+  // three entries and two host copies.
   // dsh-browser-view's real-browser settings card adds seven client copies:
   // the card chrome, form primitives, stylesheet, entry fallback, card seat,
   // bubble) and deliberately none of the entry-bound form fallback: its fields
   // dsh-task-board-ssh also adds src/mount-once.ts (the host-half single-instance
-  assert.equal(entries.length, 178)
+  assert.equal(entries.length, 174)
   const clientTrio = entries.filter(entry => entry.target.includes('/src/client/'))
-  assert.equal(clientTrio.length, 116)
+  assert.equal(clientTrio.length, 115)
   const hostCopies = entries.filter(entry => entry.target.includes('/src/host/')
     || entry.target.includes('/src/dsh-home.ts')
     || entry.target.includes('/src/mount-once.ts')
@@ -78,7 +81,7 @@ test('copies cover the settings trio for all consumers plus host and http helper
     || entry.target.includes('/src/core/fiber-lifecycle.ts')
     || entry.target.includes('/src/agent/')
     || entry.target.endsWith('/packages/dsh-task-board/src/http.ts'))
-  assert.equal(hostCopies.length, 51)
+  assert.equal(hostCopies.length, 49)
 })
 
 test('checkSync detects drift and applySync repairs it', async () => {

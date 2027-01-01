@@ -102,4 +102,32 @@ describe('dsh-win-bash sandbox/mode fence', () => {
       await ctx.fiber.dispose()
     }
   })
+
+  it('operator without a composed agents service gets no mode fence veto and no session event failure', async () => {
+    // Given a real context with tools and subprocess but no agents registry
+    const ctx = new Context()
+    ctx.provide('tools', { register: () => () => undefined } as never)
+    ctx.provide('subprocess', {} as never)
+    try {
+      const fakeRuntime = {
+        root: 'C:\\fake',
+        bin: 'C:\\fake\\bin',
+        bash: 'C:\\fake\\bin\\bash.exe',
+        key: 'fake-key',
+        source: 'bundle',
+      } as unknown as RuntimeReady
+      registerWinBash(ctx, resolveConfig({ replacePwsh: false }), fakeRuntime)
+
+      // When a sandbox/mode downgrade is proposed and then committed for an open session
+      const veto = (ctx as unknown as {
+        bail: (name: string, session: unknown, event: unknown) => Error | undefined
+      }).bail('session/before-append', { id: 's-no-agents' }, { type: 'sandbox/mode', data: { mode: 'read-only' } })
+      ctx.events.emit('session/event', { id: 's-no-agents' }, { type: 'sandbox/mode', data: { mode: 'read-only' } })
+
+      // Then neither path throws or vetoes the switch
+      expect(veto).toBeUndefined()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
 })

@@ -5,7 +5,10 @@
  * hero targets a remote device, this capture listener takes over its submit
  * gesture (Enter or the primary send button), extracts the draft and image
  * attachments, clears the local composer, and starts the remote turn on the
- * selected device project instead of creating a local Session.
+ * selected device project instead of creating a local Session. Draft and
+ * attachment clearing go through the official SessionInput facade (the same
+ * backing face as slot inputActions) so the Lexical document and the input
+ * store update together, without touching Lexical private fields.
  */
 
 import type { RemotePromptImageMediaType } from '../../protocol.ts'
@@ -85,32 +88,49 @@ function removeDraftAttachments(card: HTMLElement): void {
   }
 }
 
-function clearDraftText(input: HTMLElement | null): void {
+interface HeroInputFacade {
+  setDraft(text: string): void
+  removeAttachment?(id: string): unknown
+  state?: { getSnapshot?(): { attachmentIds?: readonly unknown[] } | undefined }
+}
+
+function readServiceFace(ctx: unknown, name: string): Record<string, unknown> | undefined {
+  if (ctx === null || typeof ctx !== 'object') return undefined
+  const face = ctx as { get?(service: string): unknown } & Record<string, unknown>
+  try {
+    if (typeof face.get === 'function') {
+      const value = face.get(name)
+      if (value !== null && typeof value === 'object') return value as Record<string, unknown>
+    }
+  } catch {
+    // Service may not be declared in this context's inject list.
+  }
+  const direct = face[name]
+  return direct !== null && typeof direct === 'object' ? direct as Record<string, unknown> : undefined
+}
+
+function resolveHeroInputFacade(ctx: unknown, card: HTMLElement, content: HTMLElement): HeroInputFacade | undefined {
+  const sessionId = card.getAttribute('data-composer-session') || content.getAttribute('data-conversation-session') || ''
+  if (sessionId === '') return undefined
+  const sessions = readServiceFace(ctx, 'sessions')
+  const conversation = readServiceFace(ctx, 'conversation')
+  try {
+    if (sessions === undefined || typeof sessions.scope !== 'function') return undefined
+    const inputRegistry = conversation?.input
+    if (inputRegistry === null || typeof inputRegistry !== 'object') return undefined
+    const forScope = (inputRegistry as { for?(scope: unknown): unknown }).for
+    if (typeof forScope !== 'function') return undefined
+    const scoped = (sessions.scope as (id: string) => unknown).call(sessions, sessionId)
+    if (scoped === undefined || scoped === null) return undefined
+    const facade = forScope.call(inputRegistry, scoped) as HeroInputFacade | undefined
+    return facade !== null && typeof facade === 'object' && typeof facade.setDraft === 'function' ? facade : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function clearDraftTextDom(input: HTMLElement | null): void {
   if (input === null) return
-  const lexical = input as HTMLElement & {
-    __lexicalEditor?: {
-      update?: (fn: () => void, options?: { discrete?: boolean }) => void
-      getEditorState?: () => { _nodes?: Map<string, { clear?: () => void }>; _nodeMap?: Map<string, { clear?: () => void }> } | null
-      _pendingEditorState?: { _nodes?: Map<string, { clear?: () => void }>; _nodeMap?: Map<string, { clear?: () => void }> } | null
-    }
-  }
-  const editor = lexical.__lexicalEditor
-  if (editor?.update !== undefined) {
-    let clearedState = false
-    try {
-      editor.update(() => {
-        const state = editor._pendingEditorState ?? editor.getEditorState?.()
-        const root = state?._nodes?.get('root') ?? state?._nodeMap?.get('root')
-        if (root?.clear !== undefined) {
-          root.clear()
-          clearedState = true
-        }
-      }, { discrete: true })
-    } catch {
-      clearedState = false
-    }
-    if (clearedState) return
-  }
   input.focus()
   const selection = typeof window.getSelection === 'function' ? window.getSelection() : null
   if (selection !== null) {
@@ -128,7 +148,29 @@ function clearDraftText(input: HTMLElement | null): void {
   if (!cleared) input.textContent = ''
 }
 
-export function mountHeroRemoteSubmit(controller: RemoteProjectsController): () => void {
+function clearHeroComposerDraft(ctx: unknown, card: HTMLElement, content: HTMLElement, input: HTMLElement | null): void {
+  const facade = resolveHeroInputFacade(ctx, card, content)
+  if (facade !== undefined) {
+    try {
+      facade.setDraft('')
+      const ids = facade.state?.getSnapshot?.()?.attachmentIds
+      if (Array.isArray(ids) && typeof facade.removeAttachment === 'function') {
+        for (const id of ids) {
+          if (typeof id === 'string' && id !== '') {
+            try { facade.removeAttachment(id) } catch { /* attachment already removed */ }
+          }
+        }
+      }
+      return
+    } catch {
+      // Fall back to native editing events if the facade rejects the edit.
+    }
+  }
+  removeDraftAttachments(card)
+  clearDraftTextDom(input)
+}
+
+export function mountHeroRemoteSubmit(controller: RemoteProjectsController, ctx?: unknown): () => void {
   if (typeof document === 'undefined') return () => {}
   let handling = false
 
@@ -178,8 +220,7 @@ export function mountHeroRemoteSubmit(controller: RemoteProjectsController): () 
       if (snap.heroHarnessLaunching) return
       void controller.sendHeroRemotePrompt(text, [], () => {
         if (readDraftText(input) !== text) return
-        removeDraftAttachments(card)
-        clearDraftText(input)
+        clearHeroComposerDraft(ctx, card, content, input)
       })
       return
     }
@@ -188,8 +229,7 @@ export function mountHeroRemoteSubmit(controller: RemoteProjectsController): () 
       const latest = controller.getSnapshot()
       if (latest.heroDevice === 'local' || latest.heroWorkspace === null
         || latest.heroWorkspace.alias !== latest.heroDevice) return
-      removeDraftAttachments(card)
-      clearDraftText(input)
+      clearHeroComposerDraft(ctx, card, content, input)
       controller.sendHeroRemotePrompt(text, images)
     }
 

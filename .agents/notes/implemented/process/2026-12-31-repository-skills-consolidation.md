@@ -1,0 +1,67 @@
+# Agent Note: Consolidate repository skills by owning home
+
+Status: implemented
+
+## Problem
+
+Repository-local skills under `.agents/skills/` grew as paraphrased copies of rules that already live in root `AGENTS.md`, `packages/AGENTS.md`, `docs/`, scripts, and GitHub workflows. Seven skills accumulated overlapping and contradictory statements: `dsh-web-documentation` restated [docs/AGENTS.md](../../../../docs/AGENTS.md); `dsh-web-pre-push-checks` listed a smaller gate baseline than [AGENTS.md](../../../../AGENTS.md) and omitted `lint`, `test:standards`, `i18n:check`, and `emoji:check`; `dsh-web-code-review` described a nonexistent Aa728848 auto-approver/renderer route in `.github/pr-review-routes.json` and required `git rebase origin/dev` in the reviewed checkout while omitting `scripts/pr-review.mjs`; and `dsh-web-release` contained hardcoded `/Users/zcl` paths, BSD `sed -i ''`, recursive `find` bumps that hit `shells/package.json` markers, staging of git-ignored `lib/` and `market/dist/`, a stale legacy dual-publish window, wrong branch/back-merge ordering compared with shipped release commits such as `5c0d071cf`, and claims contradicted by `release.yml` (missing notes abort, `market:check` and `lint` in publish job).
+
+Ownership and discovery mechanics also diverged from the official skill loader. `dsh-web-community-plugin-developer` sat in dsh-web even though its commands and contract live in `dsh-community-plugins`; it still described a settings-page community plugin card and omitted the tracked `index.json` regeneration step required by `pnpm community:check`. By contrast, skin and pet developer skills already live inside their owning satellite repositories (historical note `2026-10-06-satellite-developer-skills` in commit `4c9d58741`, pruned from the active notes tree), with `disable-model-invocation: true` and names without the `dsh-web-` prefix. Official `@deepseek-ai/dsh-skill-filesystem` scans only top-level `<projectRoot>/.agents/skills/<name>/SKILL.md`, excludes `disable-model-invocation: true` skills from the model catalog and `skill` loader, and watches skill roots so edits and deletions propagate without restarting DSH. Meanwhile `scripts/verify-docs.mjs` did not scan `.agents/skills/` at all, so broken skill links and malformed frontmatter could pass `pnpm docs:check`.
+
+## Decision
+
+dsh-web keeps exactly four repository skills in `.agents/skills/`, all explicitly model-invocable and user-invocable (`user-invocable: true`, `disable-model-invocation: false`), and links ownership boundaries rather than duplicating them:
+
+- [dsh-web-agent-coding](../../../skills/dsh-web-agent-coding/SKILL.md) owns the implementation working loop, workflow routing, context/delegation/failure handling, and verification/delivery sequencing (absorbing `dsh-web-pre-push-checks`); root `AGENTS.md` owns the merge-gate baseline command and [docs/development.md](../../../../docs/development.md) owns the diff-specific gate matrix.
+- [dsh-web-code-review](../../../skills/dsh-web-code-review/SKILL.md) owns semantic review of local diffs, branches, and PRs; it forbids mutating the reviewed checkout with rebase/checkout/reset, routes mechanical PR checks to `scripts/pr-review.mjs` and [docs/development.md](../../../../docs/development.md), anchors PR routing on `PR_TRIAGE.md` and `.github/pr-review-routes.json`, and requires explicit authorization for any GitHub write.
+- [dsh-web-web-qa](../../../skills/dsh-web-web-qa/SKILL.md) owns real Web GUI verification, keeping probe isolation rules linked to `docs/git-and-runtime-ops.md`, distinguishing `scripts/link-profile.mjs` (writes under `HOME/.dsh`, ignores `DSH_HOME`) from scratch `DSH_HOME` profile installs, documenting `tool_activate({ namespace: 'browser' })` for paged browser tools, and requiring multimodal screenshot review and in-session cleanup of started processes.
+- [dsh-web-release](../../../skills/dsh-web-release/SKILL.md) keeps its authorization boundary and main-checkout-only policy and owns the cross-repository execution sequence and failure recovery, linking gate blocks to [docs/publish-prep.md](../../../../docs/publish-prep.md) and release-note format to `docs/AGENTS.md` rather than duplicating workflow internals.
+- `dsh-web-documentation` and `dsh-web-pre-push-checks` are removed from `.agents/skills/`; documentation rules have one home in [docs/AGENTS.md](../../../../docs/AGENTS.md) and `docs/i18n.md`, and the root `AGENTS.md` index links to them directly.
+- The community plugin developer skill moves to `dsh-community-plugins` as [dsh-community-plugin-developer](https://github.com/zhu1090093659/dsh-community-plugins/blob/main/.agents/skills/dsh-community-plugin-developer/SKILL.md), named by dropping the `dsh-web-` prefix and carrying `disable-model-invocation: true` like the satellite skin and pet skills. Satellite `AGENTS.md` and `CONTRIBUTING.md` require `pnpm market-index:build` before `pnpm community:check` and describe family-aligned exact-version satellite releases. `dsh-web` routes satellite content work through [docs/market-and-satellites.md](../../../../docs/market-and-satellites.md) and [docs/plugins.md](../../../../docs/plugins.md) instead of carrying a local contract copy.
+- `scripts/verify-docs.mjs` checks every top-level `.agents/skills/<name>/SKILL.md` bundle for non-empty discovery, official frontmatter keys, directory-matching `name`, non-empty `description`, boolean invocation flags, and an H1 outside code fences, and includes each `SKILL.md` in relative Markdown link and anchor checks; [docs/AGENTS.md](../../../../docs/AGENTS.md) records this layer boundary.
+
+Release execution facts follow shipped code and tests: family packages come from non-recursive `walkFamilyPackages`; bumps use Node JSON writes rather than `sed -i ''`; tags are numeric `vX.Y.Z` only because `verify-version.mjs` and `release-notes.mjs` reject prerelease suffixes; the release bump commit lands on `dev` in the main checkout and `main` fast-forwards to it (no back-merge); pre-tag notes drafts use `collectNotes(process.cwd(), 'HEAD')` because `release-notes.mjs` needs an existing git ref; the committed curated notes file is enforced locally by `test -s` even though main `release.yml` falls back to the raw draft when it is missing; and `@linxin666/dsh-web-ui-all` stays frozen at deprecated `0.3.6` with `LEGACY_DUAL_PUBLISH_WINDOW_OPEN = false`. `docs/publish-prep.md` derives its package list dynamically instead of maintaining a 25-row version table. Non-trivial change rationale follows the [Agent Notes rules](../../README.md).
+
+## Testing
+
+On 2026-12-31 in the main checkout (local `dev` at `e803831b2` on top of `origin/dev` `43bd8efa0`), all merge-gate baseline commands and the diff-specific checks for this change ran serially and exited 0. `verify-docs` unit tests report 12 passing tests including `checkSkillMetadata` positive and negative cases, and `pnpm test:scripts` reports 647 tests (646 pass, 1 skipped, 0 fail).
+
+```sh
+pnpm typecheck
+pnpm lint
+pnpm test
+pnpm test:scripts
+pnpm test:standards
+pnpm docs:check
+pnpm i18n:check
+pnpm emoji:check
+pnpm build
+pnpm runtime-deps:check
+pnpm aggregate:check
+node scripts/coverage-gate.mjs --check-inventory
+pnpm market:fetch
+pnpm market:build
+pnpm market:check
+```
+
+`runtime-deps:check` verified all 25 built family packages, `aggregate:check` passed (24 rows, 23 deps), coverage inventory matched 26 packages, and after moving the `dsh-community-plugins` gitlink `market:fetch`/`market:build`/`market:check` passed with `market/dist` reported up to date (6333 files) while `git ls-files market/dist` returned 0 tracked files. A live negative-control probe placed a temporary `.agents/skills/zz-verify-docs-negative-probe/SKILL.md` with a mismatched frontmatter name and a broken relative link: `node scripts/verify-docs.mjs` exited 1 and reported both exact errors; deleting the probe restored exit 0 with zero probe residue.
+
+In `dsh-community-plugins` at local commit `f63163a591c6c83e9417096af92b046838200f6f`, `pnpm community:check` (314 entries, 281 versioned plugins), both script test files (21 tests), `pnpm typecheck`, `pnpm test` (9 tests), and `pnpm build` all passed, and the new `SKILL.md` plus satellite `AGENTS.md`/`CONTRIBUTING.md` passed frontmatter, relative-link, and emoji checks. That commit was pushed to `zhu1090093659/dsh-community-plugins` `origin/main` with explicit user authorization and verified by matching `git ls-remote` SHA; the main checkout recorded gitlink commit `e803831b2f1c48607cefedca60e0e438b0a27025` locally with `git submodule status` showing neither `+` nor `-` deviation. Remote GitHub Actions CI on `dsh-community-plugins` for `f63163a591c6c83e9417096af92b046838200f6f` also completed with `conclusion: success` (run `52883177272`). Host `<available_skills>` refresh during the session removed the three deleted skill names and updated the rewritten skill descriptions without restarting DSH, matching the official watcher contract; loading `dsh-web-code-review`, `dsh-web-web-qa`, and `dsh-web-release` through the `skill` tool also succeeded, confirming model-loader visibility.
+
+## Alternatives considered
+
+**Keep all seven skills and only patch their stale lines.** Rejected because the largest defect class was duplicated maintenance: a `dsh-web-documentation` paraphrase of `docs/AGENTS.md` and a pre-push gate list separate from root `AGENTS.md` and `ci.yml` would drift again on the next gate or rule change. Linking the owning document removes the second writer instead of resynchronizing two copies by hand.
+
+**Merge all remaining skills into one mega-skill or fold everything into root `AGENTS.md`.** Rejected because review, live browser QA, and release have disjoint triggers, evidence requirements, and authorization levels (especially release publishing and external PR writes). Putting their runbooks in root `AGENTS.md` violates the root-file density rule in `docs/AGENTS.md`, and merging them destroys progressive disclosure. Four model-invocable entry points cover general development, review, GUI verification, and explicitly authorized release cleanly.
+
+**Keep `dsh-web-community-plugin-developer` in dsh-web as a thin pointer, or add a new preset developer skill in the same pass.** Rejected for keeping a main-repo pointer because thin wrappers without contract ownership still create routing drift and leave the skill missing for sessions opened directly in `dsh-community-plugins`; moving it follows the skin/pet precedent and the explicit user decision so contracts, gates, and the developer skill version in one satellite pull request. Creating a preset skill was not requested and is unnecessary while `dsh-presets` `AGENTS.md` and `CONTRIBUTING.md` already own that workflow.
+
+**Extend `verify-docs` link checking to every Markdown file under `.agents/notes/`.** Rejected as unrelated scope expansion: pre-format legacy notes were never mechanically link-checked and enabling a repo-wide notes scan would mix historical broken-link cleanup into this change. Checking all `.agents/skills/*/SKILL.md` files and explicitly verifying links and pairing hashes for every note triplet touched by this change gives deterministic coverage where skills are edited or deleted.
+
+## Consequences
+
+User slash commands `/dsh-web-documentation`, `/dsh-web-pre-push-checks`, and `/dsh-web-community-plugin-developer` are no longer available in sessions rooted at dsh-web. Documentation work reads `docs/AGENTS.md` directly (and `/dsh-web-agent-coding` covers it as a routed task); push/PR/validation readiness goes through `/dsh-web-agent-coding`; community plugin registration uses `/dsh-community-plugin-developer` in a session rooted at `dsh-community-plugins`, or an agent in a dsh-web session reads `satellites/dsh-community-plugins/.agents/skills/dsh-community-plugin-developer/SKILL.md` after initializing the submodule. Satellite skills stay user-slash-invocable rather than model-auto-loadable (`disable-model-invocation: true`) to match `dsh-skin-developer` and `dsh-pet-developer`.
+
+The three satellite content developer skills now share one placement and naming convention (each in its owning satellite `.agents/skills/`, named after the satellite domain rather than `dsh-web-`), superseding the 2026-10-06 decision choice to keep the community plugin skill in dsh-web while leaving its skin/pet placement decision intact. Main-repo `AGENTS.md` no longer links a satellite content contract skill under the broad market/Workshop row; it points to [docs/market-and-satellites.md](../../../../docs/market-and-satellites.md), which carries the complete routing table and the rule that `market/dist/` is git-ignored and rebuilt by `deploy-market.yml`.
+
+Related decisions keep their own ownership: [main-checkout release policy](2026-12-26-release-runs-in-main-checkout.md) retains its main-checkout and clean-tree decisions with its skill section/back-merge references updated in this change, [probe isolation](2026-10-02-shared-dsh-home-probe-isolation.md) remains the incident rationale for scratch `DSH_HOME` and disposable cwd helpers, and [release registry integrity](2026-12-26-release-registry-integrity-and-legacy-verify.md) remains authoritative for the registry/checkout mount lanes and legacy non-bypass criteria. Main-repository commits in this change are local on `dev` and are not pushed to `origin/dev` without separate push authorization.

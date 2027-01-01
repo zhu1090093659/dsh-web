@@ -13,6 +13,8 @@ Status: implemented
 - `sidebar.footer.action`（`id: 'remote-bridge'`）渲染 `PairEntry`：36px 圆形图标按钮，使用包内 `QrIcon`，`aria-label` 与 `title` 取自 `entry.label`（「配对 iPhone」），语义属性为 `data-dsh-plugin="remote-bridge"` / `data-dsh-part="entry"`。宽栏下 `order: 1` 加 `margin-inline-start: auto` 让它落在底栏行右端；折叠窄栏下在 36px 列内居中堆叠，并通过 `::after` 提供 44px 命中区域。
 - `settings.remoteConnection.extensions`（`id: 'remote-bridge-ios'`，`order: 20`）保留 `RemoteConnectionExtension` 与带文字标签的「配对 iPhone」按钮不变。
 
+上方第一条中 `sidebar.footer.action` 的落位已被 [侧栏账户行上的配对二维码入口](2026-12-31-remote-bridge-pair-account-row.md) 取代，后者在宽栏把 `PairEntry` 落座在账户行右端、窄栏落座在底栏纵向列顶部；两处入口并存的决策仍然成立。
+
 两个组件共用 `usePairPanel` 与 `PairPanel`（基于官方无头 `Modal`，数据来自 `GET /remote-bridge/pair/token`），各自独立维护开关与取码状态，打开其中一处不会弹出另一处。改动只涉及客户端代码与样式；回环门控的 token 路由、协议 v1 线路接口与宿主半区保持不变，重新构建客户端 bundle 后刷新 GUI 即可加载该图标，无需重启 `dsh web`。
 
 ## Alternatives considered

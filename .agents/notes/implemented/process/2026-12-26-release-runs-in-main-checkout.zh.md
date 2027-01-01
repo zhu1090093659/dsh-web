@@ -12,10 +12,10 @@ Status: implemented
 
 ## Decision
 
-- `dsh-web` 发版**直接在本仓主 checkout 执行**（`git worktree list` 中主 worktree 的主工作目录），按 `dsh-web-release` 技能第 3 节 `dev` 到 `main` 到 `tag` 的命令顺序操作。发版步骤不得另建工作树（`wt switch`、`git worktree add`、`enter_worktree` 或任何额外 checkout 目录），不得新建临时 `release/X.Y.Z` 分支，也不得在主 checkout 以外的位置暂存或提交版本 bump 与发版提交。
+- `dsh-web` 发版**直接在本仓主 checkout 执行**（`git worktree list` 中主 worktree 的主工作目录），按 [dsh-web-release](../../../skills/dsh-web-release/SKILL.md) 技能中在 `dev` 提交、快进 `main`、再打 tag 的顺序操作（见第 3 节）。发版步骤不得另建工作树（`wt switch`、`git worktree add`、`enter_worktree` 或任何额外 checkout 目录），不得新建临时 `release/X.Y.Z` 分支，也不得在主 checkout 以外的位置暂存或提交版本 bump 与发版提交。
 - 本条属于仓库发版政策，**优先于 `agent-parallel-dev` 的默认工作树隔离建议**。功能开发会话按 `agent-parallel-dev` 各自隔离进自己的工作树，正是为了让主 checkout 保持干净、可供集成与发版使用，而不是让发版本身再搬走。
 - 其他会话往 `origin/dev` 并发推送提交，不构成另建发版工作树或分支的理由。集成前先 `git fetch origin`，基于已验证的 `origin/dev` 状态发版，用 `git merge --ff-only` 与 git 默认拒绝非快进推送来捕获远端变动。绝不用 `git reset --hard`、`git checkout .`、`git clean` 或 `git stash -u` 去清空或隐藏共享工作树状态。
-- 在主 checkout 里切换 `dev` 与 `main` 之前，先跑 `git status --porcelain` 确认没有属于其他会话的未提交改动。若发现意外未提交文件，停下协调或上报，不切分支、不 stash、不清理。推完 tag 与分支（以及第 3 节回流 `dev`）后，把主 checkout 留在干净的 `dev` 分支上。
+- 在主 checkout 里切换 `dev` 与 `main` 之前，先跑 `git status --porcelain` 确认没有属于其他会话的未提交改动。若发现意外未提交文件，停下协调或上报，不切分支、不 stash、不清理。推完 tag 与分支并切回 `dev` 后（bump 提交在 `dev`、`main` 快进时无需把 `main` 合回 `dev`），把主 checkout 留在干净的 `dev` 分支上。
 - 卫星子模块命令在主 checkout 的 `satellites/<name>` 目录里执行（其 `.git` 文件指向主 checkout 共享的 `.git/modules/satellites/*`）。对可能是未初始化空目录的路径执行 `git -C satellites/<name>` 前先确认已初始化：先看 `git submodule status` 对应行没有前导 `-`（或 `test -e "satellites/<name>/.git"`），防止 git 向上误入父仓 `.git`。用精确路径暂存 gitlink（`git add satellites/dsh-skins ...`），绝不触碰 `git worktree list` 里属于其他会话的工作树。
 - 运行时探针隔离照旧必须执行且不变：安装、升级、回退与冒烟验证仍在 `/tmp/dsh-verify-*` 下的独立 `DSH_HOME` 与临时 `HOME` 目录中运行，使用 OS 分配或不占用线上服务的端口，探针 PID 自行回收、目录用后删除。隔离测试用的 `DSH_HOME` 绝不意味着隔离发版的 git checkout。
 
@@ -26,7 +26,7 @@ Status: implemented
 ## Alternatives considered
 
 - **为发版单独建 `wt` 或 `git worktree` checkout。** 否决：发版只按固定顺序改一小撮已知发版文件，最多在 `dev` 与 `main` 之间各切一次分支，而新建工作树会重复安装依赖、重建 `node_modules` 与子模块、在 `.git/worktrees/*` 下生成另一套子模块 gitdir，还引入空目录 `git -C` 误指父仓的风险。远端并发变动靠 `fetch`、`merge --ff-only` 和 git 拒绝非快进推送就能挡住，这些都不需要第二个 checkout。
-- **在主 checkout 建临时 `release/X.Y.Z` 分支。** 否决：`SKILL.md` 第 3 节与 [git-and-runtime-ops.md](../../../../docs/git-and-runtime-ops.md) 已定义在 `dev` 集成、在 `main` 打 tag 并回流 `dev`；多一个一次性分支只增加合并与删分支成本，并不能提供干净树检查和 `--ff-only` 覆盖不了的保护。
+- **在主 checkout 建临时 `release/X.Y.Z` 分支。** 否决：[dsh-web-release](../../../skills/dsh-web-release/SKILL.md) 第 3 节与 [git-and-runtime-ops.md](../../../../docs/git-and-runtime-ops.md) 已定义在 `dev` 集成、快进 `main` 后在 `main` 打 tag 且无需回流 `dev`；多一个一次性分支只增加合并与删分支成本，并不能提供干净树检查和 `--ff-only` 覆盖不了的保护。
 - **把他人未提交文件 stash 或移走来强行切分支。** 否决：`git stash -u`、`git checkout .`、`git reset --hard` 与 `git clean` 都会碰其他会话的工作成果，违反共享工作树红线；遇到意外脏树唯一安全的做法是停下协调。
 - **只在他人刚推过远端或主 checkout 脏时才允许发版工作树的例外条款。** 否决：条件例外会在每个繁忙发版日重新打开这条习惯路径，把脏树处理变成自由裁量。确定性边界更容易遵守和检查：发版一律不建工作树，主 checkout 出现意外脏文件就暂停切分支直到协调完。
 

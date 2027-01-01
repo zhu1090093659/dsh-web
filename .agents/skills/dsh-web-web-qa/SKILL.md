@@ -1,43 +1,43 @@
 ---
 name: dsh-web-web-qa
-description: Use to validate a dsh-web client or skin change in the real DeepSeek Harness Web GUI, including build readiness, responsive rendering, interaction checks, and evidence capture.
-whenToUse: A dsh-web change affects browser-rendered UI, client-side behavior, styles, skins, or GUI-facing plugin integration.
+description: Use to validate dsh-web browser client UI and GUI-facing plugin behavior in the real DeepSeek Harness Web GUI, including build/link readiness, isolated scratch probes, responsive and interaction checks, and screenshot evidence.
+whenToUse: A dsh-web change affects browser-rendered UI, client-side behavior, styles, settings cards, slots, or GUI-facing plugin integration and needs verification in the Web GUI.
 user-invocable: true
+disable-model-invocation: false
 ---
 
 # Validating dsh-web in the Web GUI
 
-Use the real DSH Web GUI and the profile that loads the affected bundle. This skill covers client-facing verification; it does not replace unit tests, host tests, or repository gates.
+Use the real DSH Web GUI loading the bundle under test. This skill proves client-facing behavior; it does not replace unit tests, host tests, or repository gates. Runtime service protection rules belong to [docs/git-and-runtime-ops.md](../../../docs/git-and-runtime-ops.md); screenshot/CDP hygiene follows the session's browser tooling (load the global `ui-screenshot-verify` skill too when available).
 
-## Prepare the actual runtime
+## Prepare the runtime that actually loads your build
 
-1. Build the affected plugin or skin through its documented package command. Run the focused unit tests and `pnpm runtime-deps:check` when client runtime imports changed.
-2. Do not start a replacement standalone Vite application. The DSH Web shell requires its host boot data and must be verified through the existing DSH GUI.
-3. Confirm whether the documented HMR path applies. Otherwise refresh the real GUI after rebuilding and verify the loaded bundle is the changed one.
-4. When the verification needs its own host, point `DSH_HOME` at a scratch directory (`DSH_HOME=/tmp/dsh-verify-<topic>` with a free `--port`). A private home gives the probe its own profiles, sessions, settings, skins and task-board ledger, so it cannot deny the user's host the ledger lock or overwrite their state. A different port alone isolates nothing.
-5. Run every helper that writes to a current directory somewhere disposable (`cd "$(mktemp -d)"`), never in the checkout, and name absolute paths in any delete. Archive extraction in particular writes the member under its own basename, which can overwrite a repository file at the tool's default working directory.
+1. Build the affected package (`pnpm --filter <package-name> build`, or `pnpm build` for cross-package/shared changes) and run its focused tests. Run `pnpm runtime-deps:check` after `pnpm build` when runtime imports or manifests changed. For ongoing browser-bundle edits, `pnpm dev:watch` watch-builds client bundles (`scripts/dev-watch.mjs`); still refresh the page and verify the loaded bundle is the new one rather than assuming a hot update landed.
+2. Never substitute a standalone Vite app for the DSH shell: it lacks host boot data and module-loader registration.
+3. Match the linking method to the target home — `link-profile.mjs` and `DSH_HOME` are not interchangeable:
+   - **User's real profile / running GUI**: `node scripts/link-profile.mjs` writes to `$HOME/.dsh/profiles/node_modules/@linxin666` (`scripts/link-profile.mjs` reads `HOME`, **not** `DSH_HOME`), and repoints the aggregate's own external satellite links to local checkouts when they are runnable. Preview with `--dry-run` first. Satellite checkouts are linked only after running `pnpm install` and `pnpm build` inside that satellite (a bare `lib/` directory is not enough; dependencies such as `jpeg-js` or `clsx` must resolve). Disclose any persistent link changes you make in the user's profile, and do not leave temporary test links behind when the user asked only for a throwaway check.
+   - **Isolated scratch probe host**: give the host its own `DSH_HOME=/tmp/dsh-verify-<topic>` and install/link into a profile *inside that scratch home* (for example `DSH_HOME=/tmp/dsh-verify-<topic> dsh plugin --profile web add link:<absolute-package-dir>`, or pack and install tarballs as `scripts/e2e-mount.sh` does). Never run bare `link-profile.mjs` expecting `DSH_HOME` to redirect it — it would modify the user's real `~/.dsh`.
+4. Distinguish reload from restart. Browser bundle updates can often be checked after rebuilding and refreshing the page. Changes to host entry points, `cordis.patch.yml` rows, loader ids, or bundle installation need a host/profile restart. Never restart or kill the user's running `dsh web` (for example on port `8099`) or take over its port; verify restart-required changes on a separate scratch host, and report 「需要用户重启 DSH 服务后生效」 for the user's instance.
+5. Probe hygiene (authoritative detail in [docs/git-and-runtime-ops.md](../../../docs/git-and-runtime-ops.md) and the [probe isolation note](../../notes/implemented/process/2026-10-02-shared-dsh-home-probe-isolation.md)):
+   - A different `--port` on the user's `DSH_HOME` is **not** isolation (the task-board ledger is single-writer per home). Use a scratch `DSH_HOME` and a free or OS-assigned port (`--port 0` where supported, parsing the printed URL).
+   - Run any helper that writes to its current directory (archive/`asar` extraction, etc.) inside `cd "$(mktemp -d)"`, never in the checkout root, and use absolute paths for deletes so a helper cannot overwrite or remove the repository `package.json`.
+   - Use the full URL printed by the probe host, including its `?token=...` query when authentication is enabled. Never commit tokenized URLs or write tokens into PR text or external messages.
 
 ## Drive the browser
 
-- Prefer the browser tools this session already exposes. When `browser_navigate`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_screenshot`, `browser_console` and their siblings are mounted, they drive and capture the whole verification: they act on the GUI at its real URL, in the profile the user is using, with that profile's settings, skins and sessions under test.
-- Playwright is the reproducible lane, not a way to look at the GUI. `playwright.config.ts`, `tests/e2e/mount.e2e.ts` and `scripts/e2e-mount.sh` are one committed gate (`pnpm test:mount`): they pack the aggregate, install it into a scratch profile, boot their own host and assert DOM markers headlessly. Run an ad-hoc Playwright script in their place and the evidence describes a second browser and a render the user is not looking at.
-- Fall back to Playwright only when the session mounts no browser tool, when the check is that committed lane, or when the behavior needs scripted repetition the tools do not offer. State in the reported evidence which of the two drove the check.
-- Leave the user's surface as found. Work in the tabs the tools create, close temporary browser task spaces when the verification ends, and never restart the host or stand up a replacement server to get a page worth looking at (Prepare step 2).
+- **Session browser tools first**: use the session's `browser_*` tools (`browser_navigate`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_screenshot`, `browser_console`, `browser_network`, tabs). In DSH builds where `browser` is a paged namespace not yet on the wire, call `tool_activate({ namespace: "browser" })` before calling `browser_*` tools from `run_code`.
+- Re-run `browser_snapshot` after navigation or meaningful re-render before acting on an element `ref`; refs belong to the snapshot that produced them. Prefer DOM role/name/text and console/network reads (`browser_console`, `browser_network`) for state assertions; reserve screenshots for layout, visual tokens, and appearance. Close tabs/task spaces you created when done, leaving the user's own tabs and state as found.
+- **Committed mount smoke lane vs interactive QA**: `pnpm test:mount` (`scripts/e2e-mount.sh`, `playwright.config.ts`, `tests/e2e/mount.e2e.ts`) packs/installs in its own scratch `DSH_HOME`, boots a real host, and runs headless Playwright mount assertions. It is the reproducible aggregate smoke gate, not a substitute for exercising the specific changed workflow. Use ad-hoc Playwright scripts only when session browser tools are unavailable or scripted repetition is required, and state in evidence which driver produced the result.
 
-## Exercise the user-visible behavior
+## Exercise and capture
 
-- Use the application route and workflow a user actually reaches, not only an isolated component mount.
-- Check the changed feature plus its expected empty, loading, error, disabled, and persisted states where they exist.
-- Inspect at a desktop and a narrow mobile viewport when the surface is responsive. Verify text fits, controls remain reachable, and layout does not overlap or leave a blank panel.
-- Check browser console errors and failed asset loads. For stateful or security-sensitive UI, exercise the relevant confirmation, failure, and cleanup paths.
-- Capture a screenshot or other concise evidence when the change is user-visible. Close temporary browser task spaces after the verification unless the user needs the page left open.
+- Walk the real application route a user reaches, not just an isolated component mount. Cover the changed flow plus applicable empty, loading, error, disabled, and persisted states, keyboard/focus behavior where relevant, and confirmation/cleanup paths for destructive or security-sensitive actions.
+- Check both desktop and a narrow mobile viewport when the surface is responsive: text fits without clipping, controls stay reachable, no overlap, and no blank panel.
+- Check console errors and failed network requests (including `status: 0` failures after navigation — note console/network buffers reset on document navigation, so read them after the actions under test).
+- Visual changes require real screenshots reviewed by reading the images (multimodal inspection — a tool returning success is not visual proof). For regression-risk layout/style changes, capture Before and After in the same scenario, viewport, and theme (if no reliable Before is possible, capture After and state why). Batch screenshots and review them together rather than alternating single screenshot/read steps. Never take fullscreen desktop screenshots. Redact tokens, local private paths, and account secrets before saving any screenshot into the repository.
 
-## Stop what you started
+## Stop what you started and report
 
-Every instance the verification starts is stopped before the session reports the result. Launch background instances as managed background jobs, or keep their pid, and terminate them in the same session; an orphan reparented to launchd keeps holding the task-board ledger lock and the user's host cannot take the board.
-
-A shared service that reports a foreign owner names the pid (`task-board ledger is already owned by process <pid>`). Inspect that pid before signalling anything, terminate only processes attributable to this verification, and never signal the user's running host. Terminating one pid is not always enough: instances started in the same batch share a profile and a start time, and whichever survives takes the lock next. Record the reaping in the reported evidence; if an instance cannot be stopped, say so.
-
-## Report evidence honestly
-
-State the exact GUI URL or profile used, the build and reload path, the interactions exercised, and the observed result. If the environment cannot run the live GUI, report that limitation and the strongest non-visual evidence obtained.
+- Every host process, watcher (`pnpm dev:watch`), and helper you started must be stopped before reporting completion. Launch background work as managed background jobs or keep its process handle/pid and terminate it in the same session. Prefer `ChildProcess` handles; never signal a PID that might belong to the user's host or an unrelated process (Windows PID rules in [docs/development.md](../../../docs/development.md)).
+- If a service reports a ledger lock held by another pid (for example `task-board ledger is already owned by process <pid>`), inspect that pid and its siblings first, terminate only processes attributable to your probe (one kill can free the lock for a sibling probe to grab next), and never signal the user's host. Remove scratch `DSH_HOME`/`mktemp` directories only after verifying their resolved paths belong to this probe.
+- Report: exact GUI URL (redact token in committed artifacts) and profile/`DSH_HOME` used, build and link/reload path, driver used (session browser tools / `test:mount` / fallback Playwright), interactions exercised, console/network observations, screenshot paths and what they showed, probe PIDs reaped and temp directories removed, and any state requiring user restart or manual verification.

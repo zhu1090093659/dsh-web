@@ -37,8 +37,9 @@
 - **插件申请（社区插件索引登记）**：第三方插件由作者在自己的仓库按官方
   cordis bundle 标准实现，然后向
   [dsh-community-plugins](https://github.com/zhu1090093659/dsh-community-plugins)
-  仓提交索引登记——在该仓根目录的 `community.json` 追加条目，运行
-  `pnpm community:check` 校验后随该仓 PR 提交；
+  仓提交索引登记——在该仓根目录的 `community.json` 按 `id` 升序插入条目，运行
+  `pnpm market-index:build` 与 `pnpm community:check` 后随该仓 PR 提交（细则见
+  [该仓 CONTRIBUTING.md](https://github.com/zhu1090093659/dsh-community-plugins/blob/main/CONTRIBUTING.md)）；
 - **皮肤增加（新皮肤收录）**：新皮肤作为纯资产提交到
   [dsh-skins](https://github.com/zhu1090093659/dsh-skins) 仓的 `skins/<id>/`，
   收录到我们部署的 dsh-market.com 服务器（Workshop 商店）供用户按需安装——
@@ -113,10 +114,11 @@ active panel (#76 #87)`。提交信息禁止 emoji（全仓规则）。
 
 ## 提 PR 前检查清单
 
-1. **门禁全绿**：`pnpm typecheck` / `pnpm lint` / `pnpm test` / `pnpm test:standards` /
-   `pnpm test:scripts` / `pnpm docs:check` / `pnpm i18n:check` / `pnpm emoji:check`；
-   涉及聚合包或市场时另跑 `pnpm aggregate:check` / `pnpm market:check`（`lib/` 均 git-ignored，
-   经 `pnpm build` 物化后由 `pnpm runtime-deps:check` 校验）。
+1. **门禁全绿**：运行根 [AGENTS.md](AGENTS.md) 的合并门禁基线（`pnpm typecheck` / `pnpm lint` /
+   `pnpm test` / `pnpm test:scripts` / `pnpm test:standards` / `pnpm docs:check` /
+   `pnpm i18n:check` / `pnpm emoji:check`），并按 [docs/development.md](docs/development.md)
+   的 diff 专项矩阵补跑检查（如 `pnpm build` 后的 `runtime-deps:check`、`aggregate:check`
+   或 `market:fetch && market:build && market:check`；`lib/` 与 `market/dist/` 均 git-ignored）。
 2. **文档同步**：改包 README 必须同 PR 维护中英双语三件套（`README.md` +
    `README.zh.md` + `README.i18n.yaml`），改完任一侧后重录配对记录：
 
@@ -145,8 +147,11 @@ pnpm docs:write-pair <包目录名>   # 如 dsh-ssh 或 dsh-usage
 指向 `cordis.patch.yml`、`dsh.client` 浏览器半区、仅基于
 `@deepseek-ai/*` NPM SDK，不修改 DSH 源码），然后向
 [dsh-community-plugins](https://github.com/zhu1090093659/dsh-community-plugins)
-仓提交索引登记：在该仓根目录的 `community.json` 追加条目，运行
-`pnpm community:check` 校验后随该仓 PR 提交。
+仓提交索引登记。字段与插入位置按该仓
+[CONTRIBUTING.md](https://github.com/zhu1090093659/dsh-community-plugins/blob/main/CONTRIBUTING.md)
+和 `AGENTS.md` 执行（按 `id` 升序插入而非尾部追加；进 `Plugins -> Discover` 需精确 `npm` +
+`version`），运行 `pnpm market-index:build`、`pnpm community:check` 及该仓测试后向该仓提 PR。
+该仓开发者 Skill 为 `/dsh-community-plugin-developer`（在 dsh-community-plugins 仓会话调用）。
 
 ### 皮肤增加（新皮肤收录）
 
@@ -174,17 +179,19 @@ README 生成 `preview/{light,dark}.png`，`pnpm skin-center:check` 通过后随
 （展示文案，单行标量）与 `agent.cordis.yml`（composition，service 行置于带
 isolate realm 的 group 内），在 `catalog.json` 登记条目（id / author / version
 必填），运行该仓的 `pnpm preset:check` 与 `pnpm test` 后随该仓 PR 提交。市场
-构建按 submodule 钉扎读取该仓的 `presets/`，因此预设在该仓合并后，还要由维护者
-移动本仓 `satellites/dsh-presets` 的 gitlink 并重建 `market/dist` 才到达
-dsh-market.com。预设启用后运行在 DSH 宿主进程内，PR 描述需说明 composition
+构建按 submodule 钉扎读取该仓的 `presets/`，因此预设在该仓合并并推送后，还要由维护者
+在本仓移动 `satellites/dsh-presets` 的 gitlink 并推送到 `dev`，由 `deploy-market.yml`
+重建并部署 `market/dist` 后才到达 dsh-market.com（`market/dist` git-ignored，不提交）。预设启用后运行在 DSH 宿主进程内，PR 描述需说明 composition
 挂载了什么、为什么。
 
 ### 范围边界
 
 新增内置插件包 / 全新功能不属于内容贡献：仅接受 Issue，确认后由维护者
 实现（`node scripts/dsh-plugin-new <name>` 等脚手架命令供维护者使用）。
-内部新增 / 删除包或改皮肤清单时，同步更新
-[docs/publish-prep.md](docs/publish-prep.md) 的发布清单快照。
+内部新增 / 删除包时同步更新 `aggregate.yml`（若作为外部行则同时改
+`packages/dsh-web-all/package.json`）并运行 `node scripts/aggregate.mjs` 与
+`pnpm aggregate:check`；发布家族集合由 `scripts/lib/family-packages.mjs` 自动发现，
+[docs/publish-prep.md](docs/publish-prep.md) 不维护手抄版本表。
 
 ## 文档体系
 

@@ -360,6 +360,7 @@
   }
   function matchesQuery(entry, q) {
     var item = entry.item
+    if (entry.kind === 'plugin' && q && (String(item.id || '').toLowerCase() === q || String(item.npm || '').toLowerCase() === q)) return true
     var parts = [item.name, item.nameEn, item.displayName, item.author,
       item.description, item.descriptionEn, item.tagline]
     if (Array.isArray(item.tags)) parts = parts.concat(item.tags)

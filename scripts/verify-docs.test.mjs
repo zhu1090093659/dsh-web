@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { signature, sigEqual, slugify, isExternal } from './verify-docs.mjs'
+import { signature, sigEqual, slugify, isExternal, checkSkillMetadata } from './verify-docs.mjs'
 
 test('signature collects heading levels in order', () => {
   const sig = signature('# H1\n\n## H2\n\n### H3')
@@ -60,4 +60,36 @@ test('isExternal excludes urls, protocol-relative and root-absolute', () => {
   assert.equal(isExternal('docs/plugins.md'), false)
   assert.equal(isExternal('README.md#install'), false)
   assert.equal(isExternal('mailto:hi@example.com'), true)
+})
+
+const VALID_SKILL = [
+  '---',
+  'name: demo-skill',
+  'description: Demo skill for unit tests',
+  'user-invocable: true',
+  'disable-model-invocation: false',
+  '---',
+  '',
+  '# Demo Skill',
+  '',
+  'Body.',
+].join('\n')
+
+test('checkSkillMetadata accepts official frontmatter fields and directory-matching name', () => {
+  assert.deepEqual(checkSkillMetadata(VALID_SKILL, 'demo-skill'), [])
+  const withMetadata = VALID_SKILL.replace('user-invocable: true', 'metadata:\n  owner: repo\nuser-invocable: yes')
+  assert.deepEqual(checkSkillMetadata(withMetadata, 'demo-skill'), [])
+})
+
+test('checkSkillMetadata rejects name mismatch, missing description and non-boolean flags', () => {
+  assert.ok(checkSkillMetadata(VALID_SKILL, 'other-dir').some((e) => e.includes('does not match directory')))
+  assert.ok(checkSkillMetadata(VALID_SKILL.replace('description: Demo skill for unit tests\n', ''), 'demo-skill').some((e) => e.includes('description is required')))
+  assert.ok(checkSkillMetadata(VALID_SKILL.replace('user-invocable: true', 'user-invocable: maybe'), 'demo-skill').some((e) => e.includes('must be a boolean')))
+})
+
+test('checkSkillMetadata rejects missing fences, unknown keys and fenced-only H1', () => {
+  assert.ok(checkSkillMetadata('# No frontmatter', 'demo-skill')[0].includes('opening YAML'))
+  assert.ok(checkSkillMetadata(VALID_SKILL.replace('user-invocable: true', 'userInvocable: true'), 'demo-skill').some((e) => e.includes('unsupported frontmatter key')))
+  const fencedOnly = VALID_SKILL.replace('# Demo Skill', '```\n# Not a real heading\n```')
+  assert.ok(checkSkillMetadata(fencedOnly, 'demo-skill').some((e) => e.includes('H1 heading outside code fences')))
 })

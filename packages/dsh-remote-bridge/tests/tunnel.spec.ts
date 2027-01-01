@@ -4,7 +4,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { MAX_BINARY_INSTALL_ATTEMPTS, quickTunnelFlags, namedTunnelArgs, withTunnelTokenEnv, TunnelManager, namedTunnelHandle, binaryRuns, createBinaryReadiness, probeTunnelUrl, type TunnelHandle, type TunnelPhase, type TunnelTarget } from '../src/host/tunnel.ts'
+import { MAX_BINARY_INSTALL_ATTEMPTS, quickTunnelFlags, namedTunnelArgs, withTunnelTokenEnv, TunnelManager, TunnelPool, tunnelCopies, namedTunnelHandle, binaryRuns, createBinaryReadiness, probeTunnelUrl, type TunnelHandle, type TunnelPhase, type TunnelTarget } from '../src/host/tunnel.ts'
 
 // Isolate DSH_HOME so crash recovery cannot read or reap the installed tunnel record.
 let testHome = ''
@@ -565,6 +565,41 @@ describe('withTunnelTokenEnv', () => {
     // When the spawn call fails, then the variable is still removed.
     expect(() => withTunnelTokenEnv('tok-2', () => { throw new Error('spawn failed') })).toThrow('spawn failed')
     expect(process.env.TUNNEL_TOKEN).toBeUndefined()
+  })
+})
+
+describe('TunnelPool', () => {
+  it('user rotates the requested number of quick tunnels and keeps only the primary public identity', async () => {
+    // Given three quick-tunnel managers
+    const tunnels: FakeTunnel[] = []
+    const { timer } = makeTimers()
+    const pool = new TunnelPool(3, {
+      factory: () => { const tunnel = new FakeTunnel(); tunnels.push(tunnel); return tunnel },
+      ensureBinary: async () => undefined,
+      timer, probe: async () => true, healthCheckIntervalMs: 60_000,
+    })
+    // When they start and publish different tunnel names
+    pool.start('http://127.0.0.1:3080')
+    await vi.waitFor(() => { expect(tunnels).toHaveLength(3) })
+    for (const [index, tunnel] of tunnels.entries()) tunnel.emitUrl('https://edge-' + String(index) + '.trycloudflare.com')
+    await vi.waitFor(() => { expect(pool.origins).toHaveLength(3) })
+    expect(pool.origins).toEqual(['https://edge-0.trycloudflare.com', 'https://edge-1.trycloudflare.com', 'https://edge-2.trycloudflare.com'])
+    expect(pool.info.url).toBe('https://edge-0.trycloudflare.com')
+    // Then the named tunnel keeps one primary and retires the extra quick tunnels
+    pool.start({ kind: 'named', token: 'tok', publicUrl: 'https://named.example.org' })
+    expect(tunnels[1]!.stop).toHaveBeenCalled()
+    expect(tunnels[2]!.stop).toHaveBeenCalled()
+    pool.dispose()
+  })
+
+  it('operator keeps the copy count bounded and accepts one through the environment value', () => {
+    // Given unset, low, high and malformed environment values
+    // When they are parsed
+    // Then they fall back to two and clamp explicit values to one through three
+    expect(tunnelCopies(undefined)).toBe(2)
+    expect(tunnelCopies('1')).toBe(1)
+    expect(tunnelCopies('9')).toBe(3)
+    expect(tunnelCopies('not-a-number')).toBe(2)
   })
 })
 

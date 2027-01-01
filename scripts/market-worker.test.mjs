@@ -925,17 +925,21 @@ test('total downloads badge sums the npm, npmmirror, and GitHub release channels
   const originalFetch = globalThis.fetch
   const windows = rangeWindows(new Date().toISOString().slice(0, 10))
   const calls = { npm: 0, mirror: 0, github: 0 }
+  const windowResponse = (target, downloads) => {
+    const range = /downloads\/range\/(\d{4}-\d{2}-\d{2}):(\d{4}-\d{2}-\d{2})\//.exec(target)
+    assert.ok(range, target)
+    assert.ok(windows.some(([start, end]) => start === range[1] && end === range[2]), target)
+    return new Response(JSON.stringify({ downloads: [{ downloads, day: range[1] }] }), { status: 200 })
+  }
   globalThis.fetch = async (url) => {
     const target = String(url)
     if (target.includes('api.npmjs.org/downloads/range/')) {
       calls.npm += 1
-      const range = target.split('/downloads/range/')[1]?.split('/')[0]
-      assert.ok(windows.some(([start, end]) => range === start + ':' + end), 'requested window must come from rangeWindows: ' + range)
-      return new Response(JSON.stringify({ downloads: [{ downloads: 100, day: '2026-01-02' }] }), { status: 200 })
+      return windowResponse(target, 100)
     }
     if (target.includes('registry.npmmirror.com/downloads/range/')) {
       calls.mirror += 1
-      return new Response(JSON.stringify({ downloads: [{ downloads: 200, day: '2026-08-24' }] }), { status: 200 })
+      return windowResponse(target, 200)
     }
     if (target.includes('api.github.com/repos/')) {
       calls.github += 1

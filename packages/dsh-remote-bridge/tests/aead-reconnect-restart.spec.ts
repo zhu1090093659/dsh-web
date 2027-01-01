@@ -629,7 +629,8 @@ describe('paired device reconnect across dsh-web restarts', () => {
     attempt.close()
   })
 
-  it('offers the WebRTC bond lane only after a paired AEAD client declares it', async () => {
+  it('user receives the WebRTC bond lane only after a paired AEAD client declares it', async () => {
+    // Given a paired AEAD client whose hello initially omits the WebRTC capability
     const host = await bootHost(await makeTempHome())
     const device = await pairWithBootstrap(host.gatePort, await host.mintBootstrap())
     const sealed = await connectAead(host.gatePort, tokenHash(device.deviceToken))
@@ -638,12 +639,13 @@ describe('paired device reconnect across dsh-web restarts', () => {
       const old = await sealed.call(1, 'hello', { proto: 1, cap: base })
       expect(old?.r?.capabilities).not.toContain('transport.webrtc.v1')
       expect((await sealed.call(2, 'transport.bond.v1', { standby: false }))?.ok).toBe(false)
+      // When the client declares transport.webrtc.v1 and requests the encrypted bond offer
       const current = await sealed.call(3, 'hello', { proto: 1, cap: [...base, 'transport.webrtc.v1'] })
       expect(current?.r?.capabilities).toContain('transport.webrtc.v1')
       const offer = await sealed.call(4, 'transport.bond.v1', { standby: false })
       expect(offer?.ok).toBe(true)
       expect(offer?.r?.webrtc).toBe(true)
-      // Once gated in, malformed signaling is isolated to this optional lane and yields no answer.
+      // Then only the declared capability enables the optional lane, and malformed signaling yields no answer
       expect(await sealed.call(5, 'transport.webrtc.v1', {})).toMatchObject({ ok: true, r: {} })
     } finally { sealed.close(); await host.close() }
   })

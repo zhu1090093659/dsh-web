@@ -47,6 +47,16 @@ describe('liangshen preset composition', () => {
     expect(readable(preset)).toBe(true)
   })
 
+  it('operator loading the bundled preset gets tool-cua with exposedTool cua', () => {
+    // Given the bundled LiangShen preset row for tool-cua
+    const cua = row('tool-cua')
+
+    // When inspecting its declared plugin and config
+    // Then tool-cua is present with exposedTool set to cua
+    expect(cua).toContain("name: '@deepseek-ai/dsh-tool-cua'")
+    expect(cua).toContain('exposedTool: cua')
+  })
+
   it('mounts the minimal-prompt and tool-catalog plugins', () => {
     expect(promptName).toBe('liangshen-minimal-prompt')
     expect(catalogName).toBe('liangshen-tool-catalog')

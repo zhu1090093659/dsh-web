@@ -105,6 +105,4 @@ export const ru: Record<string, string> = {
   'predictionTiming.agents': 'Все субагенты',
   'predictionTiming.agentsJobs': 'Агенты и фоновые задачи',
   'predictionTiming.manual': 'Вручную',
-  'annotation.pagedActivate': 'По запросу',
-  'annotation.ptcRun': 'PTC',
 }

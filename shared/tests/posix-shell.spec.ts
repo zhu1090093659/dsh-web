@@ -87,13 +87,17 @@ describe('posix-shell test helper', () => {
   it('kills only a spawned test process whose command line matches the marker and never self', async () => {
     expect(killVerifiedTestProcess(process.pid, 'anything')).toEqual({ killed: false })
     const marker = `dsh-posix-kill-marker-${Date.now()}-${Math.random().toString(16).slice(2)}`
-    const child = spawn(process.execPath, ['-e', 'process.stdin.resume()', marker], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true })
+    const child = spawn(process.execPath, ['-e', 'process.stdin.resume(); process.send(process.argv[1])', marker], {
+      stdio: ['pipe', 'ignore', 'ignore', 'ipc'], windowsHide: true,
+    })
     try {
-      await once(child, 'spawn')
+      const [ready] = await once(child, 'message', { signal: AbortSignal.timeout(10_000) })
+      expect(ready).toBe(marker)
       expect(killVerifiedTestProcess(child.pid ?? 0, 'wrong-marker-not-in-command-line')).toEqual({ killed: false })
       expect(child.exitCode).toBe(null)
+      const closed = once(child, 'close')
       expect(killVerifiedTestProcess(child.pid ?? 0, marker)).toEqual({ killed: true })
-      await once(child, 'close')
+      await closed
       expect(child.exitCode !== null || child.signalCode !== null).toBe(true)
     } finally {
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')

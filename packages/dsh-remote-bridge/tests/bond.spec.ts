@@ -217,6 +217,32 @@ describe('hot transport lanes', () => {
     } finally { bond.stop() }
   })
 
+  it('operator keeps a live session when its own primary receipt is delayed', async () => {
+    // Given a live primary lane and one sealed business packet
+    const sends: string[] = []
+    let failed = false
+    const primary: Lane = { kind: 'primary', stop() {}, send: packet => { sends.push(packet); return true } }
+    const bond = createBond([], primary, () => {}, () => { failed = true }, false, undefined, undefined, 100)
+    const key = Buffer.from(bond.offer.key, 'base64url')
+    const clientMac = (kind: string, n: number, data = '') => createHmac('sha256', key).update(`C.${kind}.${n}.${data}`).digest('base64url')
+    const frame = (kind: string, n: number, data = '') => `W1.${kind}.${n}.${clientMac(kind, n, data)}.${data}`
+    try {
+      // When the peer is active but the receipt waits behind a large ordered frame
+      bond.receive(frame('p', 1))
+      expect(bond.send('{sealed}')).toBe(true)
+      await vi.waitFor(() => { expect(sends.some(packet => packet.startsWith('W1.d.'))).toBe(true) }, { timeout: 1_000, interval: 20 })
+      const first = sends.find(packet => packet.startsWith('W1.d.')) ?? ''
+      const sequence = Number(/^W1\.d\.(\d+)\./.exec(first)?.[1])
+      await vi.waitFor(() => { expect(sends.filter(packet => packet.startsWith('W1.d.')).length).toBeGreaterThanOrEqual(2) },
+        { timeout: 2_500, interval: 20 })
+      // Then the same sealed packet is retried instead of failing the whole bond
+      expect(failed).toBe(false)
+      expect(new Set(sends.filter(packet => packet.startsWith('W1.d.'))).size).toBe(1)
+      bond.receive(frame('a', sequence))
+      expect(failed).toBe(false)
+    } finally { bond.stop() }
+  })
+
   it('operator permits only distinct HTTPS regions and publicly routable matchers', () => {
     // Given a credential specific to one region, never a phone secret
     const edge = { origin: 'https://region.example.org', match: '203.0.113.2:3478', secret: randomBytes(32).toString('base64url') }

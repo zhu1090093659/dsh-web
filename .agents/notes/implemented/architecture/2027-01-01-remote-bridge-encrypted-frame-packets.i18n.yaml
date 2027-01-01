@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2027-01-01-remote-bridge-encrypted-frame-packets.md: 491ff8ee0b74b8cbab8554548e20678503691de9
+2027-01-01-remote-bridge-encrypted-frame-packets.zh.md: ee7ea54270887fb745498cd7070077a6d1ab695c

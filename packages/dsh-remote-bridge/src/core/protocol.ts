@@ -150,6 +150,7 @@ export const CAP_SESSION_ADMIN = 'session.admin.v1'
 export const CAP_SESSION_DELETE = 'session.delete.v1'
 
 export const CAP_FRAME_DEFLATE = 'frame.deflate.v1'
+export const CAP_FRAME_PACKET = 'frame.packet.v1'
 
 export const CAP_APPROVALS_QUERY = 'approvals.query.v1'
 export const CAP_PUSH_PREFS = 'push.prefs.v1'

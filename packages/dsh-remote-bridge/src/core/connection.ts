@@ -8,6 +8,7 @@ import { ROSTER_DELTA_MAX_ROWS, RemoteBridgeDeltas, type DeltaRow } from './delt
 import { followEventSeq, isSyncFollowFrame, shouldAnnounceTurnEnd } from './reconcile.ts'
 import { deltaOfFollowFrame, MessageIndex, oldestEntrySeq, pageTurns, readFollowBaseline, SpawnCallIndex, ToolCallIndex, trimUnrenderedEntries, turnsAbove, turnsOfRecords, type FollowBaseline, type SnapshotTurn } from './dsh-frames.ts'
 import { EventSequence, FRAME_TOO_LARGE, MAX_FRAME_BYTES, decodeClientFrame, encodeFrame, errorFrame, responseFrame, type ReqFrame, type ServerFrame } from './envelope.ts'
+import { encodeFramePackets } from './frame-packet.ts'
 import type { RemoteBridgeMethodResult, RemoteBridgeRegistry } from './extension.ts'
 import { OpsService, PROMPT_FILE_MAX_RECEIPT_CHARS, PROMPT_FILE_MAX_RECEIPTS, type OpsOptions } from './ops.ts'
 import { TerminalService } from './terminal.ts'
@@ -29,6 +30,7 @@ import {
   CAP_COMMANDS,
   CAP_DELTA,
   CAP_FRAME_DEFLATE,
+  CAP_FRAME_PACKET,
   CAP_JOBS,
   CAP_PUSH,
   CAP_PUSH_FCM,
@@ -693,6 +695,10 @@ export class BridgeConnection {
   readonly #attachmentWhitelists = new Map<string, AttachmentWhitelist>()
   readonly #attachmentLookups = new Map<string, Promise<AttachmentLookup>>()
   #capabilities: ReadonlySet<string> = new Set()
+  #framePackets = false
+  #helloPacketsReady = false
+  readonly #packetQueue: string[] = []
+  #packetPumpScheduled = false
 
   readonly #lineage = new Map<string, string>()
 
@@ -860,6 +866,7 @@ export class BridgeConnection {
       if (answer.ok) {
         if (holdSession !== undefined && isRecord(answer.r) && typeof answer.r.lastSeq === 'number') answeredLastSeq = answer.r.lastSeq
         this.#send(responseFrame(frame.id, answer.r))
+        if (frame.m === METHOD_HELLO && this.#framePackets) this.#helloPacketsReady = true
       } else this.#send(errorFrame(frame.id, answer.code, answer.msg))
     } catch (error) {
       this.#options.log(`${frame.m} failed unexpectedly: ${failureText(error)}`)
@@ -888,6 +895,7 @@ export class BridgeConnection {
   dispose(close?: { readonly code: number; readonly reason: string }): void {
     if (this.#disposed) return
     this.#disposed = true
+    this.#packetQueue.length = 0
     if (this.#closeAfterResponseTimer !== undefined) {
       clearTimeout(this.#closeAfterResponseTimer)
       this.#closeAfterResponseTimer = undefined
@@ -1269,6 +1277,8 @@ export class BridgeConnection {
     const proto = payload.proto
     if (proto !== PROTO) return refusal(CODE_PROTO_UNSUPPORTED, `this bridge speaks protocol ${PROTO}`)
     this.#capabilities = capabilitiesOf(payload.cap)
+    this.#framePackets = this.#capabilities.has(CAP_FRAME_PACKET)
+    this.#helloPacketsReady = false
 
 
     this.#transport.frameDeflate?.(this.#capabilities.has(CAP_FRAME_DEFLATE))
@@ -1280,6 +1290,7 @@ export class BridgeConnection {
     const relayOrigin = this.#options.relay?.origin()
     const transport = this.#routes()
     const capabilities = this.#servedCapabilities()
+    if (this.#framePackets && !capabilities.includes(CAP_FRAME_PACKET)) capabilities.push(CAP_FRAME_PACKET)
     if (transport !== undefined) capabilities.push(CAP_TRANSPORT_P2P, METHOD_TRANSPORT_ROUTES)
     if (transport !== undefined && this.declares(METHOD_TRANSPORT_BOND) && this.#transport.openBond) {
       const direct = this.declares(CAP_DIRECT_QUIC) && this.#transport.quicReady?.() === true
@@ -3636,13 +3647,45 @@ export class BridgeConnection {
 
 
   #write(text: string): boolean {
-    try {
-      this.#transport.send(text)
-    } catch (error) {
+    let parts: string[]
+    try { parts = this.#framePackets && this.#helloPacketsReady ? encodeFramePackets(text) : [text] }
+    catch (error) {
+      this.#options.log(`could not packetize a frame: ${failureText(error)}`)
+      return false
+    }
+    // Preserve transport order. Once a large reply is flowing, small frames queue behind its
+    // remaining packets; only the lower transport control plane (W1 receipts/probes) may cut in.
+    if (!this.#packetPumpScheduled && this.#packetQueue.length === 0) {
+      if (parts.length === 1) return this.#writeNow(parts[0]!)
+      if (!this.#writeNow(parts[0]!)) return false
+      this.#packetQueue.push(...parts.slice(1))
+      this.#pumpPackets()
+      return true
+    }
+    this.#packetQueue.push(...parts)
+    this.#pumpPackets()
+    return true
+  }
+
+  #writeNow(text: string): boolean {
+    try { this.#transport.send(text) }
+    catch (error) {
       this.#options.log(`could not write a frame: ${failureText(error)}`)
       return false
     }
     this.#lastSendAt = this.#options.now()
     return true
+  }
+
+  #pumpPackets(): void {
+    if (this.#packetPumpScheduled || this.#packetQueue.length === 0) return
+    this.#packetPumpScheduled = true
+    setImmediate(() => {
+      this.#packetPumpScheduled = false
+      if (this.#disposed) { this.#packetQueue.length = 0; return }
+      const part = this.#packetQueue.shift()
+      if (part !== undefined) this.#writeNow(part)
+      if (this.#packetQueue.length > 0) this.#pumpPackets()
+    })
   }
 }

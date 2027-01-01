@@ -53,24 +53,24 @@ describe('ops console protocol surface and capability gates', () => {
     // Given the host and client fixtures for: bumps MINOR once to 23, serves every new capability, and registers all 29 ops plus 9 terminal methods
     // When the operator performs this scenario
     // Then the asserted protocol and client outcomes are verified
-    expect(MINOR).toBe(23)
+    expect(MINOR).toBe(24)
     const expectedCaps = [
       'approvals.query.v1', 'push.prefs.v1', 'push.fcm.v1', 'host.ops.v1', 'jobs.output.v1', 'jobs.kill.v1',
       'schedule.v1', 'queue.v1', 'queue.edit.v1', 'search.v1', 'session.file-references.v1', 'prompt.file.v1',
-      'files.read.v1', 'diagnostics.v1',
+      'files.read.v1', 'files.write.v1', 'diagnostics.v1',
     ]
     for (const cap of expectedCaps) expect(SERVED_CAPABILITIES).toContain(cap)
     const harness = makeConnection({ paired: true })
     connections.push(harness.connection)
     const hello = await helloCaps(harness, [])
-    expect(hello.minor).toBe(23)
+    expect(hello.minor).toBe(24)
     expect(hello.capabilities).toEqual(expect.arrayContaining(expectedCaps))
     expect(KNOWN_METHODS.has('transport.webrtc.v1')).toBe(true)
-    expect(KNOWN_METHODS.size).toBe(85)
+    expect(KNOWN_METHODS.size).toBe(87)
     expect(METHOD_CAPABILITY.get('transport.routes.v1')).toBe('transport.routes.v1')
     expect(METHOD_CAPABILITY.get('transport.bond.v1')).toBe('transport.bond.v1')
     expect(METHOD_CAPABILITY.get('transport.webrtc.v1')).toBe('transport.webrtc.v1')
-    expect(METHOD_CAPABILITY.size).toBe(41)
+    expect(METHOD_CAPABILITY.size).toBe(43)
   })
 
   it('operator refuses every gated method with unknown-method and zero host RPC when the client never declared the capability', async () => {
@@ -204,7 +204,7 @@ describe('host.ops.v1 readiness and device administration', () => {
     await helloCaps(harness, [CAP_HOST_OPS])
     await harness.connection.handleText(requestFrame(2, 'host.readiness', {}))
     const r = answerOf(harness, 2).r as Record<string, unknown>
-    expect(r).toMatchObject({ ready: true, hostTag: 'studio-mac', minor: 23 })
+    expect(r).toMatchObject({ ready: true, hostTag: 'studio-mac', minor: 24 })
     const domains = r.domains as Record<string, Record<string, unknown>>
     expect(domains.schedule?.available).toBe(false)
     expect(domains.fileUpload?.available).toBe(false)

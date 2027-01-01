@@ -223,7 +223,7 @@ describe('the squads channel as one capability', () => {
     // When it greets the bridge
     const hello = answerOf(harness, 1).r as { minor: number; capabilities: string[] }
     // Then the announcement names the capability beside the minor that carries it
-    expect(hello.minor).toBe(23)
+    expect(hello.minor).toBe(24)
     expect(hello.capabilities).toContain(CAP_SQUADS)
     expect(harness.gateway.invocations).toEqual([])
   })

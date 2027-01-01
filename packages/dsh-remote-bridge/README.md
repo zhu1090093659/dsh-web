@@ -51,7 +51,7 @@ On an AEAD-negotiated connection, all protocol v1 frames above travel inside out
 
 | method | request `p` | response `r` |
 | --- | --- | --- |
-| `hello` | `{proto:1, minor:17, client:"ios/0.1", cap:["session.snapshot.trim.v1","subagent.thread.v1"]}` | `{proto:1, minor:23, server:"dsh-remote-bridge", capabilities:["session.snapshot.trim.v1","session.snapshot.page.v1","questions.v1","questions.list.v1","subagent.thread.v1","jobs.v1","agents.v1","delta.v1","session.list.omit-archived.v1","session.deep-history.v1","frame.deflate.v1","session.list.compact.v1","session.snapshot.since.v1","session.fork.v1","commands.v1","workspace.v1","session.admin.v1","squads.v1","push.v1","usage.v1","usage.stats.v1","ui.v1","ui.list.v1","session.attachment.path.v1","approvals.query.v1","push.prefs.v1","push.fcm.v1","host.ops.v1","jobs.output.v1","jobs.kill.v1","schedule.v1","queue.v1","queue.edit.v1","search.v1","session.file-references.v1","prompt.file.v1","files.read.v1","diagnostics.v1","terminal.v1"], resume:"snapshot", auth:"paired" or "unpaired"}` |
+| `hello` | `{proto:1, minor:17, client:"ios/0.1", cap:["session.snapshot.trim.v1","subagent.thread.v1"]}` | `{proto:1, minor:24, server:"dsh-remote-bridge", capabilities:["session.snapshot.trim.v1","session.snapshot.page.v1","questions.v1","questions.list.v1","subagent.thread.v1","jobs.v1","agents.v1","delta.v1","session.list.omit-archived.v1","session.deep-history.v1","frame.deflate.v1","session.list.compact.v1","session.snapshot.since.v1","session.fork.v1","commands.v1","workspace.v1","session.admin.v1","session.delete.v1","squads.v1","push.v1","usage.v1","usage.stats.v1","ui.v1","ui.list.v1","session.attachment.path.v1","approvals.query.v1","push.prefs.v1","push.fcm.v1","host.ops.v1","jobs.output.v1","jobs.kill.v1","schedule.v1","queue.v1","queue.edit.v1","search.v1","session.file-references.v1","prompt.file.v1","files.read.v1","files.write.v1","diagnostics.v1","terminal.v1"], resume:"snapshot", auth:"paired" or "unpaired"}` |
 | `transport.routes.v1` | `{}` | `{transport}`: refresh the signed address directory on a paired device AEAD session with both transport capabilities |
 | `session.list` | `{since?, cwd?, maxRows?, after?}` | `{mode, token, sessions:[{id, title, updatedAt, agentRunning, cwd?, parentSessionId?, origin?, blank, archived?}]}`, or `{mode:"reset", token:"", compact:true, sessions:[...], nextAfter?}` for a compact page |
 | `session.titles` | `{ids:[<sessionId>, ...]}` | `{titles:{"<id>":"<title>", ...}}` |
@@ -67,12 +67,13 @@ On an AEAD-negotiated connection, all protocol v1 frames above travel inside out
 | `session.fork` | `{sessionId, atSeq?}` | the host's `session/fork` body verbatim, its `SessionForkValue` |
 | `session.commands` | `{sessionId}` | `{sessionId, items:[{name, description, kind, line}]}`, every command first and every skill after |
 | `session.command` | `{sessionId, line}` | `{matched:<bool>}` — false when the host resolves the line to no command |
-| `workspace.list` | `{}` | `{workspaces:[{id, path, title, createdAt?, updatedAt?}], archivedSessionIds:[...], pinnedSessionIds:[...]}` — the registry's own order, both sets always present |
+| `workspace.list` | `{}` | `{workspaces:[{id, path, title, createdAt?, updatedAt?}], archivedSessionIds:[...], pinnedSessionIds:[...], capabilities?:{sessionDelete:<bool>}}` — the registry's own order, both sets always present; `capabilities.sessionDelete` is emitted when published by the host |
 | `session.rename` | `{sessionId, title}` | the host's `session/rename` body verbatim, its `SessionRenameValue` |
 | `session.pin` | `{sessionId}` | `{ok:true}` |
 | `session.unpin` | `{sessionId}` | `{ok:true}` |
 | `session.archive` | `{sessionId, stopActivity?}` | `{ok:true}` |
 | `session.unarchive` | `{sessionId}` | `{ok:true}` |
+| `session.delete` | `{sessionId}` | `{deletedSessionIds:[...]}` — single invoke of host `workspace/deleteSession` (never retried), cleans active connection state for deleted ids, passes host codes through; capability `session.delete.v1` |
 | `squads.state` | `{}` | `{squads:[Squad], runs:[Run], presets?:[string], host:{ownerPid?}}` |
 | `squads.list` | `{}` | `{squads:[Squad]}` — the definitions half of one `squads.state` read |
 | `squads.runs` | `{}` | `{runs:[Run]}` — the run half of the same read |
@@ -112,6 +113,7 @@ On an AEAD-negotiated connection, all protocol v1 frames above travel inside out
 | `files.read` | `{workspaceFileScopeId, path, offset?, limit?, hostId?}` | host `workspaceFiles/read` `WorkspaceFileText` (`limit` 1–20000); capability `files.read.v1` |
 | `files.stat` | `{workspaceFileScopeId, path, hostId?}` | host `workspaceFiles/stat` `WorkspaceFileStat`; capability `files.read.v1` |
 | `files.readBytes` | `{workspaceFileScopeId, path, offset?, length?, baseFile?, hostId?}` | `{absolutePath?, version?, offset, eof, bytes, data}` with `data` base64 (`length` default 256 KiB, max 1 MiB); capability `files.read.v1` |
+| `files.writeBytes` | `{workspaceFileScopeId, path, data, options, hostId?}` | `{absolutePath, version, bytes?}` over host `workspaceFiles/writeBytes` (single invoke, canonical base64 up to 6 MiB, `options: {kind:"create"}` or `{kind:"replace", baseVersion}`, passes `workspace-file/conflict` through verbatim without overwriting); capability `files.write.v1` |
 | `files.search` | `{workspaceFileScopeId, path, query, excludedPaths?, includeHidden?, respectGitignore?}` | host `workspaceFiles/search` `WorkspaceFileSearchResult`; capability `files.read.v1` |
 | `diagnostics.link` | `{}` | `{server, proto, minor, hostTag?, paired, deviceId?, connectedAt?, uptimeMs?, push, gateway:{ok, latencyMs, errorCode?}, endpoints}` — link and host diagnostics without secrets; capability `diagnostics.v1` |
 | `plugins.list` | `{}` | host `pluginInventory/list` `PluginInventorySnapshot` verbatim; capability `diagnostics.v1` |

@@ -1102,6 +1102,6 @@ describe('protocol v1 composer parity: method set', () => {
     expect(KNOWN_METHODS.has('transport.routes.v1')).toBe(true)
     expect(KNOWN_METHODS.has('transport.bond.v1')).toBe(true)
     expect(KNOWN_METHODS.has('transport.webrtc.v1')).toBe(true)
-    expect(KNOWN_METHODS.size).toBe(85)
+    expect(KNOWN_METHODS.size).toBe(87)
   })
 })

@@ -56,6 +56,7 @@ import {
   CODE_NONCE_INVALID,
   CODE_PROTO_UNSUPPORTED,
   CODE_QUESTION_LIST_UNAVAILABLE,
+  CODE_SESSION_DELETE_UNAVAILABLE,
   CODE_SESSION_NOT_FOLLOWABLE,
   CODE_SNAPSHOT_TOO_LARGE,
   CODE_PATH_NOT_IN_SESSION,
@@ -85,6 +86,7 @@ import {
   METHOD_QUESTION_ANSWER,
   METHOD_QUESTION_LIST,
   METHOD_SESSION_ARCHIVE,
+  METHOD_SESSION_DELETE,
   METHOD_SESSION_ATTACHMENT,
   METHOD_SESSION_ATTACHMENT_PATH,
   METHOD_SESSION_COMMAND,
@@ -164,7 +166,7 @@ export const PROMPT_RECEIPT_LIMIT = 512
 export const PROMPT_ATTACHMENT_MAX_BYTES = 6 * 1024 * 1024
 export { PROMPT_FILE_MAX_BASE64_BYTES } from './ops.ts'
 
-export type ConnectionOpsOptions = Partial<Pick<OpsOptions, 'hostTag' | 'hasEndpoint' | 'pushMode'>>
+export type ConnectionOpsOptions = Partial<Pick<OpsOptions, 'hostTag' | 'hasEndpoint' | 'canDeleteSessions' | 'pushMode'>>
 
 export interface BridgeTransport {
   send(text: string): void
@@ -756,6 +758,7 @@ export class BridgeConnection {
       ...(options.push === undefined ? {} : { push: options.push }),
       ...(options.ops?.hostTag === undefined ? {} : { hostTag: options.ops.hostTag }),
       ...(options.ops?.hasEndpoint === undefined ? {} : { hasEndpoint: options.ops.hasEndpoint }),
+      ...(options.ops?.canDeleteSessions === undefined ? {} : { canDeleteSessions: options.ops.canDeleteSessions }),
       ...(options.ops?.pushMode === undefined ? {} : { pushMode: options.ops.pushMode }),
       ...(options.onDeviceRevoked === undefined ? {} : { onDeviceRevoked: options.onDeviceRevoked }),
     })
@@ -1151,6 +1154,7 @@ export class BridgeConnection {
       case METHOD_SESSION_UNPIN: return await this.#sessionSetWrite(METHOD_SESSION_UNPIN, 'unpinSession', frame.p)
       case METHOD_SESSION_ARCHIVE: return await this.#sessionArchive(frame.p)
       case METHOD_SESSION_UNARCHIVE: return await this.#sessionSetWrite(METHOD_SESSION_UNARCHIVE, 'unarchiveSession', frame.p)
+      case METHOD_SESSION_DELETE: return await this.#sessionDelete(frame.p)
       case METHOD_APPROVAL_LIST:
       case 'push.prefs':
       case 'host.readiness':
@@ -1177,6 +1181,7 @@ export class BridgeConnection {
       case 'files.read':
       case 'files.stat':
       case 'files.readBytes':
+      case 'files.writeBytes':
       case 'files.search':
       case 'diagnostics.link':
       case 'plugins.list':
@@ -2660,6 +2665,48 @@ export class BridgeConnection {
     if (sessionId === undefined) return refusal(CODE_INVALID_ARGS, `${method} requires sessionId`)
     const call = await this.#unary('workspace', endpoint, { sessionId })
     return call.ok ? { ok: true, r: { ok: true } } : call
+  }
+
+  async #sessionDelete(payload: Readonly<Record<string, unknown>>): Promise<DispatchOutcome> {
+    const sessionId = stringArg(payload, 'sessionId')
+    if (sessionId === undefined) return refusal(CODE_INVALID_ARGS, 'session.delete requires sessionId')
+    if (this.#options.ops?.hasEndpoint !== undefined && this.#options.ops.hasEndpoint('workspace/deleteSession') === false) {
+      return refusal(CODE_SESSION_DELETE_UNAVAILABLE, 'this host serves no workspace/deleteSession endpoint')
+    }
+    try {
+      const value = await this.#options.gateway.invoke({
+        namespace: 'workspace',
+        method: 'deleteSession',
+        args: wireArgs('workspace', 'deleteSession', { sessionId }),
+        peer: this.#options.ownerPeer,
+      })
+      const rawIds = value !== null && typeof value === 'object' && Array.isArray((value as { deletedSessionIds?: unknown }).deletedSessionIds)
+        ? (value as { deletedSessionIds: unknown[] }).deletedSessionIds.filter((id): id is string => typeof id === 'string' && id !== '')
+        : [sessionId]
+      const deletedSessionIds = rawIds.length > 0 ? rawIds : [sessionId]
+      for (const id of deletedSessionIds) {
+        const existing = this.#subscriptions.get(id)
+        if (existing !== undefined) {
+          this.#forget(existing)
+          existing.controller.abort()
+        }
+        this.#authorized.delete(id)
+        this.#deltaHolds.delete(id)
+        this.#lineage.delete(id)
+      }
+      return { ok: true, r: { deletedSessionIds } }
+    } catch (error) {
+      const code = errorCodeOf(error, CODE_INTERNAL)
+      this.#options.log(`workspace/deleteSession failed: ${code}`)
+      if (
+        code === 'method-unavailable' || code === 'gateway/method-unavailable'
+        || code === 'invocation-unavailable' || code === 'gateway/invocation-unavailable'
+        || code === 'definition-unavailable' || code === 'gateway/definition-unavailable'
+      ) {
+        return refusal(CODE_SESSION_DELETE_UNAVAILABLE, 'this host serves no workspace/deleteSession endpoint')
+      }
+      return refusal(code, failureText(error))
+    }
   }
 
 

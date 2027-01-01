@@ -50,7 +50,7 @@
 
 | 方法 | 请求 `p` | 响应 `r` |
 | --- | --- | --- |
-| `hello` | `{proto:1, minor:17, client:"ios/0.1", cap:["session.snapshot.trim.v1","subagent.thread.v1"]}` | `{proto:1, minor:23, server:"dsh-remote-bridge", capabilities:["session.snapshot.trim.v1","session.snapshot.page.v1","questions.v1","questions.list.v1","subagent.thread.v1","jobs.v1","agents.v1","delta.v1","session.list.omit-archived.v1","session.deep-history.v1","frame.deflate.v1","session.list.compact.v1","session.snapshot.since.v1","session.fork.v1","commands.v1","workspace.v1","session.admin.v1","squads.v1","push.v1","usage.v1","usage.stats.v1","ui.v1","ui.list.v1","session.attachment.path.v1","approvals.query.v1","push.prefs.v1","push.fcm.v1","host.ops.v1","jobs.output.v1","jobs.kill.v1","schedule.v1","queue.v1","queue.edit.v1","search.v1","session.file-references.v1","prompt.file.v1","files.read.v1","diagnostics.v1","terminal.v1"], resume:"snapshot", auth:"paired" 或 "unpaired"}` |
+| `hello` | `{proto:1, minor:17, client:"ios/0.1", cap:["session.snapshot.trim.v1","subagent.thread.v1"]}` | `{proto:1, minor:24, server:"dsh-remote-bridge", capabilities:["session.snapshot.trim.v1","session.snapshot.page.v1","questions.v1","questions.list.v1","subagent.thread.v1","jobs.v1","agents.v1","delta.v1","session.list.omit-archived.v1","session.deep-history.v1","frame.deflate.v1","session.list.compact.v1","session.snapshot.since.v1","session.fork.v1","commands.v1","workspace.v1","session.admin.v1","session.delete.v1","squads.v1","push.v1","usage.v1","usage.stats.v1","ui.v1","ui.list.v1","session.attachment.path.v1","approvals.query.v1","push.prefs.v1","push.fcm.v1","host.ops.v1","jobs.output.v1","jobs.kill.v1","schedule.v1","queue.v1","queue.edit.v1","search.v1","session.file-references.v1","prompt.file.v1","files.read.v1","files.write.v1","diagnostics.v1","terminal.v1"], resume:"snapshot", auth:"paired" 或 "unpaired"}` |
 | `transport.routes.v1` | `{}` | `{transport}`：已配对设备 AEAD 连接同时声明两项传输能力后，可刷新签名地址目录 |
 | `session.list` | `{since?, cwd?, maxRows?, after?}` | `{mode, token, sessions:[{id, title, updatedAt, agentRunning, cwd?, parentSessionId?, origin?, blank, archived?}]}`；紧凑页为 `{mode:"reset", token:"", compact:true, sessions:[...], nextAfter?}` |
 | `session.titles` | `{ids:[<sessionId>, ...]}` | `{titles:{"<id>":"<title>", ...}}` |
@@ -66,12 +66,13 @@
 | `session.fork` | `{sessionId, atSeq?}` | 宿主 `session/fork` 的身体（`SessionForkValue`），逐字转发 |
 | `session.commands` | `{sessionId}` | `{sessionId, items:[{name, description, kind, line}]}`，先全部指令、再全部技能 |
 | `session.command` | `{sessionId, line}` | `{matched:<bool>}`——宿主没把该行解析成指令时为 false |
-| `workspace.list` | `{}` | `{workspaces:[{id, path, title, createdAt?, updatedAt?}], archivedSessionIds:[...], pinnedSessionIds:[...]}`——注册表自己的顺序，两个集合总是存在 |
+| `workspace.list` | `{}` | `{workspaces:[{id, path, title, createdAt?, updatedAt?}], archivedSessionIds:[...], pinnedSessionIds:[...], capabilities?:{sessionDelete:<bool>}}`——注册表自己的顺序，两个集合总是存在；宿主公布删除能力时附带 `capabilities.sessionDelete` |
 | `session.rename` | `{sessionId, title}` | 宿主 `session/rename` 的身体（`SessionRenameValue`），逐字转发 |
 | `session.pin` | `{sessionId}` | `{ok:true}` |
 | `session.unpin` | `{sessionId}` | `{ok:true}` |
 | `session.archive` | `{sessionId, stopActivity?}` | `{ok:true}` |
 | `session.unarchive` | `{sessionId}` | `{ok:true}` |
+| `session.delete` | `{sessionId}` | `{deletedSessionIds:[...]}`——单次调用宿主 `workspace/deleteSession`（绝不重试），清理被删会话的连接态，宿主错误码原样透传；需能力 `session.delete.v1` |
 | `squads.state` | `{}` | `{squads:[Squad], runs:[Run], presets?:[string], host:{ownerPid?}}` |
 | `squads.list` | `{}` | `{squads:[Squad]}`——同一次 `squads.state` 读取的定义半区 |
 | `squads.runs` | `{}` | `{runs:[Run]}`——同一次读取的运行半区 |
@@ -111,6 +112,7 @@
 | `files.read` | `{workspaceFileScopeId, path, offset?, limit?, hostId?}` | 宿主 `workspaceFiles/read` 的 `WorkspaceFileText`（`limit` 1–20000）；需能力 `files.read.v1` |
 | `files.stat` | `{workspaceFileScopeId, path, hostId?}` | 宿主 `workspaceFiles/stat` 的 `WorkspaceFileStat`；需能力 `files.read.v1` |
 | `files.readBytes` | `{workspaceFileScopeId, path, offset?, length?, baseFile?, hostId?}` | `{absolutePath?, version?, offset, eof, bytes, data}`，`data` 为 base64（`length` 默认 256 KiB、上限 1 MiB）；需能力 `files.read.v1` |
+| `files.writeBytes` | `{workspaceFileScopeId, path, data, options, hostId?}` | `{absolutePath, version, bytes?}`——单次调用宿主 `workspaceFiles/writeBytes`（canonical base64，上限 6 MiB，`options` 为 `{kind:"create"}` 或 `{kind:"replace", baseVersion}`，冲突错误码 `workspace-file/conflict` 原样透传不覆盖）；需能力 `files.write.v1` |
 | `files.search` | `{workspaceFileScopeId, path, query, excludedPaths?, includeHidden?, respectGitignore?}` | 宿主 `workspaceFiles/search` 的 `WorkspaceFileSearchResult`；需能力 `files.read.v1` |
 | `diagnostics.link` | `{}` | 不含机密的链路与宿主诊断 `{server, proto, minor, hostTag?, paired, deviceId?, connectedAt?, uptimeMs?, push, gateway:{ok, latencyMs, errorCode?}, endpoints}`；需能力 `diagnostics.v1` |
 | `plugins.list` | `{}` | 宿主 `pluginInventory/list` 的 `PluginInventorySnapshot` 逐字透传；需能力 `diagnostics.v1` |

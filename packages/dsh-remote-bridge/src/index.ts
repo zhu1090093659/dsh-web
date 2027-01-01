@@ -1370,6 +1370,7 @@ function applyImpl(ctx: Context, config?: unknown): void {
     ops: {
       ...(hostTag === undefined ? {} : { hostTag }),
       hasEndpoint: (endpoint: string) => endpointMounted(ctx, endpoint),
+      canDeleteSessions: () => sessionMeta.canDeleteSessions(),
       pushMode,
     },
     ...(relayFace === undefined ? {} : { relay: relayFace }),

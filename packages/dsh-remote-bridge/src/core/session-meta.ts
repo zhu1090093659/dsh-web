@@ -38,6 +38,7 @@ export interface WorkspacesFace extends ArchiveSetFace {
   list(): readonly WorkspaceRowFace[]
   readonly environments?: { mainDirectory?(id: string): string } | undefined
   readonly pinnedSessionIds: readonly string[]
+  readonly canDeleteSessions?: boolean | undefined
 }
 
 function resolveWorkspacePath(registry: WorkspacesFace, workspace: WorkspaceRowFace): string {
@@ -58,6 +59,7 @@ export interface WorkspaceListAnswer {
   readonly workspaces: readonly WorkspaceFace[]
   readonly archivedSessionIds: readonly string[]
   readonly pinnedSessionIds: readonly string[]
+  readonly capabilities?: { readonly sessionDelete: boolean }
 }
 
 export interface SessionMetaFaces {
@@ -134,9 +136,15 @@ export class SessionMeta {
 
 
 
+  canDeleteSessions(): boolean | undefined {
+    const value = this.#faces().workspaces?.canDeleteSessions
+    return typeof value === 'boolean' ? value : undefined
+  }
+
   workspaceList(): WorkspaceListAnswer | undefined {
     const registry = this.#faces().workspaces
     if (registry === undefined) return undefined
+    const canDelete = typeof registry.canDeleteSessions === 'boolean' ? registry.canDeleteSessions : undefined
     return {
       workspaces: registry.list().map(workspace => ({
         id: workspace.id,
@@ -147,6 +155,7 @@ export class SessionMeta {
       })),
       archivedSessionIds: [...registry.archivedSessionIds],
       pinnedSessionIds: [...registry.pinnedSessionIds],
+      ...(canDelete === undefined ? {} : { capabilities: { sessionDelete: canDelete } }),
     }
   }
 

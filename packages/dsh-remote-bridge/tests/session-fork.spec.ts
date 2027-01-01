@@ -140,7 +140,7 @@ describe('session.fork.v1', () => {
     await harness.connection.handleText(requestFrame(1, 'hello', { proto: 1, client: 'ios/0.1' }))
     // Then the announcement carries the minor and lists this channel; a channel that
     const hello = answerOf(harness, 1).r as { minor: number; capabilities: string[] }
-    expect(hello.minor).toBe(23)
+    expect(hello.minor).toBe(24)
     expect(hello.capabilities).toEqual([...SERVED_CAPABILITIES])
     expect(hello.capabilities).toContain(CAP_SESSION_FORK)
   })

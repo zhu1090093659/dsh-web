@@ -234,3 +234,47 @@ describe('session.admin.v1', () => {
     expect(harness.gateway.invocations).toEqual([])
   })
 })
+
+describe('session.delete.v1 session.delete', () => {
+  it('operator deletes a session once, clears active state, passes errors through, and gates capability', async () => {
+    // Given a paired connection declaring session.delete.v1
+    const harness = await adminConnection(['session.delete.v1'])
+    harness.gateway.handler = async () => ({ deletedSessionIds: ['session-root', 'session-child'] })
+
+    // When deleting a session
+    await harness.connection.handleText(requestFrame(30, 'session.delete', { sessionId: 'session-root' }))
+    // Then the request forwards once and returns all deleted ids
+    expect(requestOf(harness, 'workspace', 'deleteSession')).toEqual({ request: { sessionId: 'session-root' } })
+    expect(answerOf(harness, 30).r).toEqual({ deletedSessionIds: ['session-root', 'session-child'] })
+
+    // Host error codes pass through without retry
+    harness.gateway.invocations.length = 0
+    harness.gateway.handler = async () => {
+      throw Object.assign(new Error('busy'), { code: 'workspace/session-delete-busy' })
+    }
+    await harness.connection.handleText(requestFrame(31, 'session.delete', { sessionId: 'session-root' }))
+    expect(answerOf(harness, 31).e?.code).toBe('workspace/session-delete-busy')
+    expect(harness.gateway.countOf('workspace', 'deleteSession')).toBe(1)
+
+    // Invalid empty sessionId fails before RPC
+    harness.gateway.invocations.length = 0
+    await harness.connection.handleText(requestFrame(32, 'session.delete', { sessionId: '' }))
+    expect(answerOf(harness, 32).e?.code).toBe('invalid-args')
+    expect(harness.gateway.invocations).toEqual([])
+
+    // session.admin.v1 alone cannot invoke session.delete
+    const adminOnly = await adminConnection([CAP_SESSION_ADMIN])
+    await adminOnly.connection.handleText(requestFrame(33, 'session.delete', { sessionId: 'session-root' }))
+    expect(adminOnly.gateway.invocations).toEqual([])
+    expect(answerOf(adminOnly, 33).e?.code).toBe('unknown-method')
+
+    // Older host without workspace/deleteSession refuses cleanly and reports session.delete = false
+    const older = makeConnection({ paired: true, ops: { hasEndpoint: ep => ep === 'session/list' } })
+    await older.connection.handleText(requestFrame(1, 'hello', { proto: 1, cap: ['session.delete.v1', 'host.ops.v1'] }))
+    await older.connection.handleText(requestFrame(34, 'host.readiness', {}))
+    expect(((answerOf(older, 34).r as { domains: { session: { delete: boolean } } }).domains.session.delete)).toBe(false)
+    await older.connection.handleText(requestFrame(35, 'session.delete', { sessionId: 'session-root' }))
+    expect(answerOf(older, 35).e?.code).toBe('session-delete-unavailable')
+    expect(older.gateway.invocations).toEqual([])
+  })
+})

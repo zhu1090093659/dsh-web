@@ -36,7 +36,7 @@ export function registerMermaidDocumentPreview(
   },
 ): void {
   const registry = typeof ctx.get === 'function'
-    ? (ctx.get('documentPreviews' as never, false) as DocumentPreviewRegistryLike | undefined)
+    ? (ctx.get('documentPreviews' as never) as DocumentPreviewRegistryLike | undefined)
     : undefined
   if (registry === undefined || typeof registry.register !== 'function') return
   ctx.effect(() => {

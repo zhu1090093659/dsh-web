@@ -57,7 +57,7 @@ describe('real cordis fiber shutdown', () => {
     // Given a real cordis application mounting the board on its own fiber,
     const app = new Context()
     const published: Array<{ registerExtension?: (extension: TaskBoardExtension) => () => void }> = []
-    const boardFiber = await app.registry.plugin({
+    const boardFiber = app.registry.plugin({
       name: '@linxin666/dsh-client-ui-task-board-probe',
       apply: (ctx: Context) => {
         const tools = {
@@ -85,6 +85,7 @@ describe('real cordis fiber shutdown', () => {
         apply(shim as never, Config({ enabled: true }))
       },
     })
+    await boardFiber
 
     // When a provider contributes three tools while the fiber is still live,
     // and the fiber is then disposed the way a Ctrl+C shutdown does

@@ -324,7 +324,7 @@ function catalogDefaultOf(value: unknown): unknown {
 
 function optionalService<T>(ctx: Context, name: string): T | undefined {
   try {
-    return (ctx.get(name as never, false) ?? ctx.get(name as never)) as T | undefined
+    return ctx.get(name as never) as T | undefined
   } catch {
     return undefined
   }

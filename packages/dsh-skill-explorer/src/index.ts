@@ -82,7 +82,7 @@ function applyImpl(ctx: Context, config?: Config): void {
     let fromRows: string[] = []
     try {
       // must degrade to the plugin's own config instead of failing the mount.
-      const loader = (ctx as unknown as { get(name: string, strict?: boolean): unknown }).get('loader', false) as LoaderSurface | undefined
+      const loader = (ctx as unknown as { get(name: string): unknown }).get('loader') as LoaderSurface | undefined
       if (typeof loader?.entries === 'function') fromRows = customSkillDirsFromLoader(loader.entries())
     } catch {
       fromRows = []

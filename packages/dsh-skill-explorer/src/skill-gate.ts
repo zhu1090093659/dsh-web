@@ -188,7 +188,7 @@ function scopedToolsOf(agent: AgentLike | undefined): ScopedToolsLike | undefine
   if (agentCtx === undefined || agentCtx === null) return undefined
   if (typeof agentCtx.get === 'function') {
     try {
-      const bound = agentCtx.get('tools', false)
+      const bound = agentCtx.get('tools')
       if (bound !== undefined && bound !== null) return bound as ScopedToolsLike
     } catch {
     }

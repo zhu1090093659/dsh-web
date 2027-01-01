@@ -210,12 +210,24 @@ function isNestedFiber(watched: NestedFiber, fiber: unknown): boolean {
  * @returns the watchable face of that fiber, or undefined for a test double.
  */
 function watchable(fiber: unknown): NestedFiber | undefined {
-  const candidate = fiber as { await?: unknown } | undefined
-  return candidate !== null && typeof candidate?.await === 'function' ? candidate as NestedFiber : undefined
+  const candidate = fiber as { await?: unknown; settle?: unknown } | undefined
+  return candidate !== null && (typeof candidate?.settle === 'function' || typeof candidate?.await === 'function')
+    ? candidate as NestedFiber
+    : undefined
+}
+
+function waitForFiberOutcome(fiber: NestedFiber): Promise<void> {
+  const settle = (fiber as { settle?: () => Promise<{ readonly state: number; readonly reason?: unknown }> }).settle
+  if (typeof settle === 'function') {
+    return settle.call(fiber).then((result) => {
+      if (result !== undefined && result.state === 3 && 'reason' in result) throw result.reason
+    })
+  }
+  return fiber.await().then(() => undefined)
 }
 
 function recordDeferredStartFailure(spec: string, fiber: NestedFiber): void {
-  void fiber.await().catch(error => recordDegraded(spec, 'start', error))
+  void waitForFiberOutcome(fiber).catch(error => recordDegraded(spec, 'start', error))
 }
 
 export async function apply(ctx: Context, config: ShellConfigInput): Promise<void> {
@@ -254,7 +266,7 @@ export async function apply(ctx: Context, config: ShellConfigInput): Promise<voi
     const isShellInactiveError = (error: unknown): boolean => {
       if (error === null || typeof error !== 'object') return false
       const code = (error as { code?: unknown }).code
-      return code === 'INACTIVE_EFFECT' || code === 'NOT_LIVE' || code === 'DISPOSED'
+      return code === 'INACTIVE_EFFECT' || code === 'NOT_LIVE' || code === 'DISPOSED' || code === 'PENDING'
     }
     const isFiberInactive = (): boolean => {
       const fiber = (ctx as { fiber?: { isLive?: boolean; isDisposed?: boolean; signal?: AbortSignal } }).fiber
@@ -285,8 +297,10 @@ export async function apply(ctx: Context, config: ShellConfigInput): Promise<voi
       const fiber = mount !== undefined
         ? mount.call(ctx, plugin as Parameters<Context['plugin']>[0], family)
         : ctx.plugin(plugin as Parameters<Context['plugin']>[0], family)
-      mounted = { spec, config: family, dispose: fiber.dispose, fiber: watchable(fiber) }
-      void Promise.resolve(fiber).then(
+      const watched = watchable(fiber)
+      mounted = { spec, config: family, dispose: fiber.dispose, fiber: watched }
+      const pending = watched !== undefined ? waitForFiberOutcome(watched) : Promise.resolve(fiber)
+      void pending.then(
         () => {},
         error => {
           if (isFiberInactive() || isShellInactiveError(error)) return

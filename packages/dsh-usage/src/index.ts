@@ -112,8 +112,9 @@ function provideBudgetService(ctx: Context, face: DshUsageServiceFace): () => vo
 
   }
   try {
-    const reflect = (ctx as { reflect?: { provide?: (name: string, value: unknown) => () => void } }).reflect
-    if (typeof reflect?.provide === 'function') return reflect.provide(DSH_USAGE_SERVICE, face)
+    const holder = ctx as unknown as Record<string | symbol, unknown>
+    const services = (holder[Symbol.for('cordis.services')] ?? holder['reflect']) as { provide?: (name: string, value: unknown) => () => void } | undefined
+    if (typeof services?.provide === 'function') return services.provide(DSH_USAGE_SERVICE, face)
   } catch {
 
   }

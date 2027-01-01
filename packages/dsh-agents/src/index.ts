@@ -201,8 +201,9 @@ function tryProvideService(ctx: Context, name: string, value: unknown): (() => v
     // Fall through to the reflect face.
   }
   try {
-    const reflect = (ctx as { reflect?: { provide?: (name: string, value: unknown) => () => void } }).reflect
-    if (typeof reflect?.provide === 'function') return reflect.provide(name, value)
+    const holder = ctx as unknown as Record<string | symbol, unknown>
+    const services = (holder[Symbol.for('cordis.services')] ?? holder['reflect']) as { provide?: (name: string, value: unknown) => () => void } | undefined
+    if (typeof services?.provide === 'function') return services.provide(name, value)
   } catch {
     // The deployment serves no provide face.
   }

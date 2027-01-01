@@ -19,7 +19,7 @@ alma 的 `overflowStore.ts` 与 `tool-output-clearing.ts`（`alma.md` §7）把�
 
 ## Testing
 
-`packages/dsh-ssh/tests/output-overflow.spec.ts` 覆盖整组 `toolCallId` 清理、新近度刷新、`minClearBytes` 边界算术、`0600`/`0700` 权限与 `dispose` 私有目录移除、真实磁盘文件上的固定种子 `shared/testing/pbt.ts` 模型对照属性、`ssh_exec` 尾保留截断/完整文件回读/schema/render 检查、阈值内原样透传、写盘失败省略 `overflowPath`、`exec.callId` 端到端清理、共享 `ssh_cluster` 分组，以及基于假池化客户端的 `execStreamCommand` 完整流 spill 与默认不落盘分支。
+`packages/dsh-ssh/tests/output-overflow.spec.ts` 覆盖整组 `toolCallId` 清理、新近度刷新、`minClearBytes` 边界算术、POSIX 上的 `0600`/`0700` 权限位、所有平台的文件内容与 `dispose` 私有目录移除、真实磁盘文件上的固定种子 `shared/testing/pbt.ts` 模型对照属性、`ssh_exec` 尾保留截断/完整文件回读/schema/render 检查、阈值内原样透传、写盘失败省略 `overflowPath`、`exec.callId` 端到端清理、共享 `ssh_cluster` 分组，以及基于假池化客户端的 `execStreamCommand` 完整流 spill 与默认不落盘分支。
 
 `packages/dsh-browser-view/tests/core/coalesce.spec.ts` 与 `packages/dsh-browser-view/tests/host/output-and-coalesce.spec.ts` 覆盖在途投递期间的单待投槽合并、同 tick 突发合并、`dispose` 取消、抛错容纳、带严格在途上限与有序子序列断言的随机种子异步突发循环、`browser_evaluate` 与 `browser_snapshot` overflow 指针与 schema 校验、截断后内联 ref 可点击、服务内 `toolCallId` 清理、`fitSnapshotToBudget` 原样保留、按 sink 帧突发合并、拥塞 socket 只投最新帧，以及 `socketSink.bufferedAmount`。
 

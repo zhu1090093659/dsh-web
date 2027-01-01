@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { APPROVAL_CALL_ID_MAX_CHARS, APPROVAL_REASON_MAX_CHARS, APPROVAL_SUMMARY_MAX_CHARS } from '../src/core/approvals.ts'
+import { CLOSE_AFTER_RESPONSE_MS } from '../src/core/connection.ts'
 import { DeviceRoster } from '../src/core/devices.ts'
 import { base64UrlEncode } from '../src/core/crypto.ts'
 import { CLOSE_DEVICE_REVOKED, SCHEDULE_HINT_COALESCE_MS } from '../src/core/hub.ts'
@@ -22,6 +23,7 @@ const connections: Array<{ dispose(): void }> = []
 
 afterEach(async () => {
   for (const c of connections.splice(0)) c.dispose()
+  vi.useRealTimers()
   for (const file of cleanupFiles.splice(0)) await unlink(file).catch(() => undefined)
   for (const dir of cleanupDirs.splice(0)) await rmdir(dir).catch(() => undefined)
 })
@@ -247,12 +249,8 @@ describe('host.ops.v1 readiness and device administration', () => {
   })
 
   it('operator devices.revoke closes other live sockets of that device at once, invalidates auth immediately, and never leaks tokens', async () => {
-
-    // Given the host and client fixtures for: devices.revoke closes other live sockets of that device at once, invalidates auth immediately, and never leaks tokens
-
-    // When the operator performs this scenario
-
-    // Then the asserted protocol and client outcomes are verified
+    // Given two live sockets for the target and a separate operator device
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const { roster } = await tempRoster()
     const target = (await roster.enroll(p256spki()))!
     const caller = (await roster.enroll(p256spki()))!
@@ -269,11 +267,15 @@ describe('host.ops.v1 readiness and device administration', () => {
     await callerConn.handleText(requestFrame(1, 'hello', { proto: 1, cap: [CAP_HOST_OPS] }))
     callerT.sent.length = 0
 
+    // When the operator revokes the other device
     await callerConn.handleText(requestFrame(2, 'devices.revoke', { deviceId: target.deviceId }))
+
+    // Then only the target disconnects, even after the self-revoke delay
     const answer = callerT.responseTo(2)
     expect(answer).toMatchObject({ ok: true, r: { ok: true, revoked: true } })
     expect(targetT1.closed?.code).toBe(CLOSE_DEVICE_REVOKED)
     expect(targetT2.closed?.code).toBe(CLOSE_DEVICE_REVOKED)
+    vi.advanceTimersByTime(CLOSE_AFTER_RESPONSE_MS)
     expect(callerT.closed).toBeUndefined()
     expect(roster.authenticate(target.deviceToken)).toBeUndefined()
     expect(JSON.stringify(answer)).not.toContain(target.deviceToken)
@@ -281,8 +283,10 @@ describe('host.ops.v1 readiness and device administration', () => {
     // Revoking the caller's own row flushes the response before closing its socket.
     await callerConn.handleText(requestFrame(3, 'devices.revoke', { deviceId: caller.deviceId }))
     expect(callerT.responseTo(3)).toMatchObject({ ok: true, r: { ok: true, revoked: true } })
-    await vi.waitFor(() => { expect(callerT.closed?.code).toBe(CLOSE_DEVICE_REVOKED) }, { timeout: 1000, interval: 5 })
+    expect(callerT.closed).toBeUndefined()
     expect(roster.authenticate(caller.deviceToken)).toBeUndefined()
+    vi.advanceTimersByTime(CLOSE_AFTER_RESPONSE_MS)
+    expect(callerT.closed?.code).toBe(CLOSE_DEVICE_REVOKED)
 
     // Unknown device is idempotent and non-leaky.
     await hubHarness.connection.handleText(requestFrame(99, 'devices.revoke', { deviceId: 'dev_nope' }))

@@ -929,7 +929,8 @@ test('total downloads badge sums the npm, npmmirror, and GitHub release channels
     const target = String(url)
     if (target.includes('api.npmjs.org/downloads/range/')) {
       calls.npm += 1
-      assert.match(target, /downloads\/range\/2026-01-01:/)
+      const range = target.split('/downloads/range/')[1]?.split('/')[0]
+      assert.ok(windows.some(([start, end]) => range === start + ':' + end), 'requested window must come from rangeWindows: ' + range)
       return new Response(JSON.stringify({ downloads: [{ downloads: 100, day: '2026-01-02' }] }), { status: 200 })
     }
     if (target.includes('registry.npmmirror.com/downloads/range/')) {

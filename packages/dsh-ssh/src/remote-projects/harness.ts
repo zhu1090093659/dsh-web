@@ -67,7 +67,7 @@ interface HarnessNativeFaceLike {
 }
 
 export interface RemoteHarnessBridgeDeps {
-  ctx?: { get?: (name: string, strict?: boolean) => unknown }
+  ctx?: { get?: (name: string) => unknown }
   aliasKnown: (alias: string) => boolean
 }
 
@@ -239,7 +239,7 @@ export function createRemoteHarnessBridge(deps: RemoteHarnessBridgeDeps) {
   const readFace = (): HarnessNativeFaceLike | undefined => {
     let raw: unknown
     try {
-      raw = deps.ctx?.get?.(AGENTS_HARNESS_NATIVE_SERVICE, true)
+      raw = deps.ctx?.get?.(AGENTS_HARNESS_NATIVE_SERVICE)
     } catch {
       return undefined
     }

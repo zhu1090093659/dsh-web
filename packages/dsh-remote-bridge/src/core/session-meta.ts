@@ -110,6 +110,10 @@ export class SessionMeta {
     return cached.title
   }
 
+  forget(id: string): void {
+    this.#titles.delete(id)
+  }
+
   // Omit archived when the registry is unavailable instead of reporting false.
   archiveSet(): ReadonlySet<string> | undefined {
     try {

@@ -31,7 +31,7 @@ describe('native workspaceRegistry.deleteSession path (DSH >=0.4.1-alpha.2)', ()
       async deleteSession(id: string, opts?: { precondition?: () => Promise<boolean> | boolean }) {
         const ok = opts?.precondition ? await opts.precondition() : true
         calls.push({ id, preconditionOk: ok })
-        if (!ok) throw new Error('precondition rejected')
+        if (!ok) return []
         return [id]
       },
     })
@@ -49,6 +49,62 @@ describe('native workspaceRegistry.deleteSession path (DSH >=0.4.1-alpha.2)', ()
     expect(calls).toEqual([{ id: 'session-sql', preconditionOk: true }])
     expect(response.results).toEqual([{ id: 'session-sql', status: 'ok' }])
     expect(service.ledgerSnapshot().entries['session-sql']).toBeUndefined()
+  })
+
+  it('operator sees a declined native precondition keep the session and its archive ledger entry', async () => {
+    // Given a host whose deleteSession resolves an empty list when the precondition declines
+    const host = createFakeHost({
+      feedItems: [{ sessionId: 'session-raced', updatedAt: 10 }],
+      archivedSessionIds: ['session-raced'],
+      persistedIds: ['session-raced'],
+    })
+    await seedLedger(host.home, { 'session-raced': { archivedAt: 321, source: 'manual' } })
+    Object.assign(host.registry, {
+      canDeleteSessions: true,
+      async deleteSession() {
+        return []
+      },
+    })
+    const service = new ArchiveService(fakeContext(host) as never, { dshHome: host.home })
+    service.applyConfig({ enabled: true })
+    await service.start()
+
+    // When deleting the session
+    const response = await service.deleteSessions(['session-raced'])
+
+    // Then it is reported as not deleted and the ledger entry survives
+    expect(response.results).toEqual([
+      expect.objectContaining({ id: 'session-raced', status: 'skipped', reason: 'current' }),
+    ])
+    expect(service.ledgerSnapshot().entries['session-raced']).toEqual({ archivedAt: 321, source: 'manual' })
+  })
+
+  it('operator sees a subagent root with a surviving creator mapped to family-protected', async () => {
+    // Given a host whose registry refuses a lone subagent root
+    const host = createFakeHost({
+      feedItems: [{ sessionId: 'session-child', updatedAt: 10 }],
+      archivedSessionIds: ['session-child'],
+      persistedIds: ['session-child'],
+    })
+    await seedLedger(host.home, { 'session-child': { archivedAt: 1, source: 'manual' } })
+    Object.assign(host.registry, {
+      canDeleteSessions: true,
+      async deleteSession() {
+        throw Object.assign(new Error('creator still exists'), { name: 'WorkspaceSessionDeleteOriginError' })
+      },
+    })
+    const service = new ArchiveService(fakeContext(host) as never, { dshHome: host.home })
+    service.applyConfig({ enabled: true })
+    await service.start()
+
+    // When deleting
+    const response = await service.deleteSessions(['session-child'])
+
+    // Then the refusal is reported as family-protected and the ledger survives
+    expect(response.results).toEqual([
+      expect.objectContaining({ id: 'session-child', status: 'failed', reason: 'family-protected' }),
+    ])
+    expect(service.ledgerSnapshot().entries['session-child']).toEqual({ archivedAt: 1, source: 'manual' })
   })
 
   it('operator gets missing-seam refusal when canDeleteSessions is false without touching files', async () => {

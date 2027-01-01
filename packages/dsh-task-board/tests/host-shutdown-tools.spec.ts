@@ -49,7 +49,7 @@ function emptyRosterGateway(): TypertGateway {
   } as unknown as TypertGateway
 }
 
-function inactiveContextError(code = 'INACTIVE_EFFECT'): Error {
+function inactiveContextError(code = 'NOT_LIVE'): Error {
   return Object.assign(new Error('cannot create effect on inactive context'), { code })
 }
 

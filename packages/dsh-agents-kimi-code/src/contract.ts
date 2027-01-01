@@ -86,7 +86,7 @@ export interface AgentsHarnessServiceFace {
 }
 
 export interface AgentsHarnessScope {
-  get(name: string, required?: boolean): unknown
+  get(name: string): unknown
   effect?(callback: () => (() => void) | void, label?: string): (() => void) | void
 }
 

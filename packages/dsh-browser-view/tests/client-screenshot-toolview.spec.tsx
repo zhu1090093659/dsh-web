@@ -65,7 +65,7 @@ describe('browser_screenshot toolview', () => {
     expect(parsed.title).toBe('Example Home')
   })
 
-  it('user sees inline: true when collapsed on 0.4.1-alpha.2+ and compact dims on 0.4.0-rc.2', () => {
+  it('user sees inline preview when collapsed on inline-capable hosts and compact dims without it', () => {
     // Given a settled screenshot block and factory renderer
     const loadImage = vi.fn(async () => 'blob:shot-1')
     const renderFactorySlot = vi.fn(() => createElement('span', { 'data-testid': 'gallery' }, 'img'))
@@ -77,7 +77,7 @@ describe('browser_screenshot toolview', () => {
       ],
     }
 
-    // When rendered collapsed on 0.4.1-alpha.2+
+    // When rendered collapsed on an inline-capable host
     renderView({ t, phase: 'result', block, loadImage, renderFactorySlot, supportsInlineImages: true })
     // Then headerAccessory uses inline: true
     expect(renderFactorySlot).toHaveBeenCalledWith('conversation.images.content', {
@@ -87,7 +87,7 @@ describe('browser_screenshot toolview', () => {
       inline: true,
     })
 
-    // When rendered collapsed on 0.4.0-rc.2
+    // When rendered collapsed on a host without inline preview support
     renderFactorySlot.mockClear()
     act(() => { mountedRoot?.unmount() })
     const legacyEl = renderView({ t, phase: 'result', block, loadImage, renderFactorySlot, supportsInlineImages: false })

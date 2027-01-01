@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createHostRunGateway, loadOfferedPresets, resolvePinnedPreset } from '../src/host/run-gateway.ts'
 import { applyAgentPreset } from '../src/index.ts'
 
-describe('dsh-agents 0.4.1-alpha.1 unavailable preset resolution and applyAgentPreset', () => {
+describe('dsh-agents 0.4.1-alpha.2 unavailable preset resolution and applyAgentPreset', () => {
   it('operator resolves pinned unavailable presets while picker omits them and rejects broken ones', async () => {
     // Given a host gateway returning ptc in presets and standard/broken in unavailable
     const gateway = createHostRunGateway({
@@ -31,23 +31,21 @@ describe('dsh-agents 0.4.1-alpha.1 unavailable preset resolution and applyAgentP
     await expect(resolvePinnedPreset(gateway, 'broken-legacy')).rejects.toThrow(/missing plugin/)
   })
 
-  it('operator switches presets with select, absorbs agent-preset/locked, and falls back to recompose on rc.2', async () => {
-    // Given a 0.4.1-alpha.1 host exposing presets.select
+  it('operator switches presets with select and absorbs agent-preset/locked', async () => {
+    // Given a host exposing presets.select
     const agent = { ctx: { tag: 'agent-ctx' } }
     const select = vi.fn(async () => 'ptc')
-    const recompose = vi.fn(async () => 'ptc')
     const ctxSelect = {
       get: (name: string) => name === 'agents'
         ? { get: () => agent }
         : name === 'agentPresets'
-          ? { select, recompose }
+          ? { select }
           : undefined,
     }
     // When applying a preset
     await applyAgentPreset(ctxSelect as never, 's1', 'ptc')
-    // Then select is called instead of recompose
+    // Then select is called with the agent and preset id
     expect(select).toHaveBeenCalledWith(agent, 'ptc')
-    expect(recompose).not.toHaveBeenCalled()
 
     // Given presets.select rejects with agent-preset/locked
     const warnLog = vi.fn()
@@ -66,19 +64,5 @@ describe('dsh-agents 0.4.1-alpha.1 unavailable preset resolution and applyAgentP
     await expect(applyAgentPreset(ctxLocked as never, 's1', 'ptc')).resolves.toBeUndefined()
     // Then a locked warning is recorded instead of rejecting
     expect(warnLog.mock.calls[0]?.[0]).toContain('locked')
-
-    // Given an older host exposing only presets.recompose
-    const legacyRecompose = vi.fn(async () => 'standard')
-    const ctxLegacy = {
-      get: (name: string) => name === 'agents'
-        ? { get: () => agent }
-        : name === 'agentPresets'
-          ? { recompose: legacyRecompose }
-          : undefined,
-    }
-    // When applying a preset
-    await applyAgentPreset(ctxLegacy as never, 's1', 'standard')
-    // Then it falls back to recompose(agent.ctx, presetId)
-    expect(legacyRecompose).toHaveBeenCalledWith(agent.ctx, 'standard')
   })
 })

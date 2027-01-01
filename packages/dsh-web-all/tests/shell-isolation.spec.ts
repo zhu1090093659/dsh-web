@@ -162,7 +162,7 @@ describe('dsh-web-all fault-isolation shell (real boot)', () => {
           effects.push(fn())
         },
         on: vi.fn(),
-        plugin: vi.fn(() => ({ dispose: async () => {} })),
+        use: vi.fn(() => ({ dispose: async () => {} })),
       })
 
       for (let i = 0; i < 17; i++) {
@@ -194,7 +194,7 @@ describe('dsh-web-all fault-isolation shell (real boot)', () => {
     }
   })
 
-  it('operator prefers ctx.use over ctx.plugin and ignores NOT_LIVE unload races during dynamic mount', async () => {
+  it('operator mounts through ctx.use without ctx.plugin and ignores NOT_LIVE unload races during dynamic mount', async () => {
     // Given a context exposing Cordis 4.3.1 ctx.use and an already-inactive fiber
     const used: unknown[] = []
     const fallbackUsed: unknown[] = []

@@ -11,9 +11,9 @@ export interface HostConnectionService {
 
 function resolveConnection(ctx: Context): HostConnectionService | undefined {
   try {
-    const lookup = (ctx as { get?: (name: string, strict?: boolean) => unknown }).get
+    const lookup = (ctx as { get?: (name: string) => unknown }).get
     const candidate: unknown = typeof lookup === 'function'
-      ? (lookup.call(ctx, 'connection', false) ?? lookup.call(ctx, 'connection'))
+      ? lookup.call(ctx, 'connection')
       : (ctx as { connection?: unknown }).connection
     if (candidate === undefined || candidate === null || typeof candidate !== 'object') return undefined
     const service = candidate as HostConnectionService

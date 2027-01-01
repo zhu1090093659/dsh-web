@@ -1,5 +1,5 @@
 // Loader ids are global and later-wins: keep this row id unique and its name equal to the package name.
-// Official row-id union: dsh-base + dsh-web-app cordis.patch.yml at DSH 0.4.1-alpha.1 (233 rows).
+// Official row-id union: dsh-base + dsh-web-app cordis.patch.yml at DSH 0.4.1-alpha.2 (233 rows).
 import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'

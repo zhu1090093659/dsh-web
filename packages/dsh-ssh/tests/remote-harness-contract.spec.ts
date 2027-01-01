@@ -76,7 +76,7 @@ describe('dsh-ssh bridge over real dsh-agents agentsHarnessNative face and real 
     cleanups.push(async () => { await root.fiber.dispose() })
     let unprovide = root.provide('agentsHarnessNative', face)
     const bridge = createRemoteHarnessBridge({
-      ctx: { get: (name: string, strict?: boolean) => root.get(name, strict) },
+      ctx: { get: (name: string) => root.get(name) },
       aliasKnown: alias => alias === 'mac',
     })
 
@@ -98,7 +98,7 @@ describe('dsh-ssh bridge over real dsh-agents agentsHarnessNative face and real 
     })
 
     // Then catalog/options/launch all agree on runtime keys and secrets never cross into HTTP projections
-    expect(root.get('agentsHarnessNative', true)).toBe(face)
+    expect(root.get('agentsHarnessNative')).toBe(face)
     expect(catalog.status).toBe(200)
     const catBody = catalog.body as { available: boolean; adapters: Array<{ id: string }>; profiles: Array<Record<string, unknown>> }
     expect(catBody.available).toBe(true)
@@ -126,7 +126,7 @@ describe('dsh-ssh bridge over real dsh-agents agentsHarnessNative face and real 
     const afterRemountCatalog = bridge.catalog()
 
     // Then unavailable bridge degrades to empty catalog and 503, and remount recovers without registration conflict
-    expect(root.get('agentsHarnessNative', true)).toBe(rebuilt.face)
+    expect(root.get('agentsHarnessNative')).toBe(rebuilt.face)
     expect(afterUnloadCatalog.body).toEqual({ available: false, adapters: [], profiles: [] })
     expect(afterUnloadLaunch.status).toBe(503)
     expect(afterRemountCatalog.status).toBe(200)

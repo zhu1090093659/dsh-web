@@ -179,6 +179,12 @@ export class BridgeHub {
     this.#scheduleHintTimer = timer
   }
 
+  /** Clear per-session caches on every connection when the host reports a deleted Session. */
+  forgetSession(sessionId: string): void {
+    this.#options.sessionMeta.forget(sessionId)
+    for (const connection of this.#connections) connection.forgetSession(sessionId)
+  }
+
   /** Immediately close every other live socket of a revoked device; close the caller's own after its answer flushes. */
   closeDevice(deviceId: string, self?: BridgeConnection): number {
     let closed = 0

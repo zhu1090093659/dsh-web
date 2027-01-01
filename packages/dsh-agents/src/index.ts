@@ -36,24 +36,20 @@ export async function applyAgentPreset(ctx: Context, sessionId: string, presetId
   const agents = readService<{ get?(id: string): { ctx?: unknown } | undefined }>(ctx, 'agents', true)
   const presets = readService<{
     select?(agent: unknown, id: string): Promise<unknown>
-    recompose?(agentCtx: unknown, id: string): Promise<unknown>
   }>(ctx, 'agentPresets', true)
   const agent = agents?.get?.(sessionId)
   if (agent === undefined) return
-  if (typeof presets?.select === 'function') {
-    try {
-      await presets.select(agent, presetId)
-    } catch (error) {
-      const code = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined
-      if (code === 'agent-preset/locked') {
-        warn(ctx, `[dsh-agents] session ${sessionId} preset is locked; skipped switching to ${presetId}`, error)
-        return
-      }
-      throw error
+  if (typeof presets?.select !== 'function') return
+  try {
+    await presets.select(agent, presetId)
+  } catch (error) {
+    const code = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined
+    if (code === 'agent-preset/locked') {
+      warn(ctx, `[dsh-agents] session ${sessionId} preset is locked; skipped switching to ${presetId}`, error)
+      return
     }
-    return
+    throw error
   }
-  if (agent.ctx !== undefined && typeof presets?.recompose === 'function') await presets.recompose(agent.ctx, presetId)
 }
 
 /** Optional Host faces degrade their feature instead of blocking the row. */

@@ -13,7 +13,7 @@ interface TestHost {
   readonly ctx: AgentsHarnessContext
   readonly registered: HarnessAdapter[]
   readonly injectedNames: string[][]
-  readonly getCalls: Array<{ name: string; required: unknown }>
+  readonly getCalls: Array<{ name: string }>
   readonly effectLabels: string[]
   isDisposed(): boolean
   disposeEffect(): void
@@ -22,7 +22,7 @@ interface TestHost {
 function createTestHost(available: boolean, preloaded: HarnessAdapter[] = []): TestHost {
   const registered: HarnessAdapter[] = [...preloaded]
   const injectedNames: string[][] = []
-  const getCalls: Array<{ name: string; required: unknown }> = []
+  const getCalls: Array<{ name: string }> = []
   const effectLabels: string[] = []
   let disposed = false
   let effectDisposer: (() => void) | undefined
@@ -43,8 +43,8 @@ function createTestHost(available: boolean, preloaded: HarnessAdapter[] = []): T
       if (typeof cleanup === 'function') effectDisposer = cleanup
       return cleanup
     },
-    get(target, required) {
-      getCalls.push({ name: target, required })
+    get(target) {
+      getCalls.push({ name: target })
       return target === AGENTS_HARNESS_SERVICE && available ? service : undefined
     },
   }
@@ -74,11 +74,11 @@ describe('Antigravity adapter registration', () => {
     const host = createTestHost(true)
     // When apply runs,
     apply(host.ctx)
-    // Then the adapter is registered with one strict lookup and one labeled effect.
+    // Then the adapter is registered with one service lookup and one labeled effect.
     expect(name).toBe('dsh-agents-antigravity')
     expect(PACKAGE_NAME).toBe('@linxin666/dsh-agents-antigravity')
     expect(host.injectedNames).toEqual([['agentsHarness']])
-    expect(host.getCalls).toEqual([{ name: 'agentsHarness', required: true }])
+    expect(host.getCalls).toEqual([{ name: 'agentsHarness' }])
     expect(host.registered).toEqual([adapter])
     expect(host.registered[0]).toBe(adapter)
     expect(host.effectLabels).toEqual(['dsh-agents-antigravity: adapter registration'])
@@ -113,7 +113,7 @@ describe('Antigravity adapter registration', () => {
     apply(host.ctx)
     // Then nothing is registered, the lookup is still recorded, and disposal is safe.
     expect(host.registered).toEqual([])
-    expect(host.getCalls).toEqual([{ name: 'agentsHarness', required: true }])
+    expect(host.getCalls).toEqual([{ name: 'agentsHarness' }])
     expect(() => { host.disposeEffect() }).not.toThrow()
     expect(host.isDisposed()).toBe(false)
   })

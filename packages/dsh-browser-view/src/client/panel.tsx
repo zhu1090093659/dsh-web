@@ -287,7 +287,11 @@ export function BrowserViewPanel({ t, sessionId, liveTitle, closeGuard, sidebarR
               className={css.closeConfirmDanger}
               onClick={() => {
                 closeGuard?.confirmClose(sessionId, tabId)
-                sidebarRight?.closeIn?.(sessionId, tabId)
+                try {
+                  sidebarRight?.closeIn?.(sessionId, tabId)
+                } finally {
+                  closeGuard?.clearBypass(sessionId, tabId)
+                }
               }}
             >
               {t('panel.closeConfirm.confirm')}

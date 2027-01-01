@@ -628,22 +628,35 @@ export class ArchiveService {
       })
       const targets = roots.length > 0 ? roots : [family[0]!]
       const precondition = (): boolean => {
-        // Never check this.busy here: deleteSessions already marked this batch busy before calling executeDelete.
-        const live = this.liveSessionIds()
-        for (const member of family) {
-          const canon = canonicalSessionId(member)
-          if (live.has(canon) || (canonicalCurrent !== undefined && canon === canonicalCurrent)) return false
-        }
-        return true
+        // Upstream has already stopped this deletion set and holds its write
+        // reservations before calling the precondition, so re-reading
+        // ctx.sessions.list() here would reject sessions whose release is still
+        // settling. Keep only the current-session guard; planDelete already
+        // filters attached, running, busy, and current sessions before this.
+        if (canonicalCurrent === undefined) return true
+        return family.every((member) => canonicalSessionId(member) !== canonicalCurrent)
       }
       for (const rootId of targets) {
         try {
           const removed = await native.deleteSession(built.nativeIds[rootId] ?? rootId, { precondition })
           const removedSet = new Set(removed.map((id) => canonicalSessionId(id)))
+          if (removedSet.size === 0) {
+            for (const member of family) {
+              if (!results.has(member)) {
+                results.set(member, {
+                  id: member,
+                  status: 'skipped',
+                  reason: 'current',
+                  detail: 'workspace registry declined session deletion precondition',
+                })
+              }
+            }
+            continue
+          }
           for (const member of family) {
             const canon = canonicalSessionId(member)
             const nativeId = built.nativeIds[member]
-            if (removedSet.size === 0 || removedSet.has(canon) || (nativeId !== undefined && removedSet.has(canonicalSessionId(nativeId)))) {
+            if (removedSet.has(canon) || (nativeId !== undefined && removedSet.has(canonicalSessionId(nativeId)))) {
               deleted.add(member)
               results.set(member, { id: member, status: 'ok' })
             }
@@ -651,6 +664,14 @@ export class ArchiveService {
         } catch (error) {
           const name = error !== null && typeof error === 'object' ? String((error as { name?: unknown }).name ?? '') : ''
           const code = persistenceErrorCode(error)
+          if (name === 'WorkspaceSessionDeleteOriginError') {
+            for (const member of family) {
+              if (!results.has(member)) {
+                results.set(member, { id: member, status: 'failed', reason: 'family-protected', detail: detailOf(error) })
+              }
+            }
+            continue
+          }
           if (name === 'WorkspaceUnknownSessionError' || code === 'SESSION_NOT_FOUND') {
             for (const member of family) {
               if (rowById.get(member)?.issues.includes('no-data') === true) {

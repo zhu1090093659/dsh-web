@@ -144,7 +144,7 @@ interface ScopedToolsLike {
 
 interface AgentLike {
   readonly ctx?: {
-    get?(name: string, strict?: boolean): unknown
+    get?(name: string): unknown
     readonly tools?: ScopedToolsLike
   }
   readonly session?: {
@@ -225,7 +225,7 @@ export function installSkillGate(ctx: Context, options: SkillGateRuntimeOptions)
 
   const toolsService = (): ScopedToolsLike | undefined => {
     try {
-      const viaGet = host.get?.('tools', false)
+      const viaGet = host.get?.('tools')
       if (viaGet !== undefined && viaGet !== null) return viaGet as ScopedToolsLike
     } catch {
     }
@@ -322,7 +322,7 @@ export function installSkillGate(ctx: Context, options: SkillGateRuntimeOptions)
 
   const liveAgents = (): unknown[] => {
     try {
-      const registryAgents = host.get?.('agents', false) as { list?(): unknown[] } | undefined
+      const registryAgents = host.get?.('agents') as { list?(): unknown[] } | undefined
       const listed = registryAgents?.list?.()
       return Array.isArray(listed) ? listed : []
     } catch {

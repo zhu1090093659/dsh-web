@@ -94,7 +94,7 @@ export function isInactiveEffectError(error: unknown): boolean {
   if (error === null || typeof error !== 'object') return false
   const code = (error as { readonly code?: unknown }).code
   if (isFiberError(error)) return code === 'NOT_LIVE' || code === 'DISPOSED'
-  return code === 'INACTIVE_EFFECT' || code === 'NOT_LIVE' || code === 'DISPOSED'
+  return code === 'NOT_LIVE' || code === 'DISPOSED'
 }
 
 export function runAsFiberTask<T>(ctx: unknown, callback: () => Promise<T>): Promise<T> {

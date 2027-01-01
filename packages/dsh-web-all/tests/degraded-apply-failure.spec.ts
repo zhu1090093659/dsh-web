@@ -106,9 +106,19 @@ describe('a family row that fails asynchronously during apply is recorded as deg
       dispose: async () => undefined,
     })
 
-    // Simulate ctx.use returning a 4.3.1 fiber directly
-    const originalUse = (root as unknown as { use?: unknown }).use
-    ;(root as unknown as { use: unknown }).use = () => mountedFiber
+    // Simulate ctx.use returning a 4.3.1 fiber directly for the nested row.
+    const originalUse = (root as unknown as { use: (plugin: unknown, ...args: unknown[]) => unknown }).use
+    const originalUseBound = originalUse.bind(root)
+    const interceptNested = (nested: unknown): void => {
+      ;(root as unknown as { use: unknown }).use = (plugin: unknown, ...args: unknown[]) => {
+        const isFixtureRow = plugin !== null && typeof plugin === 'object'
+          && Array.isArray((plugin as { inject?: unknown }).inject)
+          && (plugin as { inject: unknown[] }).inject.includes('lateSvc')
+        if (!isFixtureRow) return originalUseBound(plugin, ...args)
+        return typeof nested === 'function' ? (nested as () => unknown)() : nested
+      }
+    }
+    interceptNested(mountedFiber)
     try {
       // When the plugin mounts PENDING
       await root.plugin(apply as never, { plugin: DEFERRED_THROWING_ROW } as never)
@@ -131,13 +141,13 @@ describe('a family row that fails asynchronously during apply is recorded as deg
       const brand = Symbol.for('FiberError')
       for (const code of ['NOT_LIVE', 'DISPOSED', 'PENDING']) {
         const fiberError = Object.assign(new Error(code), { code, [brand]: true })
-        ;(root as unknown as { use: unknown }).use = () => { throw fiberError }
+        interceptNested(() => { throw fiberError })
         await root.plugin(apply as never, { plugin: DEFERRED_THROWING_ROW } as never)
       }
       expect(listDegraded()).toEqual([])
 
       // When a plain business error rejects with a code, the ledger still records it
-      ;(root as unknown as { use: unknown }).use = () => { throw Object.assign(new Error('real failure'), { code: 'EBUSY' }) }
+      interceptNested(() => { throw Object.assign(new Error('real failure'), { code: 'EBUSY' }) })
       await root.plugin(apply as never, { plugin: DEFERRED_THROWING_ROW } as never)
       expect(listDegraded()).toEqual([
         expect.objectContaining({ plugin: DEFERRED_THROWING_ROW, stage: 'start', reason: 'real failure' }),

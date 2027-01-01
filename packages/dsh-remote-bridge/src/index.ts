@@ -1824,6 +1824,9 @@ function applyImpl(ctx: Context, config?: unknown): void {
 
 
   ctx.on('session/event', (session, event) => { usage.record(session.id, event) })
+  ;(ctx as unknown as { on: (name: string, listener: (sessionId: unknown) => void) => unknown }).on('api-session/removed', (sessionId) => {
+    if (typeof sessionId === 'string' && sessionId !== '') hub.forgetSession(sessionId)
+  })
   ctx.on('approval/request', (request, next) => hub.approve(request, next))
   ;(ctx as unknown as { on: (name: string, listener: () => void) => void }).on('schedule/changed', () => { hub.noteScheduleChanged() })
 

@@ -277,4 +277,21 @@ describe('session.delete.v1 session.delete', () => {
     expect(answerOf(older, 35).e?.code).toBe('session-delete-unavailable')
     expect(older.gateway.invocations).toEqual([])
   })
+
+  it('operator gets an internal refusal for malformed deletedSessionIds and an empty list stays empty', async () => {
+    // Given a paired connection whose host returns a malformed deletion result
+    const harness = await adminConnection(['session.delete.v1'])
+    harness.gateway.handler = async () => ({ deletedSessionIds: 'not-a-list' })
+    // When deleting
+    await harness.connection.handleText(requestFrame(40, 'session.delete', { sessionId: 'session-root' }))
+    // Then malformed results are refused instead of claiming deletion
+    expect(answerOf(harness, 40).ok).toBe(false)
+    expect(answerOf(harness, 40).e?.code).toBe('internal')
+
+    // When the host confirms no deleted ids
+    harness.gateway.handler = async () => ({ deletedSessionIds: [] })
+    await harness.connection.handleText(requestFrame(41, 'session.delete', { sessionId: 'session-root' }))
+    // Then the empty list is preserved instead of substituting the requested id
+    expect(answerOf(harness, 41).r).toEqual({ deletedSessionIds: [] })
+  })
 })

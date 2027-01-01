@@ -38,7 +38,7 @@ export function safeTabOccurrence(
   }
 }
 
-/** True only on DSH >=0.4.1-alpha.2 where registerCloseHandler honors returning false. */
+/** True when the host sidebarRight tab occurrence supports retain and markDirty. */
 export function supportsOccurrenceLifecycle(
   sidebar: SidebarRightLifecycleFace | undefined,
   sessionId: string | undefined,
@@ -55,6 +55,7 @@ export interface BrowserViewCloseGuard {
   shouldInterceptClose(sessionId: string, tabId: string): boolean
   dismiss(sessionId: string, tabId: string): void
   confirmClose(sessionId: string, tabId: string): void
+  clearBypass(sessionId: string, tabId: string): void
   clear(sessionId: string, tabId: string): void
   clearAll(): void
 }
@@ -119,6 +120,11 @@ export function createBrowserViewCloseGuard(): BrowserViewCloseGuard {
       entry.asking = false
       entry.bypass = true
       emit()
+    },
+    clearBypass(sessionId, tabId) {
+      const entry = entries.get(keyOf(sessionId, tabId))
+      if (entry === undefined || !entry.bypass) return
+      entry.bypass = false
     },
     clear(sessionId, tabId) {
       if (entries.delete(keyOf(sessionId, tabId))) emit()

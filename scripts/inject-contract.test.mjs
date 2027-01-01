@@ -8,7 +8,7 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 
 /**
  * Pinned union of dsh.client.inject module ids across every workspace
- * package. Re-verified against the DSH 0.4.1-alpha.1 client roster (fifteen names:
+ * package. Re-verified against the DSH 0.4.1-alpha.2 client roster (fifteen names:
  * in 0.2.3-alpha.3 `dsh-client-ui-slots` became an `immediately: true` dynamic plugin
  * row alongside `ui-primitives` and `ui-dockkit`, while `dsh-client-store` remains
  * a static module; in 0.4.0-alpha.2 `dsh-client-input-trigger` split out of
@@ -78,7 +78,7 @@ function collectInjects() {
   return [...names].sort()
 }
 
-test('every dsh.client.inject name is an approved DSH 0.4.0-rc.2 / 0.4.1-alpha.1 client module', () => {
+test('every dsh.client.inject name is an approved DSH 0.4.1-alpha.2 client module', () => {
   for (const name of collectInjects()) {
     assert.ok(
       APPROVED_INJECT_MODULES.includes(name),

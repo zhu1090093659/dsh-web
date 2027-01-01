@@ -57,11 +57,6 @@ describe('shared fiber lifecycle helpers', () => {
     }
     const aborted = new AbortController()
     aborted.abort()
-    const inactiveCtx = {
-      fiber: {
-        task: () => Promise.reject(Object.assign(new Error('inactive'), { code: 'INACTIVE_EFFECT' })),
-      },
-    }
     const notLiveCtx = {
       fiber: {
         task: () => Promise.reject(Object.assign(new Error('not live'), { code: 'NOT_LIVE' })),
@@ -79,14 +74,13 @@ describe('shared fiber lifecycle helpers', () => {
     const tracked = await runAsFiberTask(liveCtx, async () => 'done')
     const plain = await runAsFiberTask({}, async () => 'fallback')
     const skippedAborted = await tryRunAsFiberTask({ fiber: { signal: aborted.signal, task: liveCtx.fiber.task } }, async () => 'nope')
-    const skippedInactive = await tryRunAsFiberTask(inactiveCtx, async () => 'nope')
     const skippedNotLive = await tryRunAsFiberTask(notLiveCtx, async () => 'nope')
     const skippedDisposedErr = await tryRunAsFiberTask(disposedErrCtx, async () => 'nope')
     const skippedNotLiveFlag = await tryRunAsFiberTask(notLiveFlagCtx, async () => 'nope')
     const skippedDisposedFlag = await tryRunAsFiberTask(disposedFlagCtx, async () => 'nope')
 
     // Then abort propagates, live work is tracked, and inactive fibers return undefined
-    expect([combined?.aborted, tracked, plain, calls, skippedAborted, skippedInactive, skippedNotLive, skippedDisposedErr, skippedNotLiveFlag, skippedDisposedFlag]).toEqual([true, 'done', 'fallback', 1, undefined, undefined, undefined, undefined, undefined, undefined])
+    expect([combined?.aborted, tracked, plain, calls, skippedAborted, skippedNotLive, skippedDisposedErr, skippedNotLiveFlag, skippedDisposedFlag]).toEqual([true, 'done', 'fallback', 1, undefined, undefined, undefined, undefined, undefined])
     await expect(tryRunAsFiberTask(liveCtx, async () => { throw new Error('real fault') })).rejects.toThrow('real fault')
   })
 })

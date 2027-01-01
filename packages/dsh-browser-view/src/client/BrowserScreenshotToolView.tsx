@@ -38,7 +38,7 @@ export type BrowserScreenshotToolViewProps = PropsLocale<'browser-view'> & {
 
 const IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
 
-/** DSH >=0.4.1-alpha.2 exports `webImagePreviews` alongside `inline: true` layout support. */
+/** Host ui-primitives >=0.4.1-alpha.2 exports `webImagePreviews` alongside `inline: true` layout support. */
 export function detectInlineImageSupport(): boolean {
   return typeof (uiPrimitives as Record<string, unknown>).webImagePreviews === 'function'
 }

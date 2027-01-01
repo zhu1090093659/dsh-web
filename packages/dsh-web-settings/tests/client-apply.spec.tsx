@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
 
 vi.mock('../src/client/compat-settings-scope.ts', () => ({
   WebUiSettingsBinder: function WebUiSettingsBinder(_ctx: unknown): void {},
@@ -21,7 +22,7 @@ describe('web-ui-settings client registration', () => {
         bind: () => (key: string) => key,
       },
       get: () => undefined,
-      reflect: { provide: () => {} },
+      [Context.services]: { provide: () => {} },
       slots: {
         inject: (name: string, fn: () => unknown) => {
           injected.push(name)

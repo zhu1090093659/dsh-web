@@ -99,11 +99,12 @@ describe('browser-view right-pane lifecycle guard', () => {
     const buttonsAgain = [...el.querySelectorAll('[role="alertdialog"] button')] as HTMLButtonElement[]
     act(() => { buttonsAgain[1]?.click() })
     expect(closes).toEqual([{ sessionId: 's-1', tabId: 'tab-1' }])
-    expect(closeGuard.shouldInterceptClose('s-1', 'tab-1')).toBe(false)
+    // When that closeIn did not run the registered close handler, the bypass is not left armed
+    expect(closeGuard.shouldInterceptClose('s-1', 'tab-1')).toBe(true)
   })
 
-  it('operator on older hosts lacking occurrence retain/markDirty sees silent degradation', () => {
-    // Given a DSH 0.4.0-rc.2 sidebarRight double without retain/markDirty
+  it('operator on a sidebarRight without occurrence retain/markDirty sees silent degradation', () => {
+    // Given a sidebarRight double without retain/markDirty
     const legacySidebar: SidebarRightLifecycleFace = {
       mounted: { getSnapshot: () => 's-1' },
       tabDomain: { occurrence: () => ({}) },
@@ -113,5 +114,24 @@ describe('browser-view right-pane lifecycle guard', () => {
     // Then both legacy and absent sidebar surfaces report unsupported
     expect(supported).toBe(false)
     expect(supportsOccurrenceLifecycle(undefined, 's-1', 'tab-1')).toBe(false)
+  })
+
+  it('operator confirming close lets exactly one close handler pass and re-arms when closeIn does not run it', () => {
+    // Given an active guarded tab
+    const guard = createBrowserViewCloseGuard()
+    guard.setActive('s-1', 'tab-1', true)
+    expect(guard.shouldInterceptClose('s-1', 'tab-1')).toBe(true)
+
+    // When the user confirms and closeIn invokes the handler synchronously
+    guard.confirmClose('s-1', 'tab-1')
+    expect(guard.shouldInterceptClose('s-1', 'tab-1')).toBe(false)
+    // Then the bypass is consumed and the next close is intercepted again
+    expect(guard.shouldInterceptClose('s-1', 'tab-1')).toBe(true)
+
+    // When closeIn returns without invoking the handler
+    guard.confirmClose('s-1', 'tab-1')
+    guard.clearBypass('s-1', 'tab-1')
+    // Then the bypass is not left armed for a later close
+    expect(guard.shouldInterceptClose('s-1', 'tab-1')).toBe(true)
   })
 })

@@ -42,7 +42,7 @@ describe('dsh-win-bash sandbox/mode fence', () => {
     expect(registry.stateOf(owner)).toBe('none')
   })
 
-  it('operator sees sandbox/mode downgrade refused while busy and idle shells disposed on both host generations', async () => {
+  it('operator sees sandbox/mode downgrade refused while busy and idle shells disposed via session/before-append', async () => {
     // Given a registered win_bash plugin with a fake agent and session
     const ctx = new Context()
     const disposedReasons: string[] = []
@@ -87,15 +87,15 @@ describe('dsh-win-bash sandbox/mode fence', () => {
         bail: (name: string, session: unknown, event: unknown) => Error | undefined
       }).bail('session/before-append', { id: 's-1' }, { type: 'sandbox/mode', data: { mode: 'workspace-write' } })
 
-      // Then the switch proceeds and the idle shell is disposed
+      // Then the switch proceeds and nothing is disposed before the append commits
       expect(idleResult).toBeUndefined()
-      expect(disposedReasons).toHaveLength(1)
+      expect(disposedReasons).toEqual([])
 
-      // When running on DSH 0.4.0-rc.2 without session/before-append (post-commit internal/dispatch)
-      mode = 'idle';
-      (ctx as unknown as { emit(name: string, ...args: unknown[]): void }).emit('internal/dispatch', 'emit', 'session/event', [{ id: 's-1' }, { type: 'sandbox/mode', data: { mode: 'read-only' } }])
-      await Promise.resolve()
-      expect(disposedReasons).toHaveLength(2)
+      // When the sandbox/mode event commits
+      ;(ctx as unknown as { emit(name: string, ...args: unknown[]): void }).emit('session/event', { id: 's-1' }, { type: 'sandbox/mode', data: { mode: 'workspace-write' } })
+
+      // Then the idle shell is disposed
+      expect(disposedReasons).toHaveLength(1)
     } finally {
       ShellRegistry.prototype.stateOf = origStateOf
       ShellRegistry.prototype.dispose = origDispose

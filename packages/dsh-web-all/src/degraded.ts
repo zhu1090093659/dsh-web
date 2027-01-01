@@ -19,6 +19,8 @@ export function failureReason(error: unknown, maxLength: number = DEGRADED_REASO
 
 export function recordDegraded(plugin: string, stage: DegradedRecord['stage'], error: unknown): void {
   const message = error instanceof Error ? error.stack ?? error.message : String(error)
+  const existing = shellState().degraded.get(plugin)
+  if (existing !== undefined && existing.stage === stage && existing.message === message) return
   console.error(`[dsh-web-all] plugin degraded (${stage}): ${plugin}\n${message}`)
   shellState().degraded.set(plugin, { plugin, stage, message, reason: failureReason(error), at: new Date().toISOString() })
 }

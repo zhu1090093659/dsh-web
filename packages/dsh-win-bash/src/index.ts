@@ -131,34 +131,24 @@ export function registerWinBash(ctx: Context, config: WinBashConfig, runtime: Ru
     return typeof data?.mode === 'string' ? data.mode : undefined
   }
 
-  // DSH 0.4.1-alpha.2+: synchronously refuse downgrading sandbox mode mid-command, and dispose idle unconfined shells.
+  // Synchronously refuse downgrading sandbox mode mid-command; idle shells are disposed after the append commits.
   const onBeforeAppend = (session: unknown, event: unknown): Error | undefined => {
     const mode = modeOfEvent(event)
     if (mode === undefined || mode === 'danger-full-access') return undefined
     const owner = agentForSession(session)
     if (owner === undefined) return undefined
-    const state = shells.stateOf(owner)
-    if (state === 'busy') {
+    if (shells.stateOf(owner) === 'busy') {
       return new Error('cannot switch sandbox mode while a win_bash command is still running; wait for it to finish or cancel it first')
-    }
-    if (state === 'idle') {
-      void shells.dispose(owner, 'sandbox mode changed away from danger-full-access')
     }
     return undefined
   }
-  ctx.on('session/before-append' as never, onBeforeAppend as never, { global: true })
-
-  // DSH 0.4.0-rc.2 fallback: dispose idle unconfined shells after sandbox/mode commits.
-  ctx.on('internal/dispatch', (_dispatchMode, eventName, args) => {
-    if (eventName !== 'session/event' || !Array.isArray(args)) return
-    const [session, event] = args as [unknown, unknown]
+  ctx.on('session/before-append', (session, event) => onBeforeAppend(session, event), { global: true })
+  ctx.on('session/event', (session, event) => {
     const mode = modeOfEvent(event)
     if (mode === undefined || mode === 'danger-full-access') return
-    queueMicrotask(() => {
-      const owner = agentForSession(session)
-      if (owner === undefined || shells.stateOf(owner) !== 'idle') return
-      void shells.dispose(owner, 'sandbox mode changed away from danger-full-access')
-    })
+    const owner = agentForSession(session)
+    if (owner === undefined || shells.stateOf(owner) !== 'idle') return
+    void shells.dispose(owner, 'sandbox mode changed away from danger-full-access')
   }, { global: true })
 
   if (config.replacePwsh) installPwshReplacement(ctx)

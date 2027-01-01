@@ -22,7 +22,7 @@
   },
   "dsh": {
     "engines": {
-      "dsh": ">=0.4.0-rc.2"
+      "dsh": ">=0.4.1-alpha.2"
     },
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -43,21 +43,21 @@
     "typecheck": "tsgo --noEmit"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh": ">=0.4.0-rc.2",
+    "@deepseek-ai/dsh": ">=0.4.1-alpha.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.3.0",
-    "@deepseek-ai/dsh-agent": "^0.4.0-rc.2",
-    "@deepseek-ai/dsh-client-locale": "^0.4.0-rc.2",
-    "@deepseek-ai/dsh-client-ui-primitives": "^0.4.0-rc.2",
-    "@deepseek-ai/dsh-client-ui-renderer": "^0.4.0-rc.2",
-    "@deepseek-ai/dsh-client-ui-slots": "^0.4.0-rc.2",
-    "@deepseek-ai/dsh-sandbox": "^0.4.0-rc.2",
-    "@deepseek-ai/dsh-subprocess": "^0.4.0-rc.2",
-    "@deepseek-ai/dsh-tools": "^0.4.0-rc.2",
-    "@deepseek-ai/schemastery": "~3.21.0",
+    "@deepseek-ai/cordis": "~4.3.1-alpha.3",
+    "@deepseek-ai/dsh-agent": "^0.4.1-alpha.2",
+    "@deepseek-ai/dsh-client-locale": "^0.4.1-alpha.2",
+    "@deepseek-ai/dsh-client-ui-primitives": "^0.4.1-alpha.2",
+    "@deepseek-ai/dsh-client-ui-renderer": "^0.4.1-alpha.2",
+    "@deepseek-ai/dsh-client-ui-slots": "^0.4.1-alpha.2",
+    "@deepseek-ai/dsh-sandbox": "^0.4.1-alpha.2",
+    "@deepseek-ai/dsh-subprocess": "^0.4.1-alpha.2",
+    "@deepseek-ai/dsh-tools": "^0.4.1-alpha.2",
+    "@deepseek-ai/schemastery": "~3.21.1-alpha.3",
     "@testing-library/dom": "^10.4.1",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^22.20.0",
@@ -89,6 +89,6 @@
     "url": "https://github.com/zhu1090093659/dsh-web.git"
   },
   "engines": {
-    "dsh": ">=0.4.0-rc.2"
+    "dsh": ">=0.4.1-alpha.2"
   }
 }

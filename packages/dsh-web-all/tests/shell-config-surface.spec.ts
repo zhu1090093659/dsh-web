@@ -16,7 +16,7 @@ function mockCtx() {
       listeners.set(event, held)
       return () => {}
     },
-    plugin: vi.fn((plugin: unknown, config: unknown) => {
+    use: vi.fn((plugin: unknown, config: unknown) => {
       let live = true
       mounts.push({ plugin, config, disposed: () => !live })
       return { dispose: async () => { live = false } }

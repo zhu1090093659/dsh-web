@@ -876,6 +876,18 @@ export class BridgeConnection {
     return this.#emit(topic, payload)
   }
 
+  /** Drop per-session state kept for one Session across list/subscribe/delete flows. */
+  forgetSession(sessionId: string): void {
+    const existing = this.#subscriptions.get(sessionId)
+    if (existing !== undefined) {
+      this.#forget(existing)
+      existing.controller.abort()
+    }
+    this.#authorized.delete(sessionId)
+    this.#deltaHolds.delete(sessionId)
+    this.#lineage.delete(sessionId)
+  }
+
 
 
 
@@ -2680,20 +2692,14 @@ export class BridgeConnection {
         args: wireArgs('workspace', 'deleteSession', { sessionId }),
         peer: this.#options.ownerPeer,
       })
-      const rawIds = value !== null && typeof value === 'object' && Array.isArray((value as { deletedSessionIds?: unknown }).deletedSessionIds)
-        ? (value as { deletedSessionIds: unknown[] }).deletedSessionIds.filter((id): id is string => typeof id === 'string' && id !== '')
-        : [sessionId]
-      const deletedSessionIds = rawIds.length > 0 ? rawIds : [sessionId]
-      for (const id of deletedSessionIds) {
-        const existing = this.#subscriptions.get(id)
-        if (existing !== undefined) {
-          this.#forget(existing)
-          existing.controller.abort()
-        }
-        this.#authorized.delete(id)
-        this.#deltaHolds.delete(id)
-        this.#lineage.delete(id)
+      const rawIds = value !== null && typeof value === 'object'
+        ? (value as { deletedSessionIds?: unknown }).deletedSessionIds
+        : undefined
+      if (!Array.isArray(rawIds) || rawIds.some((id) => typeof id !== 'string' || id === '')) {
+        return refusal(CODE_INTERNAL, 'workspace/deleteSession returned a malformed deletedSessionIds list')
       }
+      const deletedSessionIds = rawIds as string[]
+      for (const id of deletedSessionIds) this.forgetSession(id)
       return { ok: true, r: { deletedSessionIds } }
     } catch (error) {
       const code = errorCodeOf(error, CODE_INTERNAL)

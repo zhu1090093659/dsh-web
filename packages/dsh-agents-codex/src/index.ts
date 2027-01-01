@@ -11,10 +11,10 @@ export const name = 'dsh-agents-codex'
 
 export const PACKAGE_NAME = '@linxin666/dsh-agents-codex'
 
-/** Resolve the agentsHarness face through the strict service lookup. */
+/** Resolve the agentsHarness face through the service lookup. */
 export function resolve(scope: AgentsHarnessScope): AgentsHarnessServiceFace | undefined {
   try {
-    const service = scope.get(AGENTS_HARNESS_SERVICE, true)
+    const service = scope.get(AGENTS_HARNESS_SERVICE)
     if (typeof service !== 'object' || service === null) return undefined
     if (typeof (service as { registerAdapter?: unknown }).registerAdapter !== 'function') return undefined
     return service as AgentsHarnessServiceFace

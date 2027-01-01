@@ -880,7 +880,7 @@ describe('HostExecutionRunner owner peer (0.2.1 gateway request shape)', () => {
     // Given an owner peer bound the way apply() binds it: minted on the plugin
     const app = new Context()
     let peer: GatewayPeer | undefined
-    const fiber = app.registry.plugin({
+    const fiber = app.use({
       name: '@linxin666/dsh-client-ui-task-board-peer-probe',
       apply: (ctx: Context) => {
         peer = createOwnerPeer(ctx)

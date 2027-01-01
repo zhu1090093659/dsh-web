@@ -142,7 +142,6 @@ type FiberSettledSnapshot =
 interface NestedFiber {
   readonly snapshot?: FiberSettledSnapshot
   settle?(): Promise<FiberSettledSnapshot>
-  await?(): Promise<unknown>
 }
 
 interface MountedFamily {
@@ -191,11 +190,9 @@ const RETIRED_PLUGINS = new Set(RETIRED_PLUGINS_GENERATED)
 /**
  * Whether a lifecycle transition belongs to the fiber one row mounted.
  *
- * `ctx.plugin()` returns `Object.create(fiber)` — a thin wrapper whose `then`
- * forwards to the fiber's own `await()` — so the mounted handle is NOT the
- * fiber the `internal/status` event reports. The wrapper's prototype is that
- * fiber, which is what makes the two comparable.
- * @param watched - the handle `ctx.plugin()` returned for this row.
+ * Cordis 4.3.1 returns the fiber itself from `ctx.use()`; older wrappers kept
+ * the fiber as their prototype, so both identities are accepted.
+ * @param watched - the handle `ctx.use()` returned for this row.
  * @param fiber - the fiber an `internal/status` transition reported.
  * @returns whether the transition is this row's own nested plugin.
  */
@@ -208,25 +205,20 @@ function isNestedFiber(watched: NestedFiber, fiber: unknown): boolean {
  *
  * Awaiting the fiber covers the failures that settle while the mount is still
  * in flight. It does NOT cover the shape every real family plugin has: a plugin
- * that declares injected services is created PENDING, so `ctx.plugin()` returns
- * while the plugin body has not run at all — and the promise it returns resolves
- * then. When the injected service finally appears, cordis runs the body, the
- * body throws (the task board's ledger lock: issue #1730/#1850), the fiber goes
- * FAILED — and the shell, having already watched a promise that resolved, hears
- * nothing. The row then keeps its UI entry while `/api/dsh-web-all/degraded`
- * answers an empty ledger, which is exactly the report this covers.
+ * that declares injected services is created PENDING, so `ctx.use()` returns
+ * before the plugin body runs. When the injected service finally appears,
+ * cordis runs the body, the body throws (the task board's ledger lock: issue
+ * #1730/#1850), and the fiber goes FAILED.
  *
- * So the fiber itself is watched: `fiber.await()` resolves once the fiber
- * settles and rethrows its startup error, whenever that happens. It is only
- * ever consulted on a lifecycle transition, so it adds no polling, and it
- * resolves (rather than throws) for a fiber still waiting for its services, so
- * a healthy row is never recorded as degraded.
- * @param fiber - the nested plugin fiber as `ctx.plugin()` returned it.
+ * So the fiber is watched through `fiber.settle()`, which resolves without
+ * rejecting for a fiber still waiting for its services and reports a late
+ * FAILED transition whenever it happens.
+ * @param fiber - the nested plugin fiber as `ctx.use()` returned it.
  * @returns the watchable face of that fiber, or undefined for a test double.
  */
 function watchable(fiber: unknown): NestedFiber | undefined {
-  const candidate = fiber as { await?: unknown; settle?: unknown } | undefined
-  return candidate !== null && (typeof candidate?.settle === 'function' || typeof candidate?.await === 'function')
+  const candidate = fiber as { settle?: unknown } | undefined
+  return candidate !== null && typeof candidate?.settle === 'function'
     ? candidate as NestedFiber
     : undefined
 }
@@ -235,7 +227,7 @@ function isShellInactiveError(error: unknown): boolean {
   if (error === null || typeof error !== 'object') return false
   if ((error as Record<symbol, unknown>)[FIBER_ERROR_BRAND]) return true
   const code = (error as { code?: unknown }).code
-  return code === 'INACTIVE_EFFECT' || code === 'NOT_LIVE' || code === 'DISPOSED' || code === 'PENDING'
+  return code === 'NOT_LIVE' || code === 'DISPOSED' || code === 'PENDING'
 }
 
 function waitForFiberOutcome(spec: string, fiber: NestedFiber): Promise<void> {
@@ -245,9 +237,6 @@ function waitForFiberOutcome(spec: string, fiber: NestedFiber): Promise<void> {
       if (result.state === FIBER_STATE_FAILED && 'reason' in result) throw result.reason
       if (result.state === FIBER_STATE_ACTIVE) clearDegraded(spec)
     })
-  }
-  if (typeof fiber.await === 'function') {
-    return fiber.await().then(() => undefined)
   }
   return Promise.resolve()
 }
@@ -324,20 +313,11 @@ export async function apply(ctx: Context, config: ShellConfigInput): Promise<voi
       recordDegraded(spec, 'shape', new Error(`module has no usable plugin shape (expected a function or { apply })`))
       return
     }
-    let mount: Context['plugin'] | undefined
     try {
-      const candidate = (ctx as { use?: Context['plugin'] }).use
-      if (typeof candidate === 'function') mount = candidate
-    } catch {
-      mount = undefined
-    }
-    try {
-      const fiber = mount !== undefined
-        ? mount.call(ctx, plugin as Parameters<Context['plugin']>[0], family)
-        : ctx.plugin(plugin as Parameters<Context['plugin']>[0], family)
+      const fiber = ctx.use(plugin as Parameters<Context['use']>[0], family)
       const watched = watchable(fiber)
       mounted = { spec, config: family, dispose: fiber.dispose, fiber: watched }
-      const pending = watched !== undefined ? waitForFiberOutcome(spec, watched) : Promise.resolve(fiber)
+      const pending = watched !== undefined ? waitForFiberOutcome(spec, watched) : Promise.resolve()
       void pending.then(
         () => {},
         error => {

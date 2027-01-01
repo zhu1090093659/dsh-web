@@ -57,7 +57,7 @@ describe('real cordis fiber shutdown', () => {
     // Given a real cordis application mounting the board on its own fiber,
     const app = new Context()
     const published: Array<{ registerExtension?: (extension: TaskBoardExtension) => () => void }> = []
-    const boardFiber = app.registry.plugin({
+    const boardFiber = app.use({
       name: '@linxin666/dsh-client-ui-task-board-probe',
       apply: (ctx: Context) => {
         const tools = {

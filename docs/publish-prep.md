@@ -2,42 +2,20 @@
 
 ## 范围
 
-本版本统一发布 `packages/` 下由 `scripts/lib/family-packages.mjs` 发现的 25 个公开家族包；根 package.json 与 shared 私有包不发布，根的 `version` 与家族包同步 bump（git 安装仓库根别名 bundle 时，插件管理器显示的就是它）。所有家族包采用统一版本号（当前为 0.4.45），皮肤中心只随包分发 `blue-fantasy`，其余皮肤由 Workshop 按需安装。
+本仓统一发布 `packages/` 下由 [family-packages.mjs](../scripts/lib/family-packages.mjs) 的 `walkFamilyPackages` 发现的全部非 private 家族包；根 `package.json`（`private`）与 `shared` 不发布，但根的 `version` 与全部家族包同步 bump（git 安装仓库根别名 bundle 时，插件管理器显示的就是它）。所有家族包使用同一个 `X.Y.Z` 版本号，具体包目录、包名、当前版本与数量以实时遍历和 `package.json` 为准，不在本文手抄维护版本表。皮肤中心 npm 包只随附 `blue-fantasy`，其余皮肤由 Workshop 按需安装。
 
-皮肤中心、宠物、社区插件索引与预设中心已拆分为独立仓库并各自发版：`@linxin666/dsh-client-ui-skin-center`（[dsh-skins](https://github.com/zhu1090093659/dsh-skins)）、`@linxin666/dsh-pet`（[dsh-pet](https://github.com/zhu1090093659/dsh-pet)）、`@linxin666/dsh-client-ui-community-plugins`（[dsh-community-plugins](https://github.com/zhu1090093659/dsh-community-plugins)）、`@linxin666/dsh-client-ui-preset-center`（[dsh-presets](https://github.com/zhu1090093659/dsh-presets)）。本仓的聚合包按与自身版本一致的精确版本依赖它们，`satellites/` 下各 submodule 的 gitlink 固定市场站要拉取的内容。四个卫星仓与本仓发布同一个版本号：卫星先发、本仓后发，聚合包的精确依赖、锁定条目与 gitlink 随对齐一起更新；不用 caret 范围，避免旧聚合包解析到提高 DSH 下限的后续卫星版本（issue #2117）。逐步流程见 [dsh-web-release 技能](../.agents/skills/dsh-web-release/SKILL.md)。
+皮肤中心、宠物、社区插件索引与预设中心归四个独立卫星仓维护：`@linxin666/dsh-client-ui-skin-center`（[dsh-skins](https://github.com/zhu1090093659/dsh-skins)）、`@linxin666/dsh-pet`（[dsh-pet](https://github.com/zhu1090093659/dsh-pet)）、`@linxin666/dsh-client-ui-community-plugins`（[dsh-community-plugins](https://github.com/zhu1090093659/dsh-community-plugins)）、`@linxin666/dsh-client-ui-preset-center`（[dsh-presets](https://github.com/zhu1090093659/dsh-presets)）。聚合包以与自身版本相等的精确 semver 依赖这四个已发布 npm 包（`rows:` 外部行，契约与测试见 [packages/dsh-web-all/AGENTS.md](../packages/dsh-web-all/AGENTS.md) 与 [satellite-rows.spec.ts](../packages/dsh-web-all/tests/satellite-rows.spec.ts)），市场内容按 `satellites/` 下 submodule 的 gitlink 钉版拉取。发版顺序为卫星同版本先发、本仓后对齐精确依赖/锁文件/gitlink 后发。完整分步执行、提交/tag/恢复命令见 [dsh-web-release 技能](../.agents/skills/dsh-web-release/SKILL.md)。
 
-| 目录 | npm 包 | 版本 | 发布状态 |
-| --- | --- | --- | --- |
-| packages/dsh-agents | @linxin666/dsh-agents | 0.4.45 | public |
-| packages/dsh-agents-antigravity | @linxin666/dsh-agents-antigravity | 0.4.45 | public |
-| packages/dsh-agents-claude-code | @linxin666/dsh-agents-claude-code | 0.4.45 | public |
-| packages/dsh-agents-codex | @linxin666/dsh-agents-codex | 0.4.45 | public |
-| packages/dsh-agents-kimi-code | @linxin666/dsh-agents-kimi-code | 0.4.45 | public |
-| packages/dsh-browser-view | @linxin666/dsh-client-ui-browser-view | 0.4.45 | public |
-| packages/dsh-diagrams | @linxin666/dsh-client-ui-diagrams | 0.4.45 | public |
-| packages/dsh-i18n | @linxin666/dsh-i18n | 0.4.45 | public |
-| packages/dsh-liangshen | @linxin666/dsh-liangshen | 0.4.45 | public |
-| packages/dsh-market | @linxin666/dsh-client-ui-market | 0.4.45 | public |
-| packages/dsh-plugin-manager | @linxin666/dsh-client-ui-plugin-manager | 0.4.45 | public |
-| packages/dsh-remote-bridge | @linxin666/dsh-remote-bridge | 0.4.45 | public |
-| packages/dsh-session-archive | @linxin666/dsh-session-archive | 0.4.45 | public |
-| packages/dsh-session-id | @linxin666/dsh-client-ui-session-id | 0.4.45 | public |
-| packages/dsh-skill-explorer | @linxin666/dsh-client-ui-skill-explorer | 0.4.45 | public |
-| packages/dsh-ssh | @linxin666/dsh-ssh | 0.4.45 | public |
-| packages/dsh-task-board | @linxin666/dsh-client-ui-task-board | 0.4.45 | public |
-| packages/dsh-task-board-github | @linxin666/dsh-client-ui-task-board-github | 0.4.45 | public |
-| packages/dsh-task-board-remote | @linxin666/dsh-task-board-remote | 0.4.45 | public |
-| packages/dsh-task-board-ssh | @linxin666/dsh-client-ui-task-board-ssh | 0.4.45 | public |
-| packages/dsh-task-board-team | @linxin666/dsh-client-ui-task-board-team | 0.4.45 | public |
-| packages/dsh-usage | @linxin666/dsh-usage | 0.4.45 | public |
-| packages/dsh-web-all | @linxin666/dsh-web-all | 0.4.45 | public |
-| packages/dsh-win-bash | @linxin666/dsh-win-bash | 0.4.45 | public |
-| packages/dsh-web-settings | @linxin666/dsh-client-ui-web-ui-settings | 0.4.45 | public |
+实时列出全部家族包清单路径（与 `verify-version.mjs` 同一遍历源）：
+
+```sh
+node --input-type=module -e "import { walkFamilyPackages } from './scripts/lib/family-packages.mjs'; for (const { pkgPath } of walkFamilyPackages(process.cwd())) console.log(pkgPath)"
+```
 
 ## 外部依赖与迁移说明
 
-- 无外部第三方聚合依赖：聚合包 `dsh-web-all` 不在 `aggregate.yml` 中内置任何外部第三方 npm 插件；社区插件（如 `dsh-better-sidebar` 等）均通过「设置 → 社区插件」或 `dsh plugin add` 按需安装。
-- 历史聚合包命名迁移：从 `@linxin666/dsh-web-ui-all` 向 `@linxin666/dsh-web-all` 的迁移已在 0.3.3 完成并弃用旧包名，当前统一发布 `@linxin666/dsh-web-all`。
+- 无外部第三方聚合依赖：聚合包 `dsh-web-all` 不在 `aggregate.yml` 中内置任何外部第三方 npm 插件；社区插件（如 `dsh-better-sidebar` 等）通过创意工坊插件目录、官方 `Plugins -> Discover`（仅限带精确 `npm` + `version` 的条目）或 `dsh plugin add` 按需安装（登记与入口边界见 [plugins.md](plugins.md)「社区插件索引登记」）。
+- 旧聚合包身份与冻结状态：只发布 `@linxin666/dsh-web-all`。`@linxin666/dsh-web-ui-all` 已冻结在已弃用的 `0.3.6`（`scripts/publish-legacy-aggregate.mjs` 的 `LEGACY_DUAL_PUBLISH_WINDOW_OPEN = false` 硬关闭双发窗口，常规发布不双发旧包也不改其弃用状态）；旧 profile 的迁移映射归 [legacy-migration.ts](../packages/dsh-plugin-manager/src/host/legacy-migration.ts) 与插件管理器更新路径，挂载冒烟里的 legacy 验证见下文。
 - 自更新组件移除：`dsh-update`（`@linxin666/dsh-update`）已整包删除（2026-11-06），不再随本仓发布；注册表上保留的最后版本 `0.4.15` 仍可解析且未标记弃用；需要弃用时由包所有者执行 `npm deprecate @linxin666/dsh-update`。插件更新的能力由 DSH 0.2.2-rc.1 起的官方插件页版本检查承担，聚合侧只留 `update` tombstone 子路径与 `retiredPlugins` 登记。
 - 远程访问组件移除：`dsh-remote-web-ui`（`@linxin666/dsh-remote-web-ui`）已整包删除，不再随本仓发布；浏览器远程登录与配对审批由 DSH 0.2.3-alpha.2 官方 `@deepseek-ai/dsh-client-remote-connection` 承接，公网与局域网接入栈（中继与隧道）由 `@linxin666/dsh-remote-bridge` 承接，聚合侧仅保留 `remote-web-ui` tombstone 子路径与 `retiredPlugins` 静默 no-op 登记。
 - 消息编辑组件移除：`dsh-message-edit`（`@linxin666/dsh-client-ui-message-edit`）已整包删除（2026-11-14），不再随本仓发布；消息编辑与分支重发能力不再提供。该包没有设置项、持久化格式或线协议字段，删除不涉及用户迁移。
@@ -50,25 +28,34 @@
 
 ## 发布检查门禁
 
+打 tag 前在主 checkout 工作树已提交发版 bump 后执行以下门禁（`TARGET_VERSION` 改为目标纯三段 `X.Y.Z`）。若本地已有物化的 `sync-shared` 副本，先在最前面单独跑一次 `pnpm sync-shared:check` 确认无手改（干净克隆尚未物化副本时跳过此预检，由下面的 `pnpm build` 物化）：
+
 ```sh
+TARGET_VERSION=X.Y.Z   # 替换为目标纯三段版本 X.Y.Z
 pnpm build
 pnpm typecheck
 pnpm lint
 pnpm test
-pnpm test:standards
 pnpm test:scripts
-pnpm aggregate:check
-pnpm runtime-deps:check
+pnpm test:standards
 pnpm docs:check
 pnpm i18n:check
 pnpm emoji:check
+pnpm aggregate:check
+pnpm runtime-deps:check
+node scripts/coverage-gate.mjs --check-inventory
 pnpm market:fetch
 pnpm market:build
 pnpm market:check
-node scripts/verify-version.mjs 0.4.45
+test -s "docs/release-notes/v$TARGET_VERSION.md"
+node scripts/verify-version.mjs "$TARGET_VERSION"
 ```
 
-CI 与发布挂载冒烟测试挂载目标为 `@deepseek-ai/dsh@0.4.0-rc.2`，与家族包通过 `dsh.engines.dsh >=0.4.0-rc.2` 声明的最低宿主版本一致。
+本地门禁与 CI 的差异必须知情补齐：[.github/workflows/release.yml](../.github/workflows/release.yml) 的 `publish` job 跑 `typecheck`、`build`、`test`、`test:scripts`、`aggregate:check`、`runtime-deps:check`、`emoji:check`、`test:standards`、`i18n:check` 与 `verify-version.mjs`，**不在发布 job 内重复跑 `lint`、`docs:check` 和 `market:check`**，所以本地缺了它们就没有别处替查。`market:check` 要求先按 pinned gitlink 跑 `market:fetch` 物化 `.market-inputs` 再 `market:build`（`--local` 缓存会被 `market:check` 拒绝）；`lib/` 与 `market/dist/` 均为 git-ignored 产物，不入库。
+
+发布说明本地硬门禁：主仓 `release.yml` 优先采用已提交的 `docs/release-notes/<tag>.md`，**缺失时回退执行 `scripts/release-notes.mjs` 继续发布而不报错**；该脚本输出只是带 scope 标签的提交标题清单，不符合 [AGENTS.md](AGENTS.md) 的发布说明格式，因此本地用 `test -s` 强制要求策展说明已写好，并在打 tag 前按「发布说明」规范核对。四个卫星仓的 `release.yml` 对缺失 `docs/release-notes/$TAG.md` 直接失败，卫星发版门禁见各仓 `release.yml` 与 `AGENTS.md`。
+
+CI 与发布挂载冒烟的宿主 CLI 版本由 [ci.yml](../.github/workflows/ci.yml) 与 [release.yml](../.github/workflows/release.yml) 的 `DSH_CLI_VERSION` 共同 pin（两处必须一致），且必须与所有家族包 `dsh.engines.dsh` 声明的最低宿主版本一致（由 `scripts/family-dsh-engines.test.mjs` 校验）。
 
 ### Registry 发布后核对与挂载验证
 

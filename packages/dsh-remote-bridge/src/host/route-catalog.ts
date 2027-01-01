@@ -35,7 +35,7 @@ function isPrivateIP(host: string): boolean {
     || (host.includes(':') && /^(?:f[cd]|fe[89ab])/.test(host))
 }
 
-function candidate(raw: string, local: boolean) {
+function candidate(raw: string, local: boolean, liveTunnel = false) {
   if (!raw || raw.length > 512 || /[\s@?#\\%]/.test(raw)) return undefined
   let url: URL
   try { url = new URL(raw) } catch { return undefined }
@@ -45,7 +45,8 @@ function candidate(raw: string, local: boolean) {
   if (family === 4 && /^(?:0|127|22[4-9]|2[3-5]\d)\./.test(host)) return undefined
   if (family === 6 && /^(?:::|ff)/.test(host)) return undefined
   if (family === 0 && (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*$/.test(host)
-    || /(?:^|\.)(?:local|localhost|dsh-market\.com|relay\.chatwithai\.icu|trycloudflare\.com)$/.test(host))) return undefined
+    || /(?:^|\.)(?:local|localhost|dsh-market\.com|relay\.chatwithai\.icu)$/.test(host)
+    || (!liveTunnel && /(?:^|\.)trycloudflare\.com$/.test(host)))) return undefined
   if (local !== (family !== 0 && isPrivateIP(host))) return undefined
   const addressFamily = family === 4 ? 'ipv4' : family === 6 ? 'ipv6' : 'any'
   const base = url.protocol + '//' + url.hostname
@@ -56,7 +57,16 @@ function candidate(raw: string, local: boolean) {
   return { addressFamily, candidateId: id, candidateType: 'host', carrier: 'websocket', origin: base + ':' + String(port), tier, tcpMode: 'passive', transport: 'tcp' }
 }
 
-export function directCandidates(lan: LanEndpoint | undefined, configured: string) {
+function liveTunnelCandidate(raw: string | undefined) {
+  if (raw === undefined) return undefined
+  let url: URL
+  try { url = new URL(raw) } catch { return undefined }
+  if (url.protocol !== 'https:') return undefined
+  // TunnelManager reports its public HTTPS base URL. A direct candidate carries WSS.
+  return candidate('wss:' + raw.slice('https:'.length), false, true)
+}
+
+export function directCandidates(lan: LanEndpoint | undefined, configured: string, tunnelOrigins: readonly string[] = []) {
   const result = new Map<string, NonNullable<ReturnType<typeof candidate>>>()
   if (lan !== undefined && isIP(lan.address) === 4) {
     const endpoint = candidate('ws://' + lan.address + ':' + String(lan.port), true)
@@ -66,6 +76,10 @@ export function directCandidates(lan: LanEndpoint | undefined, configured: strin
     const endpoint = candidate(raw.trim(), false)
     if (endpoint !== undefined) result.set(endpoint.origin, endpoint)
   }
+  for (const raw of tunnelOrigins.slice(0, 3)) {
+    const endpoint = liveTunnelCandidate(raw)
+    if (endpoint !== undefined) result.set(endpoint.origin, endpoint)
+  }
   return [...result.values()]
 }
 
@@ -73,6 +87,7 @@ export function createRouteCatalog(options: {
   file: string
   lan: () => LanEndpoint | undefined
   directOrigins: string
+  tunnelOrigins?: () => readonly string[]
   log: (message: string) => void
   now?: () => number
 }) {
@@ -86,7 +101,7 @@ export function createRouteCatalog(options: {
     const now = options.now?.() ?? Date.now()
     if (now < retryAt) return undefined
     try {
-      const candidates = directCandidates(options.lan(), options.directOrigins)
+      const candidates = directCandidates(options.lan(), options.directOrigins, options.tunnelOrigins?.())
       const directory = JSON.stringify(candidates)
       if (directory !== previous) {
         previous = directory

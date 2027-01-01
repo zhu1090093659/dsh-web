@@ -1,6 +1,6 @@
 # 开发流程（development）
 
-dsh-web 是 DeepSeek Harness Web 的插件 monorepo（皮肤以「皮肤」插件的资产包形式存在）。本文定义
+dsh-web 是 DeepSeek Harness Web 的插件 monorepo；皮肤中心、宠物、社区插件索引与预设中心在独立卫星仓维护，本仓以已发布 npm 包作为外部行消费（见 [packages/dsh-web-all/AGENTS.md](../packages/dsh-web-all/AGENTS.md) 与 [market-and-satellites.md](market-and-satellites.md)）。本文定义
 贡献者日常流程；仓库规则见根 [AGENTS.md](../AGENTS.md)，包级规则见
 [packages/AGENTS.md](../packages/AGENTS.md)，文档标准见 [AGENTS.md](AGENTS.md)。
 
@@ -34,7 +34,7 @@ pnpm test                # 全仓单测（支持 pnpm -r --workspace-concurrency
 pnpm test:scripts        # scripts/*.test.mjs（含 sync-shared、aggregate、market worker）
 pnpm test:standards      # 测试纪律门禁（BDD 结构 / 确定性时间 / 断言质量）
 pnpm test:mount          # 在隔离 DSH_HOME 下执行真实 dsh web + Playwright 挂载冒烟
-pnpm docs:check          # 文档一致性（链接 / 锚点 / README 双语三件套）
+pnpm docs:check          # 文档一致性（README 三件套 / SKILL frontmatter / 链接与锚点）
 pnpm i18n:check          # 双语与第三语言俄语键集一致性及 CJK 泄漏审计
 pnpm emoji:check         # 手写源码无表情符号审计
 pnpm runtime-deps:check  # 扫描磁盘上全部已构建包的 lib/，禁止导入 devDependencies（需先 build）
@@ -47,9 +47,22 @@ node scripts/link-profile.mjs       # 把仓内与本地卫星包链接进本机
 
 市场相关命令（`market:fetch`、`market:build`、`market:check`、`market:verify`、`deploy:market`）见 [market-and-satellites.md](market-and-satellites.md)；Host SDK pin 与运行中服务保护见 [git-and-runtime-ops.md](git-and-runtime-ops.md)。
 
-改动提交前至少跑 `pnpm typecheck && pnpm lint && pnpm test && pnpm test:standards && pnpm docs:check && pnpm i18n:check`；涉及聚合包或市场时运行对应 `pnpm aggregate:check` / `pnpm market:check`；皮肤、宠物与社区插件索引的门禁在各自的独立仓运行；CI 会全量跑所有门禁。
+改动提交/合并前至少运行根 [AGENTS.md](../AGENTS.md)「Common Commands」下方的合并门禁基线，并按下方 diff 专项矩阵补跑对应检查。CI 必需上下文（`CI checks`、`plugin-mount`、`Validate PR contribution evidence`、`guard-agent-notes`）与本地命令的对应关系见本节下文与 [PR_TRIAGE.md](../PR_TRIAGE.md)；皮肤、宠物、社区索引与预设自身内容的门禁在各自卫星仓运行。
 
 ## 测试与门禁
+
+**Diff 专项矩阵**（在根基线之外按实际改动范围叠加）：
+
+| 改动范围 | 追加检查与顺序 |
+| --- | --- |
+| 已存在本地 `sync-shared` 副本且怀疑被手改 | 先跑 `pnpm sync-shared:check`（须在 `build`/`typecheck`/`test` 自动同步覆盖副本之前跑），再改 `shared/` 事实源并同步 |
+| 聚合成员、外部行、`aggregate.yml`、包 `dependencies` | 改 `aggregate.yml` 或外部行依赖后运行 `node scripts/aggregate.mjs`，再跑 `pnpm aggregate:check` |
+| 包 `exports`、运行时依赖、client/host 入口或 bundle 构建配置 | 先 `pnpm build` 物化全部 `lib/`，再跑 `pnpm runtime-deps:check`（对陈旧/缺失 `lib/` 跑不能证明当前改动） |
+| `market/src`、市场资产、`market-inputs.lock.json`、`satellites/` gitlink | `pnpm market:fetch && pnpm market:build && pnpm market:check`（外加根基线里的 `test:scripts`）；`market/dist` 为 git-ignored 本地/部署产物，不提交；`--local` 缓存只用于预览，不能拿去过 pin 一致性 `market:check` |
+| `market/worker`、`market/shell`、市场布局 | 跑 `pnpm test:scripts`（含 worker/layout 测试）；`market/shell` 依赖改动须另更新并提交 `market/shell/package-lock.json` 并用 `npm ci --prefix market/shell --legacy-peer-deps --no-audit --no-fund && npm run build --prefix market/shell` 验证 |
+| `team-hub/go` Go 代码 | `cd team-hub/go && go vet ./... && go test ./...` |
+| 浏览器客户端 UI / GUI 集成 / 视觉样式 | 按 [dsh-web-web-qa](../.agents/skills/dsh-web-web-qa/SKILL.md) 在真实 DSH Web GUI 验证并保留截图/交互证据；视觉回归需同场景/视口/主题的 Before/After 截图并读图 |
+| Windows 相关路径、子进程、权限或平台分支 | 按下方「多平台开发与测试」写跨平台测试；非必需的 `.github/workflows/windows.yml` 只跑 `dsh-remote-bridge` 与 `dsh-client-ui-browser-view` 两个测试套件，不代表全仓 Windows 覆盖 |
 
 业务测试纪律是仓库契约，由 `scripts/test-standards.mjs` 机械执行，规则与理由写在脚本头部：`no-arbitrary-sleep`（确定性时间用 `vi.useFakeTimers()` 配 `advanceTimersByTime()` 或带超时的 `waitFor`，不写 `setTimeout` / `sleep` 等待）、`no-ad-hoc-mock`（不用 `vi.mock` / `vi.spyOn` 打补丁，注入假实现或用真实后端）、`bdd-title`（`it` / `test` 标题以被测角色开头，如 `user ...`）、`given-when-then`（测试体写明前置条件、动作与可观察结果）、`call-count-only-assertion`（只断言调用次数不构成验证）、`tautological-assertion`（`toBeDefined()` 之类只重申值存在）、`no-hardcoded-sh-spawn`（不在测试里直接 `spawn`/`execFileSync` 拉起 `'sh'`、`'/bin/sh'` 等本地 shell，改用跨平台夹具或共享 POSIX shell 辅助，POSIX 专属用例显式按平台守卫并加 `test-standards-allow` 理由；规则细则以 `scripts/test-standards.mjs` 头部为准）。
 
@@ -152,11 +165,12 @@ Workshop 按需安装到 `$DSH_HOME/skins/<id>/`。
 
 ### 本地验证（挂载进 dsh web）
 
-```sh
-node scripts/link-profile.mjs      # 把全家桶链接进 web profile
-dsh plugin --profile web add link:<仓库绝对路径>/packages/dsh-web-all
-dsh web                            # 重启后侧边栏出现插件入口
-```
+本地把仓内包挂进宿主有两种方式，按目标 home 区分，不能混用：
+
+- **挂进默认 `~/.dsh` 的 profile（包括正在运行的本机 GUI）**：先 `node scripts/link-profile.mjs --dry-run` 预览，确认后运行 `node scripts/link-profile.mjs`。它把全家桶链接到 `$HOME/.dsh/profiles/node_modules/@linxin666`，并在本地卫星检出可运行（已在卫星内 `pnpm install` 与 `pnpm build`）时把聚合包 `node_modules` 中的外部卫星依赖改指到本地检出。该脚本只读 `HOME`、**不读 `DSH_HOME`**，所以只设 `DSH_HOME` 去跑它会改到默认的 `~/.dsh`。
+- **隔离 scratch `DSH_HOME` 探针**：指定 `DSH_HOME=/tmp/dsh-verify-<topic>` 后用官方 CLI 把本地包安装/链接进该 scratch home 内的 profile（如 `DSH_HOME=/tmp/dsh-verify-<topic> dsh plugin --profile web add link:<仓库内包绝对路径>`），或直接跑 `pnpm test:mount`（`scripts/e2e-mount.sh` 自带 scratch `DSH_HOME` 与 tarball 安装）。只注册聚合包 `link:` 而未链接子包时，profile 里子包的 `workspace:*` 会回退到 npm 已发布副本，原因见 [plugins.md](plugins.md)「本地验证」。
+
+链接或 bundle 行/`cordis.patch.yml`/host 入口变化需要重启对应宿主才生效。正在运行的用户 `dsh web` 只能由用户本人重启；交付时标注「需要用户重启 DSH 服务后生效」。完整 GUI 验证流程见 [dsh-web-web-qa](../.agents/skills/dsh-web-web-qa/SKILL.md)。
 
 ## 发布
 

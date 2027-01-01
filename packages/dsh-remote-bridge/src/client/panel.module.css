@@ -76,6 +76,19 @@
   margin-inline-start: auto;
 }
 
+.seat {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--pair-seat);
+  height: var(--pair-seat);
+}
+
+.seat[data-wide='wide'] {
+  margin-inline-start: auto;
+}
+
 /* Repeat the class to win over the library dialog rule regardless of stylesheet order. */
 .dialog.dialog {
   width: min(var(--pair-width), 100%);

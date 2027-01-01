@@ -413,6 +413,47 @@ describe('paired device reconnect across dsh-web restarts', () => {
       { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(String(sig), 'base64url'))).toBe(true)
   })
 
+  it('operator publishes its live tunnel but never a listed or withdrawn quick-tunnel host', async () => {
+    // Given a running quick tunnel and a separately configured tunnel-looking direct origin
+    const file = join(await makeTempHome(), 'transport.pk8')
+    let now = 1_800_000_000_000
+    let tunnels: string[] = [
+      'https://edge-one.trycloudflare.com', 'https://edge-two.trycloudflare.com',
+      'https://edge-three.trycloudflare.com', 'https://edge-four.trycloudflare.com',
+    ]
+    const directory = createRouteCatalog({
+      file, now: () => now, lan: () => undefined, log: () => undefined,
+      directOrigins: 'wss://listed.trycloudflare.com,wss://direct.example.org:8443',
+      tunnelOrigins: () => tunnels,
+    })
+    const first = directory()!
+    // Then three running tunnel names and the explicit non-tunnel origin are signed WAN candidates
+    expect(first.candidates).toMatchObject([
+      { origin: 'wss://direct.example.org:8443', tier: 1 },
+      { origin: 'wss://edge-one.trycloudflare.com:443', tier: 1 },
+      { origin: 'wss://edge-two.trycloudflare.com:443', tier: 1 },
+      { origin: 'wss://edge-three.trycloudflare.com:443', tier: 1 },
+    ])
+    // When the tunnels stop, their addresses leave at a new generation
+    tunnels = []
+    const stopped = directory()!
+    expect(stopped.generation).toBe(2)
+    expect(stopped.candidates).toHaveLength(1)
+    // A service relay domain is not admitted through the tunnel field
+    tunnels = ['https://edge.relay.chatwithai.icu']
+    const reserved = directory()!
+    expect(reserved.generation).toBe(2)
+    expect(reserved.candidates).toHaveLength(1)
+    // A replacement quick tunnel is published and changes only through a fresh generation
+    tunnels = ['https://edge-replacement.trycloudflare.com']
+    const replaced = directory()!
+    expect(replaced.generation).toBe(3)
+    expect(replaced.candidates).toMatchObject([
+      { origin: 'wss://direct.example.org:8443', tier: 1 },
+      { origin: 'wss://edge-replacement.trycloudflare.com:443', tier: 1 },
+    ])
+  })
+
   it('user reconnects by tokenHash AEAD rid over loopback, LAN and public ingress after a restart', async () => {
     // Given an enrolled device on one host process
     const home = await makeTempHome()

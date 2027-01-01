@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-31-repository-skills-consolidation.md: bcaf9618070ca3132bb3191e2de90c04173fd12b
+2026-12-31-repository-skills-consolidation.zh.md: 30810ece715ff579b9f54de0f2703268f6b77575

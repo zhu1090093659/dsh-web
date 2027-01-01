@@ -13,6 +13,8 @@ Commit 7ab72cb0b moved `dsh-remote-bridge` pairing exclusively into the official
 - `sidebar.footer.action` (`id: 'remote-bridge'`) renders `PairEntry`, a 36px circular icon button with the package's `QrIcon`, `aria-label` and `title` from `entry.label` ("配对 iPhone"), and semantic attributes `data-dsh-plugin="remote-bridge"` / `data-dsh-part="entry"`. On the wide seat `order: 1` plus `margin-inline-start: auto` puts it on the trailing edge; on the collapsed rail it stacks centered in its 36px column with a 44px hit area via `::after`.
 - `settings.remoteConnection.extensions` (`id: 'remote-bridge-ios'`, `order: 20`) keeps `RemoteConnectionExtension` and its labeled "Pair an iPhone" button unchanged.
 
+The `sidebar.footer.action` placement in the first bullet is superseded by [pairing QR on the sidebar account launcher row](2026-12-31-remote-bridge-pair-account-row.md), which seats `PairEntry` at the end of the account launcher row in wide mode and at the top of the foot column in rail; the two-entry coexistence decision still holds.
+
 Both components share `usePairPanel` and `PairPanel` (the official headless `Modal` over `GET /remote-bridge/pair/token`) while keeping separate open/token state per seat, so opening one never pops the other. Only client code and styles change; the loopback-gated token route, protocol v1 wire surface and host half are untouched, and a GUI reload after rebuilding the client bundle picks the trigger up without restarting `dsh web`.
 
 ## Alternatives considered

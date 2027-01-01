@@ -2,16 +2,17 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
 import { region, type Edge, type Hooks, type Lane } from './bond-paths.ts'
 import { automatic, type AutoOptions } from './auto-direct.ts'
+import { BondTiming } from './bond-timing.ts'
 import type { DesktopQUIC } from './direct-quic.ts'
 
-interface Status { seenProbe: boolean; born: number; ping: number; sent: number; last: number; rtt: number; avoid: number }
-interface Pending { packet: string; at: number; first: number; lane: Lane }
+interface Status { seenProbe: boolean; born: number; timing: BondTiming; avoid: number }
+interface Pending { packet: string; at: number; first: number; lane: Lane; repaired: boolean }
 const budget = 24 * 1024 * 1024
 const windowSize = 256
 
 // One AEAD session, one writer. Only the already sealed packet can move, never a re-issued RPC.
 export function createBond(edges: Edge[], primary: Lane, deliver: (text: string) => void, fail: () => void,
-  standby = false, quic?: DesktopQUIC, auto?: AutoOptions) {
+  standby = false, quic?: DesktopQUIC, auto?: AutoOptions, waitingTimeoutMs = 12_000) {
   const key = randomBytes(32)
   const lanes = new Map<Lane, Status>()
   const waiting = new Map<number, Pending>()
@@ -22,7 +23,7 @@ export function createBond(edges: Edge[], primary: Lane, deliver: (text: string)
     createHmac('sha256', key).update(`${direction}.${type}.${n}.${data}`).digest('base64url')
   const encode = (t: string, n: number, data = ''): string => `W1.${t}.${n}.${mac('H', t, n, data)}.${data}`
   function ping(lane: Lane, state: Status, now: number): void {
-    state.ping = ++pingId; state.sent = now; lane.send(encode('p', pingId))
+    state.timing.sentProbe(++pingId, now); lane.send(encode('p', pingId))
   }
   function best(packet: string, except?: Lane): Lane | undefined {
     const now = performance.now()
@@ -31,8 +32,9 @@ export function createBond(edges: Edge[], primary: Lane, deliver: (text: string)
     for (const [lane, s] of lanes) {
       if (except === lane || (lane.kind === 'udp' && packet.length > (lane.datagramLimit ?? 1200)) ||
         (lane.kind === 'tcp' && packet.length > 65536)) continue
-      if (lane !== primary && (s.last === 0 || now - s.last > 25000)) continue
-      const latency = (s.rtt || 500) + (lane.kind === 'region' ? 10 : lane === primary ? 5 : 0) + (s.avoid > now ? 10000 : 0)
+      if (lane !== primary && (s.timing.last === 0 || now - s.timing.last > 25000)) continue
+      const latency = (s.timing.rtt || 500) + (lane.kind === 'region' ? 10 : lane === primary ? 5 : 0)
+        + (s.avoid > now || s.timing.suspect(now) ? 10000 : 0)
       if (latency < score) { selected = lane; score = latency }
     }
     return selected
@@ -52,20 +54,21 @@ export function createBond(edges: Edge[], primary: Lane, deliver: (text: string)
     if (t === 'p') {
       lane.send(encode('r', n))
       // One SYN-equivalent probe may have hit a closed NAT filter before its peer sent anything.
-      if (!status.seenProbe && status.last === 0 && lane !== primary) {
+      if (!status.seenProbe && status.timing.last === 0 && lane !== primary) {
         status.seenProbe = true; ping(lane, status, performance.now())
       }
       return
     }
     if (t === 'r') {
-      if (status.ping !== n) return
-      status.last = performance.now(); status.rtt = Math.max(1, status.last - status.sent); status.ping = 0
-      lane.confirmed?.()
+      if (status.timing.pong(n, performance.now())) lane.confirmed?.()
       return
     }
     if (t === 'a') {
       const entry = waiting.get(n)
-      if (entry) { used -= entry.packet.length; waiting.delete(n) }
+      if (entry) {
+        used -= entry.packet.length; waiting.delete(n)
+        if (!entry.repaired && entry.lane === lane && status.timing.receipt(entry.at, performance.now())) lane.confirmed?.()
+      }
       return
     }
     if (n >= next + windowSize || !data.startsWith('{')) return
@@ -82,7 +85,7 @@ export function createBond(edges: Edge[], primary: Lane, deliver: (text: string)
   }
   const hooks: Hooks = { receive, up: lane => {
     if (stopped) { lane.stop(); return }
-    const state = { seenProbe: false, born: performance.now(), ping: 0, sent: 0, rtt: 0, last: 0, avoid: 0 }
+    const state = { seenProbe: false, born: performance.now(), timing: new BondTiming(lane.kind === 'udp'), avoid: 0 }
     lanes.set(lane, state)
     if (active) ping(lane, state, performance.now())
   }, down: lane => { lanes.delete(lane) } }
@@ -97,18 +100,32 @@ export function createBond(edges: Edge[], primary: Lane, deliver: (text: string)
     if (!active || stopped) return
     const now = performance.now()
     for (const [lane, s] of lanes) {
-      if ((lane.kind === 'udp' || lane.kind === 'tcp') && now - (s.last || s.born) > 30000) { lane.stop(); continue }
-      if (now - s.sent > (s.last ? 10000 : 1000)) ping(lane, s, now)
+      if ((lane.kind === 'udp' || lane.kind === 'tcp') && now - (s.timing.last || s.born) > 30000) { lane.stop(); continue }
+      if (s.timing.probeDue(now)) ping(lane, s, now)
     }
     if (!best('') && now >= graceUntil) { fail(); return }
+    let localRepairs = 4
     for (const entry of waiting.values()) {
-      if (now - entry.first > 12000) { fail(); return }
+      if (now - entry.first > waitingTimeoutMs) {
+        // A direct copy that failed to return cannot tear down a live primary session. Only
+        // the already sealed W1 packet moves; the RPC is never re-issued or re-sealed.
+        const fallback = lanes.get(primary)
+        if (entry.lane === primary || fallback === undefined || !primary.send(entry.packet)) { fail(); return }
+        const previous = lanes.get(entry.lane)
+        if (previous !== undefined) previous.avoid = now + 10_000
+        entry.lane = primary; entry.at = now; entry.first = now; entry.repaired = true
+        continue
+      }
       const s = lanes.get(entry.lane)
-      if (s && now - entry.at < Math.max(250, s.rtt * 3)) continue
+      if (s && now - entry.at < s.timing.repairAfter) continue
+      if (s && !entry.repaired && entry.lane.kind === 'udp' && entry.packet.length <= 1024 && localRepairs > 0 &&
+        s.avoid <= now && !s.timing.suspect(now) && entry.lane.send(entry.packet)) {
+        entry.at = now; entry.repaired = true; localRepairs--; continue
+      }
       const other = best(entry.packet, entry.lane) ?? (now - entry.at >= 1200 ? best(entry.packet) : undefined)
       if (!other) continue
-      if (s) s.avoid = now + 10000
-      if (other.send(entry.packet)) { entry.lane = other; entry.at = now }
+      if (s && other !== entry.lane) s.avoid = now + 10000
+      if (other.send(entry.packet)) { if (other !== entry.lane) entry.first = now; entry.lane = other; entry.at = now; entry.repaired = true }
     }
   }, 100)
   tick.unref()
@@ -135,7 +152,7 @@ export function createBond(edges: Edge[], primary: Lane, deliver: (text: string)
       if (lane && !lane.send(packet)) { lane = best(packet, lane); if (lane && !lane.send(packet)) lane = undefined }
       const now = performance.now()
       if (!lane && now >= graceUntil) { fail(); return true }
-      waiting.set(n, { packet, first: now, at: now, lane: lane ?? primary })
+      waiting.set(n, { packet, first: now, at: now, lane: lane ?? primary, repaired: false })
       return true
     },
     stop(): void {

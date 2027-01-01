@@ -187,12 +187,12 @@ export function buildWinBashTool(
         type: 'string',
         required: true,
         description:
-          "The bash command to run in this session's persistent shell. Any number of lines; the working directory and exported variables from earlier win_bash calls are still in effect.",
+          "The bash command to run in this session's persistent shell. Any number of lines; the working directory and exported variables from earlier win_bash calls remain in effect unless a result announces that the shell was reclaimed or stopped.",
       },
       workdir: {
         type: 'string',
         description:
-          "Working directory for this command. Omitted keeps the shell's current directory, which is the session workspace until a command cds elsewhere. A relative path resolves against that directory.",
+          "Working directory for this command. Omitted keeps the live shell's current directory, which is the session workspace until a command cds elsewhere. A relative path resolves against that directory; a replacement shell starts in the session workspace.",
       },
       timeoutMs: {
         type: 'integer',

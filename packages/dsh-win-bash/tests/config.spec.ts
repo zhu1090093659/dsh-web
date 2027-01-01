@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
   CONFIG_DEFAULTS,
+  DEFAULT_IDLE_TIMEOUT_MS,
   DEFAULT_ENABLE_RUN_IN_BACKGROUND,
   DEFAULT_REPLACE_PWSH,
   DEFAULT_TIMEOUT_MS,
+  IDLE_TIMEOUT_MAX_MS,
+  IDLE_TIMEOUT_MIN_MS,
   TIMEOUT_MAX_MS,
   TIMEOUT_MIN_MS,
   resolveConfig,
@@ -18,6 +21,15 @@ describe('configuration resolution', () => {
     // Then the tool runs with the documented defaults.
     expect(config).toEqual(CONFIG_DEFAULTS)
     expect(config.timeoutMs).toBe(DEFAULT_TIMEOUT_MS)
+    expect(config.idleTimeoutMs).toBe(DEFAULT_IDLE_TIMEOUT_MS)
+  })
+
+  it('operator disabling idle reclamation gets the opt-out preserved', () => {
+    // Given a profile row that explicitly keeps its idle shell,
+    // When the config is resolved,
+    const config = resolveConfig({ idleTimeoutMs: 0 })
+    // Then zero survives instead of being replaced by the default.
+    expect(config.idleTimeoutMs).toBe(0)
   })
 
   it('operator overriding one field gets that field and the defaults for the rest', () => {
@@ -121,16 +133,18 @@ describe('configuration rejection', () => {
   })
 
   it('operator supplying an out-of-range value for every bounded field gets one violation each', () => {
-    // Given a config whose three numeric fields are all outside their ranges,
+    // Given a config whose four numeric fields are all outside their ranges,
     const violations = validateConfig({
       ...CONFIG_DEFAULTS,
       timeoutMs: 0,
+      idleTimeoutMs: IDLE_TIMEOUT_MIN_MS - 1,
       maxStdoutBytes: Number.MAX_SAFE_INTEGER,
       maxStderrBytes: -1,
     })
     // When the config is validated,
     // Then each offending field is reported separately.
-    expect(violations.map(v => v.field)).toEqual(['timeoutMs', 'maxStdoutBytes', 'maxStderrBytes'])
+    expect(violations.map(v => v.field)).toEqual(['timeoutMs', 'idleTimeoutMs', 'maxStdoutBytes', 'maxStderrBytes'])
+    expect(violations[1]?.message).toContain(IDLE_TIMEOUT_MAX_MS.toString())
   })
 
   it('operator supplying a non-boolean replacement switch gets a rejection naming the field', () => {
@@ -154,6 +168,7 @@ describe('configuration rejection', () => {
     const violations = validateConfig({
       ...CONFIG_DEFAULTS,
       timeoutMs: TIMEOUT_MAX_MS,
+      idleTimeoutMs: IDLE_TIMEOUT_MAX_MS,
       maxStdoutBytes: 1024 * 1024,
       maxStderrBytes: 512 * 1024,
     })

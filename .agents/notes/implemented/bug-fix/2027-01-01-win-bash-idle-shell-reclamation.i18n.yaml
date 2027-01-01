@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2027-01-01-win-bash-idle-shell-reclamation.md: eac47d65f5c4602f1b42285d273725ab1e89b0ff
+2027-01-01-win-bash-idle-shell-reclamation.zh.md: 2c5f160083e61b0c147b101220afadd2913cd8af

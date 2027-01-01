@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Windows Bash",
-    "description": "为 Windows 会话提供常驻 bash"
+    "description": "为 Windows 会话提供持久 bash"
   }
 }

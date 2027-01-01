@@ -289,6 +289,7 @@ export function tailBytes(text: string, budget: number): { text: string, truncat
 export class ShellRegistry {
   private readonly shells = new Map<object, LiveShell>()
   private readonly queues = new WeakMap<object, Promise<void>>()
+  private readonly running = new WeakMap<object, number>()
 
   constructor(
     private readonly subprocess: SubprocessRuntime,
@@ -304,6 +305,11 @@ export class ShellRegistry {
     return shell !== undefined && !shell.exited
   }
 
+  stateOf(owner: object): 'none' | 'idle' | 'busy' {
+    if (!this.has(owner)) return 'none'
+    return (this.running.get(owner) ?? 0) > 0 ? 'busy' : 'idle'
+  }
+
   async run(
     owner: object,
     runtime: { bash: string, bin: string },
@@ -311,11 +317,18 @@ export class ShellRegistry {
     command: string,
     budget: RunBudget,
   ): Promise<ShellResult> {
+    this.running.set(owner, (this.running.get(owner) ?? 0) + 1)
     const previous = this.queues.get(owner) ?? Promise.resolve()
     const current = previous.then(() => this.runSerialized(owner, runtime, cwd, command, budget))
     const settled = current.then(() => undefined, () => undefined)
     this.queues.set(owner, settled)
-    return await current
+    try {
+      return await current
+    } finally {
+      const remaining = (this.running.get(owner) ?? 1) - 1
+      if (remaining <= 0) this.running.delete(owner)
+      else this.running.set(owner, remaining)
+    }
   }
 
   private async runSerialized(

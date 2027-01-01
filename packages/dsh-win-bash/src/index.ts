@@ -110,6 +110,57 @@ export function registerWinBash(ctx: Context, config: WinBashConfig, runtime: Ru
     void shells.dispose(agent, 'the owning agent was disposed')
   })
 
+  const agentForSession = (session: unknown): object | undefined => {
+    if (session === null || typeof session !== 'object') return undefined
+    const id = (session as { readonly id?: unknown }).id
+    if (typeof id !== 'string' || id === '') return undefined
+    try {
+      const registry = (ctx as { get?: (name: string) => unknown }).get?.('agents') as { get?: (sid: string) => unknown } | undefined
+      const found = registry?.get?.(id)
+      return found !== null && typeof found === 'object' ? found : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  const modeOfEvent = (event: unknown): string | undefined => {
+    if (event === null || typeof event !== 'object') return undefined
+    const record = event as { readonly type?: unknown; readonly data?: unknown }
+    if (record.type !== 'sandbox/mode') return undefined
+    const data = record.data as { readonly mode?: unknown } | undefined
+    return typeof data?.mode === 'string' ? data.mode : undefined
+  }
+
+  // DSH 0.4.1-alpha.2+: synchronously refuse downgrading sandbox mode mid-command, and dispose idle unconfined shells.
+  const onBeforeAppend = (session: unknown, event: unknown): Error | undefined => {
+    const mode = modeOfEvent(event)
+    if (mode === undefined || mode === 'danger-full-access') return undefined
+    const owner = agentForSession(session)
+    if (owner === undefined) return undefined
+    const state = shells.stateOf(owner)
+    if (state === 'busy') {
+      return new Error('cannot switch sandbox mode while a win_bash command is still running; wait for it to finish or cancel it first')
+    }
+    if (state === 'idle') {
+      void shells.dispose(owner, 'sandbox mode changed away from danger-full-access')
+    }
+    return undefined
+  }
+  ctx.on('session/before-append' as never, onBeforeAppend as never, { global: true })
+
+  // DSH 0.4.0-rc.2 fallback: dispose idle unconfined shells after sandbox/mode commits.
+  ctx.on('internal/dispatch', (_dispatchMode, eventName, args) => {
+    if (eventName !== 'session/event' || !Array.isArray(args)) return
+    const [session, event] = args as [unknown, unknown]
+    const mode = modeOfEvent(event)
+    if (mode === undefined || mode === 'danger-full-access') return
+    queueMicrotask(() => {
+      const owner = agentForSession(session)
+      if (owner === undefined || shells.stateOf(owner) !== 'idle') return
+      void shells.dispose(owner, 'sandbox mode changed away from danger-full-access')
+    })
+  }, { global: true })
+
   if (config.replacePwsh) installPwshReplacement(ctx)
 }
 

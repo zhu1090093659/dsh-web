@@ -5,6 +5,8 @@ export const METHOD_TRANSPORT_ROUTES = 'transport.routes.v1'
 export const METHOD_TRANSPORT_BOND = 'transport.bond.v1'
 export const CAP_AUTO_DIRECT = 'transport.auto-direct.v1'
 export const CAP_DIRECT_QUIC = 'transport.direct-quic.v1'
+export const CAP_WEBRTC = 'transport.webrtc.v1'
+export const METHOD_TRANSPORT_WEBRTC = 'transport.webrtc.v1'
 export const METHOD_SESSION_LIST = 'session.list'
 export const METHOD_SESSION_TITLES = 'session.titles'
 export const METHOD_SESSION_SNAPSHOT = 'session.snapshot'
@@ -172,6 +174,7 @@ export const KNOWN_METHODS: ReadonlySet<string> = new Set([
   METHOD_HELLO,
   METHOD_TRANSPORT_ROUTES,
   METHOD_TRANSPORT_BOND,
+  METHOD_TRANSPORT_WEBRTC,
   METHOD_SESSION_LIST,
   METHOD_SESSION_TITLES,
   METHOD_SESSION_SNAPSHOT,
@@ -259,6 +262,7 @@ export const KNOWN_METHODS: ReadonlySet<string> = new Set([
 export const METHOD_CAPABILITY: ReadonlyMap<string, string> = new Map([
   [METHOD_TRANSPORT_ROUTES, METHOD_TRANSPORT_ROUTES],
   [METHOD_TRANSPORT_BOND, METHOD_TRANSPORT_BOND],
+  [METHOD_TRANSPORT_WEBRTC, CAP_WEBRTC],
   [METHOD_APPROVAL_LIST, CAP_APPROVALS_QUERY],
   [METHOD_PUSH_PREFS, CAP_PUSH_PREFS],
   [METHOD_HOST_READINESS, CAP_HOST_OPS],

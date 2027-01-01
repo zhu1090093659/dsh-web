@@ -3,6 +3,7 @@ import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import type { DesktopQUIC } from './direct-quic.ts'
 import { createBond } from './bond.ts'
+import { WebRtcHost, webRtcOptions } from './webrtc.ts'
 import { autoOptions, type AutoOptions } from './auto-direct.ts'
 import { configuredEdges, type Edge } from './bond-paths.ts'
 import type { BridgeTransport, ConnectionAuth } from '../core/connection.ts'
@@ -222,8 +223,10 @@ export class WebSocketCarrier implements BridgeTransport {
   readonly #aead: AeadSession | undefined
 
   #bond: ReturnType<typeof createBond> | undefined
-  readonly openBond?: (standby: boolean, direct: boolean, auto: boolean) => Record<string, unknown> | undefined
+  #webrtc: WebRtcHost | undefined
+  readonly openBond?: (standby: boolean, direct: boolean, auto: boolean, webrtc: boolean) => Record<string, unknown> | undefined
   readonly hasRegions: boolean
+  readonly hasWebrtc: boolean
   readonly quicReady: () => boolean
   readonly hasAuto: boolean
 
@@ -231,25 +234,37 @@ export class WebSocketCarrier implements BridgeTransport {
     return this.#bond?.exchange?.(payload) ?? Promise.resolve({})
   }
 
+  async exchangeWebRtc(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    if (!this.#webrtc || this.#closed || this.#aead?.ready !== true || !this.#bond) return {}
+    try { return await this.#webrtc.exchange(payload) } catch { return {} }
+  }
+
   constructor(socket: Duplex, options: {
     readonly aead?: WebSocketAeadOptions; readonly edges?: Edge[]; readonly quic?: DesktopQUIC
-    readonly auto?: AutoOptions | false | undefined
+    readonly auto?: AutoOptions | false | undefined; readonly webrtc?: ReturnType<typeof webRtcOptions>
   } = {}) {
     this.#socket = socket
     const edges = options.edges ?? []
     this.hasRegions = edges.length > 0
     this.quicReady = () => options.quic?.ready() === true
     this.hasAuto = !!options.auto
-    if (this.hasRegions || options.quic || this.hasAuto) this.openBond = (standby, direct, auto) => {
+    const webrtc = options.webrtc === undefined ? webRtcOptions() : options.webrtc
+    this.hasWebrtc = webrtc !== undefined
+    if (this.hasRegions || options.quic || this.hasAuto || this.hasWebrtc) this.openBond = (standby, direct, auto, allowWebrtc) => {
       if (this.#closed || !this.#aead?.ready || this.#bond) return undefined
       const listener = direct && this.quicReady() ? options.quic : undefined
       const discovery = auto && !standby && options.auto ? options.auto : undefined
-      if (!this.hasRegions && !listener && !discovery) return undefined
-      this.#bond = createBond(edges, { kind: 'primary', stop: () => {}, send: packet => {
+      const webrtcLane = webrtc !== undefined && allowWebrtc ? webrtc : undefined
+      if (!this.hasRegions && !listener && !discovery && !webrtcLane) return undefined
+      const bond = createBond(edges, { kind: 'primary', stop: () => {}, send: packet => {
         if (this.#closed || !socket.writable) return false
         socket.write(encodeTextFrame(packet)); return true
       } }, text => this.#aead?.handleText(text), () => this.close(1011, 'all paths failed'), standby, listener, discovery)
-      return this.#bond.offer
+      this.#bond = bond
+      if (webrtcLane) this.#webrtc = new WebRtcHost(webrtcLane, {
+        up: lane => bond.attach(lane), down: lane => bond.remove(lane), receive: (lane, packet) => bond.laneReceive(lane, packet),
+      })
+      return { ...bond.offer, ...(webrtcLane ? { webrtc: true } : {}) }
     }
     // Subscribe before the handshake so post-upgrade frames cannot remain unread in the socket buffer.
 
@@ -523,6 +538,7 @@ export class WebSocketCarrier implements BridgeTransport {
   }
 
   #notifyClose(): void {
+    this.#webrtc?.stop(); this.#webrtc = undefined
     this.#bond?.stop()
     const handler = this.#onClose
     this.#onClose = undefined

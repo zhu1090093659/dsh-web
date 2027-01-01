@@ -359,7 +359,9 @@ curl -s http://127.0.0.1:3080/remote-bridge/pair/token
 
 使用兼容的 Whale 手机扫描公网配对码，保留自动选择。中继负责配对、信令和回退。手机在已配对设备 AEAD 会话内验证签名目录后，双方可通过 `transport.bond.v1` 协商 `transport.auto-direct.v1`，无需开启 `lanBind`、安装边缘程序、手动映射端口或另配证书。只有收到通过认证的业务回执，才算经 UDP 交付。UDP 被阻断或网络映射变化时中继仍可承载流量。这是加密 UDP，不是 QUIC。
 
-宿主进程的 `DSH_REMOTE_AUTO_DIRECT` 控制本扩展。未设置或 `all` 依次尝试同网段私网 IPv4、公网 IPv6 和 IPv4 打洞；`lan` 限制到局域网；`off` 关闭，无法识别的非空值也会关闭。更改后重新加载宿主桥。双方使用临时 UDP 端口，只与已配对的对端交换候选。IPv4 打洞默认使用 `stun.cloudflare.com:3478`。这一第三方可看到源 IP、端口、时间和随机事务标识，不接收对端地址、凭据、密钥或消息，也不转发业务。`lan` 和 `off` 均不访问此外部观测服务。
+宿主进程的 `DSH_REMOTE_AUTO_DIRECT` 控制本扩展。未设置或 `all` 依次尝试同网段私网 IPv4、公网 IPv6 和 IPv4 打洞；`lan` 限制到局域网；`off` 关闭，无法识别的非空值也会关闭。更改后重新加载宿主桥。双方使用临时 UDP 端口，只与已配对的对端交换候选。IPv4 打洞默认自动查询共用的 12 项公开 STUN 池。这些第三方可看到源 IP、端口、时间和随机事务标识，不接收对端地址、凭据、密钥或消息，均不转发业务。`lan` 和 `off` 均不访问这些外部观测服务。
+
+第二种可选承载是 WebRTC DataChannel（`transport.webrtc.v1`），与现有路径并行竞速。同时声明该能力的兼容手机会在加密 bond offer 中收到 `webrtc: true`，并只经已配对 AEAD 通道交换 SDP。有序可靠通道承载与其他备路相同的 HMAC 认证 W1 帧，超过 60,000 字节时按有界二进制分片；两端只在通道 open 且 W1 探测通过后才注册它。中继、UDP/TCP/QUIC 路径和单 writer 都保持原状，所以一次 ICE 失败或通道关闭本身不会拆掉主会话。瞬时 ICE 断开有 5 秒恢复窗，45 秒未验证的通道会被移除。`DSH_REMOTE_WEBRTC` 默认开启；`off`、`0`、`false` 及无法识别的非空值关闭它。`DSH_REMOTE_WEBRTC_ICE_SERVERS` 接受最多 12 个含 STUN/TURN 地址的 JSON 服务器对象，TURN 必须同时有用户名和凭据；无效 JSON 会关闭扩展，而不是静默丢掉用户配置的中继分配。默认 STUN 池共 12 项，与原生客户端一致，覆盖 Cloudflare、Google、小米、哔哩哔哩、Nextcloud、HITV、斗鱼、BlackBerry、hot-chilli、VoIPBuster、SIPNET，端口包括 3478、19302、18000、443。原生客户端当前不会收到宿主 TURN 凭据，因此这不等同于端到端的 TURN 保证。WebRTC 的 DTLS 不是配对信任根：SDP 留在已配对 AEAD 内，每条 W1 帧仍通过自己的会话 HMAC 和内层 AEAD。
 
 如果还需要局域网 WebSocket，在可信网络保留 `relay`，并设置 `lanBind: true`。两条线路同时就绪时，公网配对二维码在 fragment 里附加可选的 `&lan=`，存放经 URL 编码的私网 IPv4 WebSocket 地址，不进入升级请求。若码中只有局域网地址而需要外网访问，等公网租约就绪后重新取码。请勿公开二维码或复制的链接。
 

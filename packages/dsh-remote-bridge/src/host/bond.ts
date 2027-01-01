@@ -31,7 +31,8 @@ export function createBond(edges: Edge[], primary: Lane, deliver: (text: string)
     if (standby && except !== primary && lanes.has(primary) && (lanes.get(primary)?.avoid ?? 0) <= now) return primary
     for (const [lane, s] of lanes) {
       if (except === lane || (lane.kind === 'udp' && packet.length > (lane.datagramLimit ?? 1200)) ||
-        (lane.kind === 'tcp' && packet.length > 65536)) continue
+        (lane.kind === 'tcp' && packet.length > 65536) ||
+        (lane.kind === 'webrtc' && packet.length > (lane.datagramLimit ?? 10485760))) continue
       if (lane !== primary && (s.timing.last === 0 || now - s.timing.last > 25000)) continue
       const latency = (s.timing.rtt || 500) + (lane.kind === 'region' ? 10 : lane === primary ? 5 : 0)
         + (s.avoid > now || s.timing.suspect(now) ? 10000 : 0)
@@ -100,6 +101,7 @@ export function createBond(edges: Edge[], primary: Lane, deliver: (text: string)
     if (!active || stopped) return
     const now = performance.now()
     for (const [lane, s] of lanes) {
+      if (lane.kind === 'webrtc' && now - (s.timing.last || s.born) > 45000) { lane.stop(); continue }
       if ((lane.kind === 'udp' || lane.kind === 'tcp') && now - (s.timing.last || s.born) > 30000) { lane.stop(); continue }
       if (s.timing.probeDue(now)) ping(lane, s, now)
     }
@@ -137,9 +139,16 @@ export function createBond(edges: Edge[], primary: Lane, deliver: (text: string)
       try { return await paths.exchange(request) } catch { return {} }
     } : undefined,
     receive: (packet: string) => receive(primary, packet),
+    attach: (lane: Lane) => hooks.up(lane),
+    remove: (lane: Lane) => hooks.down(lane),
+    laneReceive: (lane: Lane, packet: string) => receive(lane, packet),
     detached: () => {
       lanes.delete(primary)
-      if (!active || stopped || (!regions.length && !direct && (!paths || !best('')))) return false
+      if (!active || stopped) return false
+      // A live alternate lane (including an authenticated WebRTC data channel) carries the session.
+      // Pending automatic discovery keeps the old bounded grace only when a lane exists or the
+      // legacy automatic/region sources were configured; an unconfirmed WebRTC probe alone does not.
+      if (!regions.length && !direct && (!paths || !best('')) && lanes.size === 0) return false
       if (!graceUntil) graceUntil = performance.now() + 3000
       return true
     },

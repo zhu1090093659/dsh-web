@@ -72,8 +72,10 @@ import {
   METHOD_HELLO,
   CAP_TRANSPORT_P2P,
   CAP_AUTO_DIRECT,
+  CAP_WEBRTC,
   CAP_DIRECT_QUIC,
   METHOD_TRANSPORT_BOND,
+  METHOD_TRANSPORT_WEBRTC,
   METHOD_TRANSPORT_ROUTES,
   METHOD_JOBS_LIST,
   METHOD_PAIR_BEGIN,
@@ -171,8 +173,10 @@ export interface BridgeTransport {
   hasRegions?: boolean
   quicReady?: () => boolean
   hasAuto?: boolean
+  hasWebrtc?: boolean
   exchangeDirect?: (payload: Record<string, unknown>) => Promise<Record<string, unknown>>
-  openBond?: (standby: boolean, direct: boolean, auto: boolean) => Record<string, unknown> | undefined
+  exchangeWebRtc?: (payload: Record<string, unknown>) => Promise<Record<string, unknown>>
+  openBond?: (standby: boolean, direct: boolean, auto: boolean, webrtc: boolean) => Record<string, unknown> | undefined
 }
 
 export interface RelayTierFace {
@@ -1088,8 +1092,15 @@ export class BridgeConnection {
         }
         const offer = paired && frame.p.exchange === undefined
           ? this.#transport.openBond?.(frame.p.standby === true, this.declares(CAP_DIRECT_QUIC) && frame.p.direct === true,
-            auto && frame.p.auto === true) : undefined
+            auto && frame.p.auto === true, this.declares(CAP_WEBRTC)) : undefined
         return offer === undefined ? refusal(CODE_UNKNOWN_METHOD, `unknown method ${frame.m}`) : { ok: true, r: offer }
+      }
+      case METHOD_TRANSPORT_WEBRTC: {
+        const exchange = this.#transport.exchangeWebRtc?.bind(this.#transport)
+        const enabled = this.paired && this.declares(METHOD_TRANSPORT_WEBRTC) &&
+          this.#transport.hasWebrtc === true && this.#routes() !== undefined && exchange !== undefined
+        if (!enabled) return refusal(CODE_UNKNOWN_METHOD, `unknown method ${frame.m}`)
+        return { ok: true, r: await exchange(frame.p) }
       }
       case METHOD_TRANSPORT_ROUTES: {
         const transport = this.#routes()
@@ -1268,9 +1279,11 @@ export class BridgeConnection {
     if (transport !== undefined && this.declares(METHOD_TRANSPORT_BOND) && this.#transport.openBond) {
       const direct = this.declares(CAP_DIRECT_QUIC) && this.#transport.quicReady?.() === true
       const auto = this.declares(CAP_AUTO_DIRECT) && this.#transport.hasAuto === true
-      if (direct || this.#transport.hasRegions || auto) capabilities.push(METHOD_TRANSPORT_BOND)
+      const webrtc = this.declares(METHOD_TRANSPORT_WEBRTC) && this.#transport.hasWebrtc === true
+      if (direct || this.#transport.hasRegions || auto || webrtc) capabilities.push(METHOD_TRANSPORT_BOND)
       if (auto) capabilities.push(CAP_AUTO_DIRECT)
       if (direct) capabilities.push(CAP_DIRECT_QUIC)
+      if (webrtc) capabilities.push(CAP_WEBRTC)
     }
     return {
       ok: true,

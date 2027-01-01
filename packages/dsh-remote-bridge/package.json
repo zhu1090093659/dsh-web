@@ -63,6 +63,7 @@
   "dependencies": {
     "cloudflared": "^0.7.3",
     "qrcode.react": "^4.2.0",
+    "werift": "0.29.5",
     "yaml": "^2.8.2"
   },
   "peerDependencies": {

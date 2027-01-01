@@ -7,7 +7,7 @@ import { privateIPv4 } from './lan.ts'
 export interface Edge { origin: string; secret: string; match?: string; loopbackFixture?: boolean }
 interface Endpoint { host: string; port: number }
 export interface Lane {
-  kind: 'primary' | 'region' | 'udp' | 'tcp' | 'quic'
+  kind: 'primary' | 'region' | 'udp' | 'tcp' | 'quic' | 'webrtc'
   datagramLimit?: number
   confirmed?: () => void
   send: (packet: string) => boolean

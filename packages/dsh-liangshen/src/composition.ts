@@ -5,7 +5,6 @@
  */
 
 import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
@@ -405,36 +404,6 @@ export function readPresetDefinition(id: string, dir: string): PresetDefinition 
   }
 }
 
-const OPTIONAL_ORCHESTRATION_PACKAGES = new Set([
-  '@deepseek-ai/dsh-workflow-ptc',
-  '@deepseek-ai/dsh-tool-workflow',
-  '@deepseek-ai/dsh-tool-ralph',
-  '@deepseek-ai/dsh-tool-cua',
-])
-
-/** Keep optional orchestration on hosts that provide it and omit it after upstream removal. */
-export function omitUnavailablePresetRows(
-  rows: PresetDefinition['plugins'],
-  available: (specifier: string) => boolean,
-): PresetDefinition['plugins'] {
-  return rows.flatMap((row) => {
-    if (typeof row.name === 'string' && OPTIONAL_ORCHESTRATION_PACKAGES.has(row.name) && !available(row.name)) return []
-    if (!Array.isArray(row.config)) return [row]
-    return [{ ...row, config: omitUnavailablePresetRows(row.config as PresetDefinition['plugins'], available) }]
-  })
-}
-
-/** Resolve optional rows from the same config project that mounts the preset. */
-export function presetPackageAvailable(baseUrl: string | undefined, specifier: string): boolean {
-  if (baseUrl === undefined) return false
-  try {
-    createRequire(baseUrl).resolve(`${specifier}/package.json`)
-    return true
-  } catch {
-    return false
-  }
-}
-
 /** Map plugin Config fields onto declared preset rows; absent values write no key. */
 export interface PresetOverrides {
   presentation?: string
@@ -486,7 +455,7 @@ export function applyPresetOverrides(
   const table = overrideTargets(overrides)
   return rows.map((row) => {
     const id = (row as CompositionRow).id
-    if ((id === 'tool-registry-ptc' || id === 'tool-executor-ptc') && overrides.presentation !== undefined) {
+    if (id === 'tool-registry-ptc' && overrides.presentation !== undefined) {
       return { ...row, disabled: overrides.presentation !== 'ptc' }
     }
     const target = table.find(([targetId]) => targetId === id)

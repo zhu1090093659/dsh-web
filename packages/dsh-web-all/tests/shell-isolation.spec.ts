@@ -213,19 +213,18 @@ describe('dsh-web-all fault-isolation shell (real boot)', () => {
     expect(used).toHaveLength(1)
     expect(fallbackUsed).toHaveLength(0)
 
-    // Given a context whose fiber is already inactive during unload
+    // Given a context whose ctx.use rejects with NOT_LIVE while the shell fiber is still live
     const unloadingUsed: unknown[] = []
     const unloadingCtx = {
       inject: vi.fn(),
       effect: vi.fn(() => () => {}),
       on: vi.fn(),
-      fiber: { isLive: false },
       use: vi.fn((plugin: unknown) => { unloadingUsed.push(plugin); throw Object.assign(new Error('not live'), { code: 'NOT_LIVE' }) }),
     }
-    // When mounting completes after fiber unload begins
+    // When mounting races with the fiber unload
     await apply(unloadingCtx as any, { plugin: 'node:events' })
-    // Then ctx.use is skipped for the unloading row
-    expect(unloadingUsed).toEqual([])
+    // Then ctx.use was attempted and its NOT_LIVE rejection was swallowed
+    expect(unloadingUsed).toHaveLength(1)
   })
 })
 

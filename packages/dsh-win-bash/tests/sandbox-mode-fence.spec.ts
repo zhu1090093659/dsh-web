@@ -42,7 +42,7 @@ describe('dsh-win-bash sandbox/mode fence', () => {
     expect(registry.stateOf(owner)).toBe('none')
   })
 
-  it('operator sees sandbox/mode downgrade refused while busy and idle shells disposed via session/before-append', async () => {
+  it('operator sees sandbox/mode downgrade refused while busy and idle shells disposed via session/event', async () => {
     // Given a registered win_bash plugin with a fake agent and session
     const ctx = new Context()
     const disposedReasons: string[] = []

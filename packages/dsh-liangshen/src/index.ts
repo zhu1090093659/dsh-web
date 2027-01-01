@@ -11,7 +11,7 @@ import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type { SettingsNamespace } from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import z from '@deepseek-ai/schemastery'
-import { applyPresetOverrides, omitUnavailablePresetRows, presetPackageAvailable, readPresetDefinition } from './composition.ts'
+import { applyPresetOverrides, readPresetDefinition } from './composition.ts'
 import { LIANGSHEN_PRESET_ID } from './core/lever.ts'
 import { PREDICTION_TIMING_CHOICES, type PredictionTiming } from './core/prediction.ts'
 import { mountOnce } from './mount-once.ts'
@@ -175,9 +175,8 @@ export function bundledPresetDir(): string {
   return fileURLToPath(new URL('../presets/liangshen/', import.meta.url))
 }
 
-function declaration(ctx: Context, base: PresetDefinition, values: ResolvedConfig): PresetDefinition {
-  const plugins = omitUnavailablePresetRows(base.plugins, specifier => presetPackageAvailable(ctx.baseUrl, specifier))
-  return { ...base, plugins: applyPresetOverrides(plugins, values) }
+function declaration(base: PresetDefinition, values: ResolvedConfig): PresetDefinition {
+  return { ...base, plugins: applyPresetOverrides(base.plugins, values) }
 }
 
 export const apply = mountOnce('@linxin666/dsh-liangshen', applyImpl)
@@ -245,7 +244,7 @@ function applyImpl(ctx: Context, config?: Config): void {
         return
       }
       try {
-        release = await registry.register(declaration(ctx, baseDefinition(), values))
+        release = await registry.register(declaration(baseDefinition(), values))
         registryMissing = false
         ctx.logger?.info?.(`liangshen: preset ${LIANGSHEN_PRESET_ID} declared`)
       } catch (error) {

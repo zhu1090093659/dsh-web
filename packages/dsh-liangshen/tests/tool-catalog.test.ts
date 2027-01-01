@@ -751,16 +751,20 @@ describe('liangshen-tool-catalog', () => {
       'glob', 'grep', 'job_output', 'job_list', 'job_kill', 'todo_write',
       'create_goal', 'get_goal', 'update_goal', 'exit_plan_mode',
       'subagent', 'subagent_fork', 'list_subagent_models', 'send_message', 'list_agents', 'wait_agent', 'interrupt_agent',
-      'ask_user_question', 'web_search', 'skill', 'tool_activate', 'fact_register', 'ralph',
+      'ask_user_question', 'web_search', 'skill', 'tool_activate', 'fact_register',
       'list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource',
     ].sort()
-    expect([...CURATED_TOOL_SUMMARIES.keys()].sort()).toEqual(hostBuiltins)
+    const curatedBuiltins = hostBuiltins.filter(tool => tool !== 'web_search')
+    expect([...CURATED_TOOL_SUMMARIES.keys()].sort()).toEqual(curatedBuiltins)
+    expect(CURATED_TOOL_SUMMARIES.has('web_search')).toBe(false)
 
     expect(CURATED_TOOL_SUMMARIES.has('run_code')).toBe(false)
 
-    for (const tool of hostBuiltins) {
+    for (const tool of curatedBuiltins) {
       expect(toolSummary({ name: tool, description: 'x' }, 1)).toBe(CURATED_TOOL_SUMMARIES.get(tool))
     }
+    const nativeWebSearch = 'Search the web for current information or images. Returns an optional summary answer and a list of source URLs.'
+    expect(toolSummary({ name: 'web_search', description: nativeWebSearch }, 200)).toBe(nativeWebSearch)
     for (const line of CURATED_TOOL_SUMMARIES.values()) {
       expect(/^[\x20-\x7e]+$/u.test(line)).toBe(true)
       expect(line.length).toBeLessThanOrEqual(200)

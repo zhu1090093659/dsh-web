@@ -1,6 +1,5 @@
 
-import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
@@ -9,9 +8,7 @@ import { describe, expect, it } from 'vitest'
 import {
   CompositionError,
   applyPresetOverrides,
-  omitUnavailablePresetRows,
   parsePagedToolPatterns,
-  presetPackageAvailable,
   readCompositionRows,
   readPresetDefinition,
   readPresetMetadata,
@@ -430,73 +427,17 @@ describe('readPresetDefinition', () => {
   })
 })
 
-describe('optional orchestration rows', () => {
-  it('operator keeps workflow and ralph on hosts that still provide them', () => {
-    // Given a host with every optional package, When rows are reconciled,
-    // Then the complete composition survives.
-    expect(omitUnavailablePresetRows(rows(), () => true)).toEqual(rows())
-  })
-
-  it('operator omits workflow and ralph recursively after the host removes them', () => {
-    // Given a host without the optional orchestration packages, When rows are
-    // reconciled, Then their nested rows disappear without touching delegation.
-    const pruned = omitUnavailablePresetRows(rows(), () => false)
-    const serialized = JSON.stringify(pruned)
-    expect(serialized).not.toContain('@deepseek-ai/dsh-workflow-ptc')
-    expect(serialized).not.toContain('@deepseek-ai/dsh-tool-workflow')
-    expect(serialized).not.toContain('@deepseek-ai/dsh-tool-ralph')
-    expect(serialized).toContain('@deepseek-ai/dsh-tool-subagent')
-  })
-
-  it('operator omits tool-cua on rc.2 hosts lacking it and switches exposedTool by presentation on 0.4.1-alpha.1', () => {
+describe('presentation overrides on retained rows', () => {
+  it('operator switches tool-cua exposedTool by presentation on the retained tool-cua row', () => {
     // Given a preset containing tool-cua configured for ptc mode
     const cuaRows = [{ id: 'tool-cua', name: '@deepseek-ai/dsh-tool-cua', config: { exposedTool: 'cua' } }]
-    // When omitted on a host without tool-cua
-    // Then tool-cua is removed only when unavailable and exposedTool tracks presentation
-    expect(omitUnavailablePresetRows(cuaRows, spec => spec !== '@deepseek-ai/dsh-tool-cua')).toEqual([])
-    expect(omitUnavailablePresetRows(cuaRows, () => true)).toEqual(cuaRows)
+    // When presentation overrides are applied
+    // Then exposedTool tracks presentation
     expect(applyPresetOverrides(cuaRows, { presentation: 'native' })).toEqual([
       { id: 'tool-cua', name: '@deepseek-ai/dsh-tool-cua', config: { exposedTool: 'cua_run_code' } },
     ])
     expect(applyPresetOverrides(cuaRows, { presentation: 'ptc' })).toEqual([
       { id: 'tool-cua', name: '@deepseek-ai/dsh-tool-cua', config: { exposedTool: 'cua' } },
     ])
-  })
-
-  it('operator ignores optional packages available only from the host CLI tree', () => {
-    // Given a preset config project without tool-cua, while the CLI process can resolve it,
-    const root = mkdtempSync(join(tmpdir(), 'liangshen-package-probe-'))
-    const presetDir = join(root, 'preset')
-    const cliDir = join(root, 'cli')
-    const cuaDir = join(cliDir, 'node_modules', '@deepseek-ai', 'dsh-tool-cua')
-    mkdirSync(presetDir)
-    mkdirSync(cuaDir, { recursive: true })
-    writeFileSync(join(presetDir, 'package.json'), '{"name":"preset-fixture"}')
-    writeFileSync(join(cliDir, 'package.json'), '{"name":"cli-fixture"}')
-    writeFileSync(join(cuaDir, 'package.json'), JSON.stringify({
-      name: '@deepseek-ai/dsh-tool-cua',
-      exports: { './package.json': './package.json' },
-    }))
-    const originalArgv = process.argv[1]
-    process.argv[1] = join(cliDir, 'bin.js')
-    try {
-      // When availability is probed from the preset and host CLI config projects,
-      const presetBase = pathToFileURL(join(presetDir, 'cordis.patch.yml')).href
-      const cliBase = pathToFileURL(join(cliDir, 'cordis.patch.yml')).href
-      // Then only the project containing the optional package reports it available.
-      expect(presetPackageAvailable(presetBase, '@deepseek-ai/dsh-tool-cua')).toBe(false)
-      expect(presetPackageAvailable(cliBase, '@deepseek-ai/dsh-tool-cua')).toBe(true)
-    } finally {
-      process.argv[1] = originalArgv
-      unlinkSync(join(cuaDir, 'package.json'))
-      rmdirSync(cuaDir)
-      rmdirSync(join(cliDir, 'node_modules', '@deepseek-ai'))
-      rmdirSync(join(cliDir, 'node_modules'))
-      unlinkSync(join(cliDir, 'package.json'))
-      rmdirSync(cliDir)
-      unlinkSync(join(presetDir, 'package.json'))
-      rmdirSync(presetDir)
-      rmdirSync(root)
-    }
   })
 })

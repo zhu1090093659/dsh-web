@@ -33,10 +33,10 @@ import type { TeamDefinition, MemberDefinition } from './protocol.ts'
 import { PLUGIN_TOOL_SECTION_ORDERS, visibleToolText } from './tool-surface.ts'
 
 export async function applyAgentPreset(ctx: Context, sessionId: string, presetId: string): Promise<void> {
-  const agents = readService<{ get?(id: string): { ctx?: unknown } | undefined }>(ctx, 'agents', true)
+  const agents = readService<{ get?(id: string): { ctx?: unknown } | undefined }>(ctx, 'agents')
   const presets = readService<{
     select?(agent: unknown, id: string): Promise<unknown>
-  }>(ctx, 'agentPresets', true)
+  }>(ctx, 'agentPresets')
   const agent = agents?.get?.(sessionId)
   if (agent === undefined) return
   if (typeof presets?.select !== 'function') return
@@ -128,18 +128,18 @@ export function resolveWorkspaceRegistry(ctx: Context): WorkspaceRegistryFace | 
 }
 
 export function resolveCommandDispatcher(ctx: Context): CommandDispatcherFace | undefined {
-  const commands = readService<CommandDispatcherFace>(ctx, 'commands', false)
+  const commands = readService<CommandDispatcherFace>(ctx, 'commands')
   return commands !== undefined && typeof commands.execute === 'function' ? commands : undefined
 }
 
 /** Resolve per call so a late model provider can still serve descriptions. */
 export function resolveLlm(ctx: Context): LlmRuntime | undefined {
-  const llm = readService<{ stream?: unknown }>(ctx, 'llm', false)
+  const llm = readService<{ stream?: unknown }>(ctx, 'llm')
   return llm !== undefined && typeof llm.stream === 'function' ? llm as unknown as LlmRuntime : undefined
 }
 
 export function resolveAgents(ctx: Context): { get(sessionId: string): Agent | undefined } | undefined {
-  const agents = readService<{ get?: unknown }>(ctx, 'agents', false)
+  const agents = readService<{ get?: unknown }>(ctx, 'agents')
   return agents !== undefined && typeof agents.get === 'function' ? agents as { get(sessionId: string): Agent | undefined } : undefined
 }
 
@@ -165,7 +165,7 @@ export interface TeamModeFace {
 
 /** Resolve per use so a disabled Team service cannot block this row. */
 export function resolveTeamMode(ctx: Context): TeamModeFace | undefined {
-  const teams = readService<Partial<TeamModeFace>>(ctx, 'agentTeams', false)
+  const teams = readService<Partial<TeamModeFace>>(ctx, 'agentTeams')
   return teams !== undefined && typeof teams.setEnabled === 'function' && typeof teams.isEnabled === 'function'
     ? teams as TeamModeFace
     : undefined
@@ -274,7 +274,7 @@ export function apply(ctx: Context, config?: Config): void {
   const adapterRegistry = new HarnessAdapterRegistry()
   const harnessService = new HarnessHostService({
     adapters: adapterRegistry,
-    ssh: () => readService<HarnessSshFace>(ctx, 'dshSsh', true),
+    ssh: () => readService<HarnessSshFace>(ctx, 'dshSsh'),
   })
   const harnessSubagents = new HarnessSubagentRuntime({
     profiles: () => harnessService.profiles(),
@@ -286,7 +286,7 @@ export function apply(ctx: Context, config?: Config): void {
     cancelSession: id => harnessService.cancelSession(id),
     closeSession: id => harnessService.closeSession(id),
     tagActivation: (query, name) => harnessService.tagSessionActivation(query, name),
-    subagents: () => readService<HarnessSubagentsFace>(ctx, 'subagents', true),
+    subagents: () => readService<HarnessSubagentsFace>(ctx, 'subagents'),
     tools: () => resolveToolRegistry(ctx),
     warn: (message, error) => warn(ctx, '[dsh-agents] ' + message, error),
   })
@@ -304,7 +304,7 @@ export function apply(ctx: Context, config?: Config): void {
     harness: () => harnessService,
     harnessStarter: () => harnessSubagents,
     hasOwnAdapter: adapterId => adapterRegistry.get(adapterId) !== undefined,
-    subagents: () => readService<HarnessSubagentsFace>(ctx, 'subagents', true),
+    subagents: () => readService<HarnessSubagentsFace>(ctx, 'subagents'),
     resolvePreset: preset => resolvePinnedPreset(gateway, preset),
     bindMemberSession: binding => memberSessions.bind(binding),
   })
@@ -315,7 +315,7 @@ export function apply(ctx: Context, config?: Config): void {
       const teams = resolveTeamMode(ctx)
       if (agent !== undefined && teams !== undefined) {
         let root = agent.session.header.parentSession === undefined
-        const subagents = readService<HarnessSubagentsFace>(ctx, 'subagents', true)
+        const subagents = readService<HarnessSubagentsFace>(ctx, 'subagents')
         if (subagents?.rootOf !== undefined) {
           try { root = subagents.rootOf(agent) === agent } catch { /* keep the parentSession fallback */ }
         }
@@ -356,7 +356,7 @@ export function apply(ctx: Context, config?: Config): void {
       disposers.push(ctx.on('llm/adapters-updated', invalidateDiscovery))
       const nativeMirror = new NativeAgentMirror({
         harness: harnessService,
-        getService: name => readService(ctx, name, true),
+        getService: name => readService(ctx, name),
         emit: (event, ...args) => {
           try {
             // ctx.root string read fails strict inject checks; root lives on the Context.root symbol.
@@ -390,7 +390,7 @@ export function apply(ctx: Context, config?: Config): void {
       }
       const leadMonitor = new LeadReportMonitor({
         agents: () => resolveAgents(ctx),
-        subagents: () => readService<LeadSubagentsFace>(ctx, 'subagents', true),
+        subagents: () => readService<LeadSubagentsFace>(ctx, 'subagents'),
         tracksLead: tracksLeadReport,
         log: (message, detail) => warn(ctx, '[dsh-agents] ' + message, detail),
       })
@@ -418,7 +418,7 @@ export function apply(ctx: Context, config?: Config): void {
           closeAsk: (askId, reason) => leadMonitor.closeAsk(askId, reason),
         },
         usage: () => {
-          const face = readService<FormationUsageFace>(ctx, 'dshUsage', false)
+          const face = readService<FormationUsageFace>(ctx, 'dshUsage')
           return face !== undefined && typeof face.spendSince === 'function' ? face : undefined
         },
         skillBinder: createScopedSkillBinder(ctx),
@@ -558,13 +558,13 @@ export function apply(ctx: Context, config?: Config): void {
       if (inject !== undefined) {
         const injection = inject.call(ctx, ['subagents'], (scope: Context) => {
           scope.effect(() => {
-            harnessSubagents.attachSubagents(readService<HarnessSubagentsFace>(scope, 'subagents', true))
+            harnessSubagents.attachSubagents(readService<HarnessSubagentsFace>(scope, 'subagents'))
             return () => { harnessSubagents.attachSubagents(undefined) }
           }, 'dsh-agents: harness subagent providers')
         })
         disposers.push(() => { void injection.dispose?.() })
       } else {
-        harnessSubagents.attachSubagents(readService<HarnessSubagentsFace>(ctx, 'subagents', true))
+        harnessSubagents.attachSubagents(readService<HarnessSubagentsFace>(ctx, 'subagents'))
         harnessSubagents.sync()
       }
     } catch (error) {

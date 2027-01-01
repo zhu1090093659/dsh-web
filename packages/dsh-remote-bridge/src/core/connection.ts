@@ -883,9 +883,18 @@ export class BridgeConnection {
       this.#forget(existing)
       existing.controller.abort()
     }
+    const jobKey = scopeKey(sessionId)
+    const disposeWatch = this.#jobWatches.get(jobKey)
+    if (disposeWatch !== undefined) {
+      disposeWatch()
+      this.#jobWatches.delete(jobKey)
+    }
+    this.#jobSeen.delete(jobKey)
     this.#authorized.delete(sessionId)
     this.#deltaHolds.delete(sessionId)
     this.#lineage.delete(sessionId)
+    this.#queueResumeStates.delete(sessionId)
+    this.#queueResumeEpochs.delete(sessionId)
   }
 
 

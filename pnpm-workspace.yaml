@@ -83,6 +83,7 @@ minimumReleaseAgeExclude:
   - '@deepseek-ai/dsh-client-store@0.4.1-alpha.2'
   - '@deepseek-ai/dsh-client-ui-chat@0.4.1-alpha.2'
   - '@deepseek-ai/dsh-client-ui-conversation@0.4.1-alpha.2'
+  - '@deepseek-ai/dsh-client-ui-input-trigger@0.4.1-alpha.2'
   - '@deepseek-ai/dsh-client-ui-layout@0.4.1-alpha.2'
   - '@deepseek-ai/dsh-client-ui-plugin-manager@0.4.1-alpha.2'
   - '@deepseek-ai/dsh-client-ui-primitives@0.4.1-alpha.2'
@@ -158,4 +159,3 @@ minimumReleaseAgeExclude:
   - '@oxlint/binding-win32-ia32-msvc@1.88.0'
   - '@oxlint/binding-win32-x64-msvc@1.88.0'
   - oxlint@1.88.0
-  - '@deepseek-ai/dsh-client-ui-input-trigger@0.4.1-alpha.2'

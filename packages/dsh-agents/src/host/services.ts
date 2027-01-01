@@ -1,11 +1,11 @@
 /** Optional services must use ctx.get; an un-injected property read throws. */
 import type { Context } from '@deepseek-ai/cordis'
 
-/** Default to inactive providers so optional faces do not depend on load order. */
-export function readService<T>(ctx: Context, name: string, requireActive = true): T | undefined {
+/** Optional faces resolve through Cordis's single-argument ctx.get visibility. */
+export function readService<T>(ctx: Context, name: string): T | undefined {
   try {
-    const get = (ctx as { get?: (service: string, strict?: boolean) => unknown }).get
-    return typeof get === 'function' ? get.call(ctx, name, requireActive) as T | undefined : undefined
+    const get = (ctx as { get?: (service: string) => unknown }).get
+    return typeof get === 'function' ? get.call(ctx, name) as T | undefined : undefined
   } catch {
     return undefined
   }

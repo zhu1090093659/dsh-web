@@ -148,6 +148,11 @@ describe('the mounted plugin', () => {
     expect(host.listeners.has('user-questions/request')).toBe(true)
     expect(host.listeners.has('schedule/changed')).toBe(true)
     expect(typeof host.listeners.get('schedule/changed')).toBe('function')
+    expect(host.listeners.has('api-session/removed')).toBe(true)
+    const removed = host.listeners.get('api-session/removed')
+    expect(typeof removed).toBe('function')
+    expect(() => (removed as (sessionId: unknown) => void)('session-removed')).not.toThrow()
+    expect(() => (removed as (sessionId: unknown) => void)(41)).not.toThrow()
   })
 
   it('user upgrading on the mounted route has the greeting answered over the socket', async () => {

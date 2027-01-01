@@ -182,9 +182,9 @@ describe('liangshen preset composition', () => {
   })
 
   it('keeps run_code the only model-authored orchestration surface', () => {
-    const workflow = row('workflow-ptc')
-    expect(workflow).toContain("name: '@deepseek-ai/dsh-tool-workflow'")
-    expect(workflow).toContain('disabled: true')
+    expect(preset).not.toContain('workflow-ptc')
+    expect(preset).not.toContain('@deepseek-ai/dsh-tool-workflow')
+    expect(preset).not.toContain('@deepseek-ai/dsh-tool-ralph')
   })
 
   it('accepts the persona section name the installed SDK registers', () => {

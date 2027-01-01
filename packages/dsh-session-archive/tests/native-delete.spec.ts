@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ArchiveService } from '../src/host/janitor.ts'
 import { writeJsonAtomic } from '../src/host/ledger.ts'
@@ -49,6 +49,13 @@ describe('native workspaceRegistry.deleteSession path (DSH >=0.4.1-alpha.2)', ()
     expect(calls).toEqual([{ id: 'session-sql', preconditionOk: true }])
     expect(response.results).toEqual([{ id: 'session-sql', status: 'ok' }])
     expect(service.ledgerSnapshot().entries['session-sql']).toBeUndefined()
+    const projcache = JSON.parse(readFileSync(join(host.home, 'storages', 'session_projcache.json'), 'utf8')) as {
+      tables: { sessions: Record<string, unknown> }
+    }
+    expect(projcache.tables.sessions['session-sql']).toEqual({
+      identity: { createdAt: 5 },
+      rows: { title: { ver: 1, seq: 1, val: 'SQLite Session' } },
+    })
   })
 
   it('operator sees a declined native precondition keep the session and its archive ledger entry', async () => {
@@ -79,12 +86,15 @@ describe('native workspaceRegistry.deleteSession path (DSH >=0.4.1-alpha.2)', ()
     expect(service.ledgerSnapshot().entries['session-raced']).toEqual({ archivedAt: 321, source: 'manual' })
   })
 
-  it('operator sees a subagent root with a surviving creator mapped to family-protected', async () => {
-    // Given a host whose registry refuses a lone subagent root
+  it('operator sees a subagent root with a surviving creator skipped as family-protected', async () => {
+    // Given a stored parent and child where only the child is selected
     const host = createFakeHost({
-      feedItems: [{ sessionId: 'session-child', updatedAt: 10 }],
+      feedItems: [
+        { sessionId: 'parent-alive', updatedAt: 9 },
+        { sessionId: 'session-child', updatedAt: 10, parentSessionId: 'parent-alive' },
+      ],
       archivedSessionIds: ['session-child'],
-      persistedIds: ['session-child'],
+      persistedIds: ['session-child', 'parent-alive'],
     })
     await seedLedger(host.home, { 'session-child': { archivedAt: 1, source: 'manual' } })
     Object.assign(host.registry, {
@@ -102,7 +112,7 @@ describe('native workspaceRegistry.deleteSession path (DSH >=0.4.1-alpha.2)', ()
 
     // Then the refusal is reported as family-protected and the ledger survives
     expect(response.results).toEqual([
-      expect.objectContaining({ id: 'session-child', status: 'failed', reason: 'family-protected' }),
+      expect.objectContaining({ id: 'session-child', status: 'skipped', reason: 'family-protected' }),
     ])
     expect(service.ledgerSnapshot().entries['session-child']).toEqual({ archivedAt: 1, source: 'manual' })
   })

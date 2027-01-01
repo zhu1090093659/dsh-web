@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import { JOBS_MAX_ROWS } from '../src/core/jobs.ts'
 import type { JobViewLike } from '../src/core/jobs.ts'
-import { FakeJobRegistry, makeConnection, requestFrame, settleJobs } from './support/harness.ts'
+import { FakeJobRegistry, makeConnection, makeHub, requestFrame, settleJobs } from './support/harness.ts'
 
 function hostJob(overrides: Record<string, unknown> = {}): JobViewLike & Record<string, unknown> {
   return {
@@ -321,6 +321,25 @@ describe('jobs.changed publishing', () => {
     await settleJobs()
     // Then nothing is read on its behalf and nothing is delivered
     expect(harness.registry.listeners.size).toBe(0)
+    expect(jobEvents(harness.transport)).toEqual([])
+  })
+
+  it('user deleting a session stops its roster watch through the connection and hub', async () => {
+    // Given a paired connection watching one session scope
+    const registry = new FakeJobRegistry().set([hostJob({ owner: 'session-a' })])
+    const harness = makeHub({ jobs: registry, jobsFlushMs: 0 })
+    harness.gateway.handler = async call =>
+      call.namespace === 'session' && call.method === 'list' ? { items: [] } : { accepted: true }
+    await harness.connection.handleText(requestFrame(1, 'hello', { proto: 1, cap: ['jobs.v1'] }))
+    await harness.connection.handleText(requestFrame(2, 'jobs.list', { sessionId: 'session-a' }))
+    expect(registry.listeners.size).toBe(1)
+    // When the host reports that session removed
+    harness.hub.forgetSession('session-a')
+    // Then the roster watch is disposed and no later job change reaches this connection
+    expect(registry.listeners.size).toBe(0)
+    registry.add(hostJob({ id: 'bash-late', owner: 'session-a' }))
+    registry.emit({ type: 'registered', job: hostJob({ id: 'bash-late', owner: 'session-a' }) })
+    await settleJobs()
     expect(jobEvents(harness.transport)).toEqual([])
   })
 })

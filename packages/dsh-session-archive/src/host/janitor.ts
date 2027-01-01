@@ -667,7 +667,7 @@ export class ArchiveService {
           if (name === 'WorkspaceSessionDeleteOriginError') {
             for (const member of family) {
               if (!results.has(member)) {
-                results.set(member, { id: member, status: 'failed', reason: 'family-protected', detail: detailOf(error) })
+                results.set(member, { id: member, status: 'skipped', reason: 'family-protected', detail: detailOf(error) })
               }
             }
             continue
@@ -726,7 +726,7 @@ export class ArchiveService {
       }
     }
 
-    await this.finishDeletedBookkeeping(deleted, built)
+    await this.finishDeletedBookkeeping(deleted, built, { scrubCache: false })
     return this.deleteBatchResponse(plan, results, this.freedBytesOf(deleted, sizeById))
   }
 
@@ -744,9 +744,16 @@ export class ArchiveService {
   private async finishDeletedBookkeeping(
     deleted: ReadonlySet<string>,
     built: Awaited<ReturnType<typeof buildInventory>>,
+    options: { readonly scrubCache?: boolean } = {},
   ): Promise<void> {
-    if (deleted.size > 0) this.dirIndex.invalidate()
-    await this.scrubProjcache(deleted, built.nativeIds)
+    if (deleted.size > 0) {
+      this.dirIndex.invalidate()
+      // The native workspace/session-deleted listener owns projection-cache row
+      // deletion on the host path; drop the retained parse and leave the
+      // storage-domain write chain to that owner.
+      if (options.scrubCache === false) this.projcacheIndex.invalidate()
+    }
+    if (options.scrubCache !== false) await this.scrubProjcache(deleted, built.nativeIds)
     for (const id of deleted) {
       delete this.ledger.entries[id]
       const native = built.nativeIds[id]

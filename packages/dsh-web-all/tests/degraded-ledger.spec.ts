@@ -63,6 +63,21 @@ describe('degraded record shape', () => {
     expect(listDegraded().map(record => record.stage)).toEqual(['start'])
     vi.mocked(console.error).mockRestore()
   })
+
+  it('operator sees no duplicate record or log when the same failure is recorded twice', () => {
+    // Given a plugin failure already recorded as degraded
+    vi.spyOn(console, 'error').mockImplementation(() => {}) // test-standards-allow: console is the shell's own log sink, not a collaborator; the suite asserts the ledger and log count
+    const failure = new Error('same failure')
+    recordDegraded('@linxin666/example', 'start', failure)
+    const first = listDegraded()[0]
+    // When the identical failure is recorded again
+    recordDegraded('@linxin666/example', 'start', failure)
+    // Then the ledger keeps the original record and only one log was emitted
+    expect(listDegraded()).toHaveLength(1)
+    expect(listDegraded()[0]).toEqual(first)
+    expect(vi.mocked(console.error)).toHaveBeenCalledTimes(1)
+    vi.mocked(console.error).mockRestore()
+  })
 })
 
 describe('a shell row that fails during apply is recorded as degraded', () => {

@@ -7,6 +7,7 @@ import { crc32 } from 'node:zlib'
 import { performance } from 'node:perf_hooks'
 import type { Hooks, Lane } from './bond-paths.ts'
 import { isUnadvertisableInterface, privateIPv4 } from './lan.ts'
+import { DEFAULT_PUBLIC_STUN } from './public-stun.ts'
 
 type Kind = 'lan' | 'v6' | 'wan'
 interface Peer { ip: string; port: number }
@@ -63,34 +64,70 @@ export function mappedV4(data: Buffer, tx: Buffer): Peer | undefined {
   return result
 }
 
-// DNS and one retry share a deadline. The only external request is an anonymous Binding.
+// Anonymous Binding requests go to the built-in public pool with a retry and a bounded
+// window. The host uses the most frequently reported mapping, with a 200 ms settle window
+// after the first response so one fast but different reflector cannot win by itself.
+export function preferredSTUNMapping(samples: readonly { ip: string; port: number }[]): { ip: string; port: number } | undefined {
+  const counts = new Map<string, { peer: { ip: string; port: number }; count: number; first: number }>()
+  samples.forEach((peer, index) => {
+    const key = peer.ip + ':' + peer.port, row = counts.get(key)
+    if (row) row.count++
+    else counts.set(key, { peer, count: 1, first: index })
+  })
+  return [...counts.values()].sort((a, b) => b.count - a.count || a.first - b.first)[0]?.peer
+}
+
 function observe(socket: Socket, fixture?: number): Promise<Peer | undefined> {
-  const tx = randomBytes(12), request = Buffer.alloc(20)
-  request.writeUInt16BE(1); request.writeUInt32BE(cookie, 4); tx.copy(request, 8)
+  const fixed = fixture !== undefined
   return new Promise(resolve => {
-    let done = false, observer: Peer | undefined, retry: NodeJS.Timeout | undefined
-    const timeout = setTimeout(() => finish(), 1600)
-    function finish(peer?: Peer): void {
+    interface Observer { readonly peer: Peer; readonly tx: Buffer; readonly request: Buffer; answered: boolean }
+    const observers = new Map<string, Observer>(), samples: Peer[] = []
+    let done = false, lookupsRemaining = fixed ? 0 : DEFAULT_PUBLIC_STUN.length, settle: NodeJS.Timeout | undefined
+    const timeout = setTimeout(() => finish(), 1800)
+    const retry = setTimeout(sendAll, 450)
+    function finish(explicit?: Peer): void {
       if (done) return
-      done = true; clearTimeout(timeout); clearTimeout(retry)
-      socket.off('message', read); socket.off('close', closed); resolve(peer)
+      done = true; clearTimeout(timeout); clearTimeout(retry); if (settle) clearTimeout(settle)
+      socket.off('message', read); socket.off('close', closed); resolve(explicit ?? preferredSTUNMapping(samples))
     }
     function closed(): void { finish() }
-    function read(data: Buffer, from: RemoteInfo): void {
-      if (!observer || from.address !== observer.ip || from.port !== observer.port) return
-      const peer = mappedV4(data, tx)
-      if (peer && peer.port >= 1024 && (fixture ? peer.ip === '127.0.0.1' : publicV4(peer.ip))) finish(peer)
+    function send(target: Observer): void {
+      if (done) return
+      try { socket.send(target.request, target.peer.port, target.peer.ip, err => { if (err && fixed) finish() }) } catch { if (fixed) finish() }
     }
-    function send(): void {
-      if (!observer || done) return
-      try { socket.send(request, observer.port, observer.ip, err => { if (err) finish() }) } catch { finish() }
+    function sendAll(): void {
+      if (done) return
+      for (const target of observers.values()) if (!target.answered) send(target)
+    }
+    function add(ip: string, port: number): void {
+      if (done) return
+      if (!fixed && !publicV4(ip)) return
+      const key = ip + ':' + port
+      if (observers.has(key)) return
+      const tx = randomBytes(12), request = Buffer.alloc(20)
+      request.writeUInt16BE(1); request.writeUInt32BE(cookie, 4); tx.copy(request, 8)
+      const target: Observer = { peer: { ip, port }, tx, request, answered: false }
+      observers.set(key, target); send(target)
+    }
+    function read(data: Buffer, from: RemoteInfo): void {
+      if (done) return
+      const target = observers.get(from.address + ':' + from.port)
+      if (!target || target.answered) return
+      const peer = mappedV4(data, target.tx)
+      if (!peer || peer.port < 1024 || (!fixed && !publicV4(peer.ip)) || (fixed && peer.ip !== '127.0.0.1')) return
+      target.answered = true; samples.push(peer)
+      if (fixed) { finish(peer); return }
+      if (lookupsRemaining === 0 && [...observers.values()].every(item => item.answered)) { finish(); return }
+      if (!settle) settle = setTimeout(() => finish(), 200)
     }
     socket.on('message', read); socket.once('close', closed)
-    const address = fixture ? Promise.resolve('127.0.0.1') : lookup('stun.cloudflare.com', { family: 4 }).then(r => r.address)
-    void address.then(ip => {
-      if (done || (!fixture && !publicV4(ip))) { finish(); return }
-      observer = { ip, port: fixture ?? 3478 }; retry = setTimeout(send, 450); send()
-    }, closed)
+    if (fixed) { add('127.0.0.1', fixture); return }
+    for (const target of DEFAULT_PUBLIC_STUN) {
+      void lookup(target.host, { family: 4 }).then(address => {
+        lookupsRemaining--; add(address.address, target.port); if (done) return
+        if (lookupsRemaining === 0 && [...observers.values()].every(item => item.answered)) finish()
+      }, () => { lookupsRemaining-- })
+    }
   })
 }
 

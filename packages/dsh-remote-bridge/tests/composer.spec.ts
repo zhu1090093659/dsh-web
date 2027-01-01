@@ -1101,6 +1101,7 @@ describe('protocol v1 composer parity: method set', () => {
     // Channels may append methods, but none may rename or remove an existing method.
     expect(KNOWN_METHODS.has('transport.routes.v1')).toBe(true)
     expect(KNOWN_METHODS.has('transport.bond.v1')).toBe(true)
-    expect(KNOWN_METHODS.size).toBe(84)
+    expect(KNOWN_METHODS.has('transport.webrtc.v1')).toBe(true)
+    expect(KNOWN_METHODS.size).toBe(85)
   })
 })

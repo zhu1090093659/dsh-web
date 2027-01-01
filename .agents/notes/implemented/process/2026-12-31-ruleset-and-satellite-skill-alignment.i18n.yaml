@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2026-12-31-ruleset-and-satellite-skill-alignment.md: d27608535e3f3fbd94391890493d17137992ae24
+2026-12-31-ruleset-and-satellite-skill-alignment.zh.md: b740024fc7369de61a6095be0cb17c68d7e8e977

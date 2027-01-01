@@ -13,9 +13,7 @@
   类别时交给 `defaultRoute` 兜底；Wallpaper Engine / WebGL / 渲染器代码在
   [dsh-skins](https://github.com/zhu1090093659/dsh-skins) 仓，本仓只保留其
   Issue 类别。路由规则见 [PR_TRIAGE.md](PR_TRIAGE.md)。
-- 合并门禁：`dev` / `main` 要求 4 个必需检查全绿（`CI checks`、`plugin-mount`、`Validate PR contribution evidence`、`guard-agent-notes`），**不要求人工审批**；
-  具有 write 权限的协作者检查通过后即可自行合并（含自己的 PR），无需等待
-  维护者审批。
+- 合并门禁：`dev` / `main` 由 ruleset `integration-branch-policy` 保护，要求 4 个必需检查全绿（`CI checks`、`plugin-mount`、`Validate PR contribution evidence`、`guard-agent-notes`），且 `pull_request` 规则要求非豁免 PR 有 **1 个批准**（`required_approving_review_count: 1`）；ruleset 豁免仅限 `bypass_actors` 中的具名账号（当前为 `zhu1090093659`、`Aa728848`），不是所有 write 协作者。非豁免账号须通过 1 个批准 + 4 个必需检查后才能合并；具名豁免账号可按规则集直接合并/推送（详见 [PR_TRIAGE.md](PR_TRIAGE.md)，以 `gh api repos/zhu1090093659/dsh-web/rulesets` 实时返回为准）。
 - `main` 是稳定分支：只接收从 `dev` 合入且测试通过的代码。
 - 提 PR 一律以 `dev` 为 base，不要以 `main` 为 base。
 
@@ -101,7 +99,7 @@ pnpm typecheck && pnpm lint && pnpm test && pnpm test:standards && pnpm docs:che
 
 推送钩子 [scripts/git-pre-push-gitlinks.sh](scripts/git-pre-push-gitlinks.sh) 在这种推送发生前拦下它并打印修复命令，安装方式与取舍见 [gitlink 推送守卫](.agents/notes/implemented/process/2026-10-20-gitlink-push-guard.md)。
 
-**卫星仓的 `main` 受分支规则集保护**：只有仓库所有者与拥有 write 权限的协作者可以直接 push，其他贡献者必须对该仓的 `main` 开 PR，由该仓 CI 作业转绿后合入。规则集始终要求 PR、禁止强推与删除，且不要求人工审批；豁免名单与决策见 [卫星分支推送策略 Note](.agents/notes/implemented/process/2026-10-04-satellite-main-branch-push-policy.md)。
+**卫星仓的 `main` 受分支规则集保护**：规则集要求 PR、0 个必需审批、各仓指定的 1 个必需 CI 检查、禁止非快进与删除。直推豁免只授予 ruleset `bypass_actors` 中的具名账号（当前 `dsh-skins` / `dsh-pet` / `dsh-community-plugins` 为 `zhu1090093659` 和 `Aa728848`，`dsh-presets` 只有 `zhu1090093659`，以各仓 `gh api repos/zhu1090093659/<仓>/rulesets` 实时返回为准），并非全体 write 协作者；不在豁免名单内的账号必须对该仓 `main` 开 PR 并由该仓必需检查转绿后合入。设计决策见 [卫星分支推送策略 Note](.agents/notes/implemented/process/2026-10-04-satellite-main-branch-push-policy.md)。
 
 **桌面宿主读到的是哪份卫星副本**：全家桶聚合包按精确版本号声明这四个卫星包（见 [docs/publish-prep.md](docs/publish-prep.md) 与 `packages/dsh-web-all/package.json`），`pnpm run deps:install` 因此把聚合包 `node_modules/@linxin666` 下的符号链接指到 pnpm store 的已发布 tarball。桌面宿主解析聚合 patch 行贡献的外部行时从聚合包自身的 `node_modules` 出发——仅提交卫星仓并重启，GUI 加载的仍是发布版旧代码。在本地检出开发卫星内容后重跑 `node scripts/link-profile.mjs`：它会把这些 store 链接改指到本地卫星（仅当该卫星已构建 `lib/` 且版本满足声明的范围），随后重启 DSH 生效。
 

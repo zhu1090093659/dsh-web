@@ -26,6 +26,8 @@ Status: implemented
 
 用户可用 `DSH_REMOTE_AUTO_DIRECT=lan` 限制到局域网，或用 `off` 关闭。默认 `all` 在需要 IPv4 观测时向 STUN 服务暴露源 IP、端口与随机事务标识，不发送凭据或业务。限制观测器、端点、预算和探测时长，避免接受对端指定的任意域名或本地目标。
 
+UDP 的探测应答不是唯一的活性证据。首次往返验证后，同一条路径上未补送包的新鲜认证收据也可续活。排除重复、过晚和归属不明的样本，避免迟到应答或其他路径的补送掩盖死链。按平滑往返时间和偏差设定有界补送时限，多次探测未得到回应后才降低 UDP 优先级；原路径健康时，小密文包可在切线前原路补一次，每个时钟周期最多四个。不会新增报文类型、凭据或业务调用。
+
 ## Testing
 
 `packages/dsh-remote-bridge/tests/aead-reconnect-restart.spec.ts` 在临时 `DSH_HOME` 上，用真实回环 TCP、真实 `LanForwarder` 和真实 ingress gate 驱动挂载后的插件。测试先在进程 1 中配对一台设备，关闭并在同一 `DSH_HOME` 上以进程 2 重新挂载，断言在干净 URL 上用 `tokenHash(deviceToken)` 通过 `direct`、`lan` 和公网 gate 重连时，`hello` 回 `auth: "paired"` 且 `session.list` 成功。测试同时钉住：重启后 `?token=` 与 Bearer `deviceToken` 仍然可用、bootstrap secret 的 AEAD 回退到升级时的 Bearer 身份、未配对的明文请求收到 `unpaired` 拒绝且套接字不被关闭、LAN 可选 AEAD 内可完成 bootstrap 配对、confirm 加密封 hello 单 chunk 到达时恰好以名册 `deviceId` 挂载一次、以及公网未知 `rid` 即使带有效 Bearer 也回 `1008` 且无任何内层应答。

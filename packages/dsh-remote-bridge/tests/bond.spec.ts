@@ -1,12 +1,54 @@
 import { createHmac, randomBytes } from 'node:crypto'
 import { createSocket } from 'node:dgram'
 import { autoOptions, publicV4, mappedV4, Pieces } from '../src/host/auto-direct.ts'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createBond } from '../src/host/bond.ts'
+import { BondTiming } from '../src/host/bond-timing.ts'
 import { startDirectQUIC } from '../src/host/direct-quic.ts'
 import { configuredEdges, type Lane } from '../src/host/bond-paths.ts'
 
 describe('hot transport lanes', () => {
+  it('user keeps a verified UDP path through a late probe and isolated jitter', () => {
+    // Given a receipt cannot open an unverified path
+    const timing = new BondTiming(true)
+    expect(timing.receipt(1, 2)).toBe(false)
+    timing.sentProbe(1, 100)
+    timing.sentProbe(2, 500)
+    // When a valid first reply is overtaken by another probe, then a small business frame is acknowledged
+    expect(timing.pong(1, 600)).toBe(true)
+    expect(timing.pong(1, 620)).toBe(false)
+    expect(timing.repairAfter).toBe(1500)
+    expect(timing.receipt(650, 750)).toBe(true)
+    // Then the fresh receipt renews liveness, smooths RTT and supersedes old probe replies
+    expect(timing.pong(2, 760)).toBe(false)
+    expect(timing.last).toBe(750)
+    expect(timing.rtt).toBe(450)
+    expect(timing.probeDue(8749)).toBe(false)
+    expect(timing.probeDue(8750)).toBe(true)
+  })
+
+  it('user only demotes UDP after three unanswered probes have had time to arrive', () => {
+    // Given a healthy UDP lane and an independent reliable lane
+    const udp = new BondTiming(true), reliable = new BondTiming(false)
+    udp.sentProbe(1, 80); reliable.sentProbe(9, 80)
+    expect(udp.pong(1, 100)).toBe(true)
+    expect(reliable.pong(9, 100)).toBe(true)
+    // When a burst delays replies beyond the first two probe intervals
+    for (const at of [8100, 9100, 10100]) {
+      expect(udp.probeDue(at)).toBe(true)
+      udp.sentProbe(at, at)
+    }
+    // Then the last timeout demotes only UDP, and only a fresh response restores it
+    expect(udp.suspect(11099)).toBe(false)
+    expect(udp.suspect(11100)).toBe(true)
+    expect(reliable.suspect(11100)).toBe(false)
+    expect(udp.pong(8100, 11101)).toBe(false)
+    expect(udp.pong(10100, 11102)).toBe(true)
+    expect(udp.suspect(11103)).toBe(false)
+    expect(udp.repairAfter).toBeGreaterThan(250)
+    expect(udp.repairAfter).toBeLessThanOrEqual(1500)
+  })
+
   it('operator can disable discovery or restrict it to local networks without opening a public socket', async () => {
     // Given no manual listeners or regions
     const primary: Lane = { kind: 'primary', send: () => true, stop() {} }
@@ -124,6 +166,55 @@ describe('hot transport lanes', () => {
     bond.stop(); bond.stop()
     // Then just the per-session registration was revoked
     expect(stopped).toBe(1)
+  })
+
+  it('user keeps the primary session when a direct packet cannot be acknowledged in time', async () => {
+    // Given a primary writer and a direct lane whose next business packet is lost
+    const primarySends: string[] = []
+    const directSends: string[] = []
+    let failed = false
+    const primary: Lane = { kind: 'primary', stop() {}, send: packet => { primarySends.push(packet); return true } }
+    const directLane: Lane = { kind: 'udp', stop() {}, send: packet => { directSends.push(packet); return true } }
+    const slot = randomBytes(32).toString('base64url')
+    let receiveDirect: ((packet: string) => void) | undefined
+    const direct = { started: Promise.resolve(true), ready: () => true, stop() {},
+      register: (hooks: { up: (lane: Lane) => void; receive: (lane: Lane, packet: string) => void }) => {
+        hooks.up(directLane); receiveDirect = packet => hooks.receive(directLane, packet)
+        return { offer: { origin: 'https://direct.example.org', slot }, stop() {} }
+      } }
+    const bond = createBond([], primary, () => {}, () => { failed = true }, false, direct, undefined, 500)
+    const key = Buffer.from(bond.offer.key, 'base64url')
+    const clientMac = (kind: string, n: number, data = '') => createHmac('sha256', key).update(`C.${kind}.${n}.${data}`).digest('base64url')
+    const frame = (direction: (kind: string, n: number, data?: string) => string, kind: string, n: number, data = '') => `W1.${kind}.${n}.${direction(kind, n, data)}.${data}`
+    try {
+      // When the direct path is authenticated and carries a business packet that gets no receipt
+      bond.receive(frame(clientMac, 'p', 1))
+      const ping = directSends.map(packet => /^W1\.p\.(\d+)\./.exec(packet)?.[1]).find(value => value !== undefined)
+      if (ping === undefined) throw new Error('the direct lane did not emit an initial probe')
+      expect(Number(ping)).toBeGreaterThan(0)
+      receiveDirect?.(frame(clientMac, 'r', Number(ping)))
+      const sentAt = performance.now()
+      expect(bond.send('{sealed}')).toBe(true)
+      expect(directSends.some(packet => packet.startsWith('W1.d.'))).toBe(true)
+      // Then the same sealed packet is retried over primary and gets a fresh acknowledgement window
+      await vi.waitFor(() => {
+        expect(primarySends.some(packet => packet.startsWith('W1.d.'))).toBe(true)
+      }, { timeout: 2_000, interval: 20 })
+      const retried = primarySends.find(packet => packet.startsWith('W1.d.')) ?? ''
+      expect(retried).toMatch(/^W1\.d\./)
+      const retriedAt = performance.now()
+      const sequence = Number(/^W1\.d\.(\d+)\./.exec(retried)?.[1])
+      expect(sequence).toBeGreaterThan(0)
+      await vi.waitFor(() => {
+        expect(performance.now()).toBeGreaterThan(sentAt + 550)
+      }, { timeout: 2_000, interval: 20 })
+      expect(failed).toBe(false)
+      bond.receive(frame(clientMac, 'a', sequence))
+      await vi.waitFor(() => {
+        expect(performance.now()).toBeGreaterThan(retriedAt + 550)
+      }, { timeout: 2_000, interval: 20 })
+      expect(failed).toBe(false)
+    } finally { bond.stop() }
   })
 
   it('operator permits only distinct HTTPS regions and publicly routable matchers', () => {

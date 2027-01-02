@@ -69,15 +69,16 @@ describe('sidebar footer pairing entry', () => {
     expect(document.querySelector('[data-dsh-part="panel"]')).toBeNull()
   })
 
-  it('operator keeps the footer action trigger circular and trailing-aligned in the wide slot', () => {
-    // Given the stylesheet that positions the sidebar.footer.action trigger
+  it('operator keeps the trigger circular and seats it inside the seat container on the account row', () => {
+    // Given the stylesheet that positions the footer trigger and its seat container
     const base = ruleBody('.trigger')
-    const wideTrigger = ruleBody(".trigger[data-wide='wide']")
-    // When the trigger rules are inspected
-    // Then the trigger stays circular at fixed 36px geometry and aligns to the trailing edge in wide mode
+    const seat = ruleBody('.seat')
+    const wideSeat = ruleBody(".seat[data-wide='wide']")
+    // When the seat rules and stylesheet are inspected
+    // Then the trigger stays circular under superellipse curvature and the seat hugs the trailing edge
     expect(base).toContain('border-radius: 50%')
     expect(base).toContain('corner-shape: round')
-    expect(base).toContain('flex: none')
-    expect(wideTrigger).toContain('margin-inline-start: auto')
+    expect(seat).toContain('flex: none')
+    expect(wideSeat).toContain('margin-inline-start: auto')
   })
 })

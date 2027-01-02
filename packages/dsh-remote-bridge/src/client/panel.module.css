@@ -42,6 +42,7 @@
   background: transparent;
   color: var(--dsw-alias-label-secondary);
   cursor: pointer;
+  order: -1;
   transition: background-color var(--ds-transition-duration) ease, color var(--ds-transition-duration) ease;
 }
 
@@ -69,8 +70,22 @@
   outline-offset: var(--pair-focus-offset);
 }
 
-/* Auto margin aligns the trigger to the trailing edge of the wide footer actions row without affecting rail layout. */
+/* Order and auto margin together place the trigger at the wide seat's trailing edge without affecting rail layout. */
 .trigger[data-wide='wide'] {
+  order: 1;
+  margin-inline-start: auto;
+}
+
+.seat {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--pair-seat);
+  height: var(--pair-seat);
+}
+
+.seat[data-wide='wide'] {
   margin-inline-start: auto;
 }
 

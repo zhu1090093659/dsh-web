@@ -209,6 +209,29 @@ describe('session metadata over protocol v1', () => {
 })
 
 describe('roster row titles over protocol v1', () => {
+  it('operator sees restored runs named from their own descriptors or matching parent catalog, not a fork', async () => {
+    // Given cold children before their parent, including a renamed session and a sibling from a different parent
+    const harness = makeConnection({ paired: true })
+    const child = { origin: 'subagent', parentSessionId: 'main' }
+    harness.gateway.handler = async () => ({ items: [
+      summary('cold', child),
+      summary('descriptor', { ...child, projections: { values: { subagent: { label: 'Check tests' } } } }),
+      summary('renamed', { ...child, projections: { values: { title: 'My name', subagent: { label: 'Old' } } } }),
+      summary('named', child),
+      summary('fork', { parentSessionId: 'main' }),
+      summary('other', { ...child, parentSessionId: 'elsewhere' }),
+      summary('main', { projections: { values: { subagentCatalog: [
+        { id: 'cold', label: 'Release review' }, { id: 'named', name: 'builder' },
+        { id: 'fork', label: 'Wrong fork' }, { id: 'other', label: 'Wrong parent' },
+      ] } } }),
+    ] })
+    // When the phone refreshes the roster before any catalog event has reached its transcript
+    await harness.connection.handleText(requestFrame(8, 'session.list'))
+    const { sessions } = answerOf(harness, 8).r as { sessions: { title: string }[] }
+    // Then the existing title field is sufficient, without one lookup per session
+    expect(sessions.map(row => row.title)).toEqual(['Release review', 'Check tests', 'My name', 'builder', '', '', ''])
+  })
+
   it('operator listing sessions sees the name a cold session carries in its own projection', async () => {
     // Given a host whose roster carries the projection title of a session this
     const titles = titlesDouble({}, [])

@@ -336,11 +336,26 @@ function optionalText(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined
 }
 
-function projectedTitleOf(item: Readonly<Record<string, unknown>>): string | undefined {
+function projectionValues(item: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> | undefined {
   const projections = isRecord(item.projections) ? item.projections : undefined
-  if (projections === undefined) return undefined
-  const values = isRecord(projections.values) ? projections.values : undefined
-  return values === undefined ? undefined : optionalText(values.title)
+  return isRecord(projections?.values) ? projections.values : undefined
+}
+
+function childLabelsOf(items: readonly unknown[]): Map<string, Map<string, string>> {
+  const byParent = new Map<string, Map<string, string>>()
+  for (const item of items) {
+    if (!isRecord(item) || typeof item.sessionId !== 'string') continue
+    const catalog = projectionValues(item)?.subagentCatalog
+    if (!Array.isArray(catalog) || catalog.length === 0) continue
+    const labels = new Map<string, string>()
+    for (const child of catalog) {
+      if (!isRecord(child) || typeof child.id !== 'string') continue
+      const label = optionalText(child.label)?.trim() || optionalText(child.name)?.trim()
+      if (label) labels.set(child.id, label)
+    }
+    byParent.set(item.sessionId, labels)
+  }
+  return byParent
 }
 
 function pageNumber(value: unknown): number | undefined {
@@ -1474,6 +1489,7 @@ export class BridgeConnection {
 
 
     const archived = this.#options.sessionMeta.archiveSet()
+    const childLabels = childLabelsOf(items)
     const sessions: SessionRow[] = []
     for (const item of items) {
       if (!isRecord(item) || typeof item.sessionId !== 'string') continue
@@ -1486,6 +1502,11 @@ export class BridgeConnection {
       if (archived?.has(item.sessionId) === true) continue
       const cwd = optionalText(item.cwd)
       const parentSessionId = optionalText(item.parentSessionId)
+      const values = projectionValues(item)
+      const title = optionalText(values?.title)?.trim() || this.#options.sessionMeta.cachedTitle(item.sessionId)?.trim()
+      const childLabel = item.origin === 'subagent' && parentSessionId !== undefined
+        ? (isRecord(values?.subagent) && optionalText(values.subagent.label)?.trim()) || childLabels.get(parentSessionId)?.get(item.sessionId)
+        : undefined
       sessions.push({
         id: item.sessionId,
 
@@ -1494,7 +1515,7 @@ export class BridgeConnection {
 
 
 
-        title: projectedTitleOf(item) ?? this.#options.sessionMeta.cachedTitle(item.sessionId) ?? '',
+        title: title || childLabel || '',
         updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : 0,
         agentRunning: item.running === true,
         ...(cwd === undefined ? {} : { cwd }),

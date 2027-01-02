@@ -13,16 +13,15 @@ import {
 
 export const ES256_SIGNATURE_BYTES = 64
 
-const BASE64URL_RE = /^[A-Za-z0-9_-]+$/
-
 export function base64UrlEncode(bytes: Uint8Array): string {
   return Buffer.from(bytes).toString('base64url')
 }
 
 export function base64UrlDecode(text: string): Buffer | undefined {
-  if (text === '' || !BASE64URL_RE.test(text)) return undefined
+  // A multi-MiB image envelope can exhaust the regexp stack. The exact round trip
+  // already rejects all non-URL characters, padding and non-canonical trailing bits.
+  if (text === '' || text.length % 4 === 1) return undefined
   const bytes = Buffer.from(text, 'base64url')
-  // Buffer.from is lenient, so re-encoding is the canonical-form check.
   return bytes.toString('base64url') === text ? bytes : undefined
 }
 

@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { deflateRawSync, inflateRawSync } from 'node:zlib'
+import { base64UrlDecode } from './crypto.ts'
 import { FRAME_DEFLATE_MIN_BYTES, MAX_FRAME_BYTES } from './envelope.ts'
 import { CAP_FRAME_PACKET, CAP_RELAY_SCHEDULE } from './protocol.ts'
 
@@ -11,7 +12,6 @@ export const FRAME_PACKET_MAX_PENDING = 8
 export const FRAME_PACKET_MAX_RETAINED_CHARS = MAX_FRAME_BYTES + 1024
 export const FRAME_PACKET_PREFIX = '{"t":"pkt","v":1,'
 export const PACKET_ID_RE = /^[A-Za-z0-9_-]{8,32}$/
-const BASE64URL_RE = /^[A-Za-z0-9_-]+$/
 
 export function isFramePacketText(text: string): boolean {
   return text.startsWith(FRAME_PACKET_PREFIX)
@@ -137,10 +137,8 @@ export class FramePacketAssembler {
       if (entry.encoding === 'raw') {
         decoded = entry.parts.join('')
       } else {
-        const joined = entry.parts.join('')
-        if (!BASE64URL_RE.test(joined) || joined.length % 4 === 1) return invalid('packet compression is not base64url')
-        const bytes = Buffer.from(joined, 'base64url')
-        if (bytes.toString('base64url') !== joined) return invalid('packet compression is not canonical base64url')
+        const bytes = base64UrlDecode(entry.parts.join(''))
+        if (bytes === undefined) return invalid('packet compression is not canonical base64url')
         decoded = inflateRawSync(bytes, { maxOutputLength: MAX_FRAME_BYTES }).toString('utf8')
       }
     } catch { return invalid('packet decompression failed or exceeded the budget') }

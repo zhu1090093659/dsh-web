@@ -46,7 +46,7 @@ import {
 } from './session-files.ts'
 import { dshHome as resolveDshHome } from '../dsh-home.ts'
 import { combineAbortSignals, readFiberSignal, runAsFiberTask, tryRunAsFiberTask } from './fiber-lifecycle.ts'
-import { archiveSession, removeFromWorkspaceRows, unarchiveSessions, unarchiveSeamAvailable } from './workspace-store.ts'
+import { archiveSession, canDeleteSessionsOf, nativeDeleteSeam, removeFromWorkspaceRows, unarchiveSeamAvailable, unarchiveSessions } from './workspace-store.ts'
 
 export class PlanMismatchError extends Error {
   readonly plan: ReturnType<typeof planDelete>
@@ -409,11 +409,13 @@ export class ArchiveService {
     const signal = combineAbortSignals(AbortSignal.timeout(30_000), readFiberSignal(this.ctx)) ?? AbortSignal.timeout(30_000)
     const built = await buildInventory(this.sources(), signal)
     const workspaces: WorkspaceView[] = built.workspaces
+    const canDelete = canDeleteSessionsOf(this.ctx.workspaceRegistry, this.serviceFace<unknown>('sessionPersistence'))
     return {
       generatedAt: Date.now(),
       rows: built.rows,
       workspaces,
       archivedSessionIds: built.archivedSessionIds,
+      ...(canDelete !== undefined ? { canDeleteSessions: canDelete } : {}),
       auto: this.autoView(),
     }
   }
@@ -537,7 +539,7 @@ export class ArchiveService {
       if (typeof options.expectedTotal === 'number' && plan.targets.length > options.expectedTotal) {
         throw new PlanMismatchError(plan)
       }
-      if (!unarchiveSeamAvailable(this.ctx.workspaceRegistry)) {
+      if (nativeDeleteSeam(this.ctx.workspaceRegistry) === undefined && !unarchiveSeamAvailable(this.ctx.workspaceRegistry)) {
         return {
           results: plan.targets.map((id) => ({ id, status: 'failed' as const, reason: 'missing-seam' as const, detail: 'workspace registry seam unavailable' })),
           freedBytes: 0,
@@ -545,7 +547,7 @@ export class ArchiveService {
       }
       for (const id of plan.targets) this.busy.add(id)
       try {
-        return await this.executeDelete(plan, built)
+        return await this.executeDelete(plan, built, options.currentSessionId)
       } finally {
         for (const id of plan.targets) this.busy.delete(id)
       }
@@ -563,8 +565,13 @@ export class ArchiveService {
   private async executeDelete(
     plan: ReturnType<typeof planDelete>,
     built: Awaited<ReturnType<typeof buildInventory>>,
+    currentSessionId?: string,
   ): Promise<BatchResponse> {
     const sizeById = new Map(built.rows.map((row) => [row.id, row.sizeBytes]))
+    const native = nativeDeleteSeam(this.ctx.workspaceRegistry)
+    if (native !== undefined) {
+      return await this.executeNativeDelete(plan, built, sizeById, native, currentSessionId)
+    }
     const officialSqliteIds = readOfficialSqliteSessionIds(officialSqliteDbPath(this.dshHome))
     const seam = sessionPersistenceDeleteSeam(this.serviceFace<unknown>('sessionPersistence'))
     if (seam !== undefined) {
@@ -587,6 +594,119 @@ export class ArchiveService {
     }
     if (legacyTargets.length === 0) return this.deleteBatchResponse(plan, results, 0)
     return await this.executeLegacyDelete(plan, legacyTargets, results, built, sizeById)
+  }
+
+  private async executeNativeDelete(
+    plan: ReturnType<typeof planDelete>,
+    built: Awaited<ReturnType<typeof buildInventory>>,
+    sizeById: ReadonlyMap<string, number | undefined>,
+    native: NonNullable<ReturnType<typeof nativeDeleteSeam>>,
+    currentSessionId?: string,
+  ): Promise<BatchResponse> {
+    const results = new Map<string, OpResult>()
+    if (!native.canDeleteSessions) {
+      for (const id of plan.targets) {
+        results.set(id, {
+          id,
+          status: 'failed',
+          reason: 'missing-seam',
+          detail: 'workspace registry reports session deletion is unsupported for this persistence backend',
+        })
+      }
+      return this.deleteBatchResponse(plan, results, 0)
+    }
+
+    const rowById = new Map(built.rows.map((row) => [row.id, row]))
+    const deleted = new Set<string>()
+    const canonicalCurrent = currentSessionId === undefined ? undefined : canonicalSessionId(currentSessionId)
+
+    for (const family of groupDeleteFamilies(built.rows, plan.targets)) {
+      const familySet = new Set(family)
+      const roots = family.filter((id) => {
+        const parent = rowById.get(id)?.parentId
+        return parent === undefined || !familySet.has(parent)
+      })
+      const targets = roots.length > 0 ? roots : [family[0]!]
+      const precondition = (): boolean => {
+        // Never check this.busy here: deleteSessions already marked this batch busy before calling executeDelete.
+        const live = this.liveSessionIds()
+        for (const member of family) {
+          const canon = canonicalSessionId(member)
+          if (live.has(canon) || (canonicalCurrent !== undefined && canon === canonicalCurrent)) return false
+        }
+        return true
+      }
+      for (const rootId of targets) {
+        try {
+          const removed = await native.deleteSession(built.nativeIds[rootId] ?? rootId, { precondition })
+          const removedSet = new Set(removed.map((id) => canonicalSessionId(id)))
+          for (const member of family) {
+            const canon = canonicalSessionId(member)
+            const nativeId = built.nativeIds[member]
+            if (removedSet.size === 0 || removedSet.has(canon) || (nativeId !== undefined && removedSet.has(canonicalSessionId(nativeId)))) {
+              deleted.add(member)
+              results.set(member, { id: member, status: 'ok' })
+            }
+          }
+        } catch (error) {
+          const name = error !== null && typeof error === 'object' ? String((error as { name?: unknown }).name ?? '') : ''
+          const code = persistenceErrorCode(error)
+          if (name === 'WorkspaceUnknownSessionError' || code === 'SESSION_NOT_FOUND') {
+            for (const member of family) {
+              if (rowById.get(member)?.issues.includes('no-data') === true) {
+                try {
+                  if (unarchiveSeamAvailable(this.ctx.workspaceRegistry)) await unarchiveSessions(this.ctx.workspaceRegistry, [member])
+                  await removeFromWorkspaceRows(this.ctx.workspaceRegistry, [member])
+                } catch {
+                }
+                deleted.add(member)
+                results.set(member, { id: member, status: 'ok' })
+              } else if (!results.has(member)) {
+                results.set(member, { id: member, status: 'skipped', reason: 'not-found' })
+              }
+            }
+            continue
+          }
+          if (name === 'WorkspaceSessionDeleteUnsupportedError' || isDeleteUnsupported(error)) {
+            for (const member of family) {
+              if (!results.has(member)) results.set(member, { id: member, status: 'failed', reason: 'missing-seam', detail: detailOf(error) })
+            }
+            continue
+          }
+          if (name === 'WorkspaceSessionReleaseTimeoutError' || isLockConflict(error)) {
+            for (const member of family) {
+              if (!results.has(member)) results.set(member, { id: member, status: 'failed', reason: 'busy', detail: detailOf(error) })
+            }
+            continue
+          }
+          if (name === 'WorkspaceSessionDeleteFailedError' && error !== null && typeof error === 'object') {
+            const rawRemaining = (error as { remainingSessionIds?: unknown }).remainingSessionIds
+            const remainingSet = new Set(Array.isArray(rawRemaining) ? rawRemaining.map((id) => canonicalSessionId(String(id))) : family.map(canonicalSessionId))
+            for (const member of family) {
+              const canon = canonicalSessionId(member)
+              const nativeId = built.nativeIds[member]
+              const stillThere = remainingSet.has(canon) || (nativeId !== undefined && remainingSet.has(canonicalSessionId(nativeId)))
+              if (stillThere) {
+                results.set(member, { id: member, status: 'failed', reason: 'error', detail: detailOf(error) })
+              } else {
+                deleted.add(member)
+                results.set(member, { id: member, status: 'ok' })
+              }
+            }
+            continue
+          }
+          for (const member of family) {
+            if (!results.has(member)) results.set(member, { id: member, status: 'failed', reason: 'error', detail: detailOf(error) })
+          }
+        }
+      }
+      for (const member of family) {
+        if (!results.has(member)) results.set(member, { id: member, status: 'skipped', reason: 'not-found' })
+      }
+    }
+
+    await this.finishDeletedBookkeeping(deleted, built)
+    return this.deleteBatchResponse(plan, results, this.freedBytesOf(deleted, sizeById))
   }
 
   private deleteBatchResponse(

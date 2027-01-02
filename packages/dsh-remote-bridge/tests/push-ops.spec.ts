@@ -303,7 +303,7 @@ describe('push.register platform and push.fcm.v1 capability (Protocol v1 §40)',
     await connection.handleText(requestFrame(2, 'hello', { proto: 1, cap: [CAP_PUSH, CAP_PUSH_FCM] }))
     const helloFrame = transport.frames().find(f => f.t === 'res') as unknown as { r: { capabilities: string[]; minor: number } }
     expect(helloFrame.r.capabilities).toContain('push.fcm.v1')
-    expect(helloFrame.r.minor).toBe(23)
+    expect(helloFrame.r.minor).toBe(24)
     transport.sent.length = 0
 
     const fcmToken = 'eXaMpLe:APA91bF-abc_DEF123.xyz-987'

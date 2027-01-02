@@ -102,6 +102,12 @@ export class BridgeHub {
     this.#options = options
   }
 
+  unconfirmedWrites(): number {
+    let count = 0
+    for (const connection of this.#connections) count += connection.unconfirmedWrites
+    return count
+  }
+
   get pairedClients(): number {
     let count = 0
     for (const connection of this.#connections) if (connection.paired) count += 1
@@ -188,7 +194,7 @@ export class BridgeHub {
       connection.dispose({ code: CLOSE_DEVICE_REVOKED, reason: 'device revoked' })
       closed += 1
     }
-    if (self !== undefined && this.#connections.has(self)) {
+    if (self?.deviceId === deviceId && this.#connections.has(self)) {
       // The caller's own answer must reach the phone before the socket closes, so the close
       // waits for the written reply instead of a fixed timer that could outrun it.
       self.closeAfterResponse({ code: CLOSE_DEVICE_REVOKED, reason: 'device revoked' }, () => { this.#connections.delete(self) })

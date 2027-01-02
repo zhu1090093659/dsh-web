@@ -403,3 +403,124 @@
 .extensionActions {
   flex: none;
 }
+
+/* Standalone provider configuration and confirmation blocks. */
+.relayBox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pair-space-2);
+  padding: var(--pair-space-3);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.relayLabelRow {
+  display: flex;
+  align-items: center;
+  gap: var(--pair-space-1);
+}
+
+.metaLabel {
+  color: var(--dsw-alias-label-secondary);
+  font-size: var(--pair-state-size);
+  line-height: var(--pair-state-line);
+}
+
+.providerButtons,
+.relayActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--pair-space-2);
+}
+
+.relayDraft {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pair-space-2);
+}
+
+.textInput {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 10px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font-size: var(--pair-text-size);
+  line-height: var(--pair-text-line);
+}
+
+.textInput:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: var(--pair-focus-offset);
+}
+
+.textInput:disabled {
+  opacity: var(--pair-faded);
+}
+
+.relayStatus {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pair-space-1);
+}
+
+.statusRow {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--pair-space-2);
+}
+
+.phaseText {
+  color: var(--dsw-alias-label-primary);
+  font-size: var(--pair-text-size);
+}
+
+.originValue {
+  color: var(--dsw-alias-label-primary);
+  font-size: var(--pair-text-size);
+  word-break: break-all;
+}
+
+.relayError {
+  margin: 0;
+  color: var(--dsw-alias-state-error-primary);
+  font-size: var(--pair-text-size);
+  line-height: var(--pair-text-line);
+}
+
+.confirmBox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pair-space-2);
+  padding: var(--pair-space-3);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.confirmTitle {
+  margin: 0;
+  font-size: var(--pair-text-size);
+  font-weight: 600;
+  line-height: var(--pair-text-line);
+}
+
+.checkRow {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--pair-space-2);
+  cursor: pointer;
+  font-size: var(--pair-text-size);
+  line-height: var(--pair-text-line);
+}
+
+.checkRow input[type='checkbox'] {
+  margin-top: 3px;
+  flex: none;
+}

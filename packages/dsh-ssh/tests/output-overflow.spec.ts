@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 import { afterEach, describe, expect, it } from 'vitest'
 import { forAll, type Arbitrary } from '../../../shared/testing/pbt.ts'
@@ -101,20 +101,23 @@ describe('OverflowStore: toolCallId-boundary retention and private spill files',
     expect(planToolCallGroupCleanup(groups, { keepToolCalls: 1, minClearBytes: 9100 })).toEqual(['call:a', 'call:b'])
   })
 
-  it('operator writes private 0600 files in a 0700 temp directory and deletes them on dispose', () => {
+  it('operator writes overflow to a private temp directory and removes it on dispose', () => {
     // Given a default private overflow store
     const store = trackedStore({ labelPrefix: 'dsh-ssh-test' })
+    // When a payload spills to disk
     const path = store.save('call-private', 'stdout', 'secret-ish payload')
-    // When inspecting permissions before disposal and contents after disposal
-    const fileMode = path !== undefined ? statSync(path).mode & 0o777 : 0
-    const dirMode = store.directory !== undefined ? statSync(store.directory).mode & 0o777 : 0
     const savedDir = store.directory
+    if (path === undefined || savedDir === undefined) throw new Error('overflow file was not saved')
+    // Then the file is readable in the store until disposal and private on POSIX
+    expect(dirname(path)).toBe(savedDir)
+    expect(readFileSync(path, 'utf8')).toBe('secret-ish payload')
+    if (process.platform !== 'win32') {
+      expect(statSync(path).mode & 0o777).toBe(0o600)
+      expect(statSync(savedDir).mode & 0o777).toBe(0o700)
+    }
     store.dispose()
-    // Then files were 0600, directory was 0700, and dispose removed both and blocked further writes
-    expect(fileMode).toBe(0o600)
-    expect(dirMode).toBe(0o700)
-    expect(path !== undefined && existsSync(path)).toBe(false)
-    expect(savedDir !== undefined && existsSync(savedDir)).toBe(false)
+    expect(existsSync(path)).toBe(false)
+    expect(existsSync(savedDir)).toBe(false)
     expect(store.save('call-late', 'stdout', 'late')).toBeUndefined()
   })
 

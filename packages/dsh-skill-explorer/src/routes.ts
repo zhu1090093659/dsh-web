@@ -170,16 +170,17 @@ export function makeRoutes(ctx: Context, deps: SkillRoutesDeps): WebRoute[] {
     const skillTargets = new Set<unknown>()
     try {
       const liveSkills = (ctx as unknown as {
-        get?(name: string, strict?: boolean): unknown
-      }).get?.('skills', false) ?? (ctx as unknown as { skills?: unknown }).skills ?? registry
+        get?(name: string): unknown
+      }).get?.('skills') ?? (ctx as unknown as { skills?: unknown }).skills ?? registry
       if (liveSkills !== undefined && liveSkills !== null) skillTargets.add(liveSkills)
     } catch {
       // Cache lookup stays best-effort after the skill file mutation succeeded.
     }
     try {
-      const store = (ctx as unknown as {
-        reflect?: { store?: Record<symbol, { name?: string; value?: unknown }> }
-      }).reflect?.store
+      const holder = ctx as unknown as Record<string | symbol, unknown>
+      const store = ((holder[Symbol.for('cordis.services')] ?? holder['reflect']) as {
+        store?: Record<symbol, { name?: string; value?: unknown }>
+      } | undefined)?.store
       if (store !== undefined && store !== null) {
         for (const sym of Object.getOwnPropertySymbols(store)) {
           const entry = store[sym]

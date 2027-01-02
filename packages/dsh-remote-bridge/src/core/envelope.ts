@@ -358,7 +358,13 @@ export class AeadSession {
 
   handleText(text: string): void {
     if (this.#state === 'failed') return
-    const decoded = decodeAeadEnvelopeText(text)
+    let decoded: AeadEnvelopeDecoded
+    try {
+      decoded = decodeAeadEnvelopeText(text)
+    } catch {
+      this.#fail(CLOSE_AEAD_POLICY, 'malformed AEAD control frame')
+      return
+    }
     if (decoded.kind === 'plain') {
       if (this.#mode === 'plaintext') {
         this.#options.onPlaintext(text)

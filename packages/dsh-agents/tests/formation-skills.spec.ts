@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { SkillRegistry } from '@deepseek-ai/dsh-skill'
@@ -61,7 +61,7 @@ describe('private skill directory containment', () => {
     })
     expect(materialized).toHaveLength(1)
     const file = materialized[0]?.path ?? ''
-    expect(resolve(file).startsWith(resolve(privateRoot) + '/')).toBe(true)
+    expect(file).toBe(join(realpathSync(privateRoot), 'swarm', 'SKILL.md'))
     expect(existsSync(file)).toBe(true)
     expect(readFileSync(file, 'utf8')).toContain('PRIVATE SKILL BODY')
     expect(existsSync(join(sharedAgents, 'swarm'))).toBe(false)

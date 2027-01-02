@@ -30,6 +30,7 @@ export const METHOD_SESSION_PIN = 'session.pin'
 export const METHOD_SESSION_UNPIN = 'session.unpin'
 export const METHOD_SESSION_ARCHIVE = 'session.archive'
 export const METHOD_SESSION_UNARCHIVE = 'session.unarchive'
+export const METHOD_SESSION_DELETE = 'session.delete'
 export const METHOD_WORKSPACE_LIST = 'workspace.list'
 export const METHOD_PRESETS_LIST = 'presets.list'
 export const METHOD_PAIR_BEGIN = 'pair.begin'
@@ -76,6 +77,7 @@ export const METHOD_FILES_LIST = 'files.list'
 export const METHOD_FILES_READ = 'files.read'
 export const METHOD_FILES_STAT = 'files.stat'
 export const METHOD_FILES_READ_BYTES = 'files.readBytes'
+export const METHOD_FILES_WRITE_BYTES = 'files.writeBytes'
 export const METHOD_FILES_SEARCH = 'files.search'
 export const METHOD_DIAGNOSTICS_LINK = 'diagnostics.link'
 export const METHOD_PLUGINS_LIST = 'plugins.list'
@@ -145,8 +147,11 @@ export const CAP_COMMANDS = 'commands.v1'
 export const CAP_WORKSPACE = 'workspace.v1'
 
 export const CAP_SESSION_ADMIN = 'session.admin.v1'
+export const CAP_SESSION_DELETE = 'session.delete.v1'
 
 export const CAP_FRAME_DEFLATE = 'frame.deflate.v1'
+export const CAP_FRAME_PACKET = 'frame.packet.v1'
+export const CAP_RELAY_SCHEDULE = 'relay.schedule.v1'
 
 export const CAP_APPROVALS_QUERY = 'approvals.query.v1'
 export const CAP_PUSH_PREFS = 'push.prefs.v1'
@@ -161,6 +166,7 @@ export const CAP_SEARCH = 'search.v1'
 export const CAP_SESSION_FILE_REFERENCES = 'session.file-references.v1'
 export const CAP_PROMPT_FILE = 'prompt.file.v1'
 export const CAP_FILES_READ = 'files.read.v1'
+export const CAP_FILES_WRITE = 'files.write.v1'
 export const CAP_DIAGNOSTICS = 'diagnostics.v1'
 export const CAP_TERMINAL = 'terminal.v1'
 
@@ -205,6 +211,7 @@ export const KNOWN_METHODS: ReadonlySet<string> = new Set([
   METHOD_SESSION_UNPIN,
   METHOD_SESSION_ARCHIVE,
   METHOD_SESSION_UNARCHIVE,
+  METHOD_SESSION_DELETE,
   METHOD_WORKSPACE_LIST,
   METHOD_SQUADS_STATE,
   METHOD_SQUADS_LIST,
@@ -244,6 +251,7 @@ export const KNOWN_METHODS: ReadonlySet<string> = new Set([
   METHOD_FILES_READ,
   METHOD_FILES_STAT,
   METHOD_FILES_READ_BYTES,
+  METHOD_FILES_WRITE_BYTES,
   METHOD_FILES_SEARCH,
   METHOD_DIAGNOSTICS_LINK,
   METHOD_PLUGINS_LIST,
@@ -289,7 +297,9 @@ export const METHOD_CAPABILITY: ReadonlyMap<string, string> = new Map([
   [METHOD_FILES_READ, CAP_FILES_READ],
   [METHOD_FILES_STAT, CAP_FILES_READ],
   [METHOD_FILES_READ_BYTES, CAP_FILES_READ],
+  [METHOD_FILES_WRITE_BYTES, CAP_FILES_WRITE],
   [METHOD_FILES_SEARCH, CAP_FILES_READ],
+  [METHOD_SESSION_DELETE, CAP_SESSION_DELETE],
   [METHOD_DIAGNOSTICS_LINK, CAP_DIAGNOSTICS],
   [METHOD_PLUGINS_LIST, CAP_DIAGNOSTICS],
   [METHOD_TERMINAL_LIST, CAP_TERMINAL],
@@ -336,10 +346,11 @@ export const CODE_SEARCH_UNAVAILABLE = 'search-unavailable'
 export const CODE_FILE_REFERENCES_UNAVAILABLE = 'file-references-unavailable'
 export const CODE_FILE_STAGE_UNAVAILABLE = 'file-stage-unavailable'
 export const CODE_FILES_UNAVAILABLE = 'files-unavailable'
+export const CODE_SESSION_DELETE_UNAVAILABLE = 'session-delete-unavailable'
 export const CODE_PLUGINS_UNAVAILABLE = 'plugins-unavailable'
 
 export const PROTO = 1
-export const MINOR = 23
+export const MINOR = 24
 
 // Keep built-in capabilities first, append extension capabilities at hello time, and never bump the protocol minor for extension names. Declaration-only capabilities stay out because they add no handshake surface.
 export const SERVED_CAPABILITIES: readonly string[] = [
@@ -360,6 +371,7 @@ export const SERVED_CAPABILITIES: readonly string[] = [
   CAP_COMMANDS,
   CAP_WORKSPACE,
   CAP_SESSION_ADMIN,
+  CAP_SESSION_DELETE,
   CAP_SQUADS,
   CAP_PUSH,
   CAP_USAGE,
@@ -380,6 +392,7 @@ export const SERVED_CAPABILITIES: readonly string[] = [
   CAP_SESSION_FILE_REFERENCES,
   CAP_PROMPT_FILE,
   CAP_FILES_READ,
+  CAP_FILES_WRITE,
   CAP_DIAGNOSTICS,
   CAP_TERMINAL,
 ]

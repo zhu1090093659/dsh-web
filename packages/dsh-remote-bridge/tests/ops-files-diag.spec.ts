@@ -293,6 +293,119 @@ describe('files.read.v1 strict workspaceFileScopeId methods', () => {
     await harness.connection.handleText(requestFrame(11, 'files.read', { workspaceFileScopeId: 's-1', path: '/etc/passwd' }))
     expect(answerOf(harness, 11).e?.code).toBe('workspace-file/outside-workspace')
   })
+
+  it('operator writes bytes via files.writeBytes with create/replace, strict validation, single invoke, and capability gate', async () => {
+    // Given a paired connection declaring files.write.v1
+    const payload = Buffer.from('hello write', 'utf8').toString('base64')
+    const harness = await setup(['files.write.v1'])
+    harness.gateway.handler = async () => ({ absolutePath: '/ws/a.txt', version: 'v2', bytes: 11 })
+
+    // When creating a file and replacing a file with baseVersion
+    await harness.connection.handleText(requestFrame(20, 'files.writeBytes', {
+      workspaceFileScopeId: 's-1',
+      location: undefined,
+      path: 'a.txt',
+      data: payload,
+      options: { kind: 'create' },
+    }))
+    // Then the four flat wire arguments and stat result match the contract
+    expect(harness.gateway.lastArgs('workspaceFiles', 'writeBytes')).toEqual({
+      workspaceFileScopeId: 's-1',
+      location: { path: 'a.txt' },
+      data: payload,
+      options: { kind: 'create' },
+    })
+    expect(answerOf(harness, 20).r).toEqual({ absolutePath: '/ws/a.txt', version: 'v2', bytes: 11 })
+
+    // Empty file content is valid on replace
+    await harness.connection.handleText(requestFrame(21, 'files.writeBytes', {
+      workspaceFileScopeId: 's-1',
+      path: 'a.txt',
+      data: '',
+      options: { kind: 'replace', baseVersion: 'v2' },
+    }))
+    expect(harness.gateway.lastArgs('workspaceFiles', 'writeBytes')).toEqual({
+      workspaceFileScopeId: 's-1',
+      location: { path: 'a.txt' },
+      data: '',
+      options: { kind: 'replace', baseVersion: 'v2' },
+    })
+
+    // Host conflict, too-large, and not-regular-file errors pass through verbatim
+    for (const [index, code] of ['workspace-file/conflict', 'workspace-file/too-large', 'workspace-file/not-regular-file'].entries()) {
+      const reqId = 120 + index
+      harness.gateway.handler = async () => { throw Object.assign(new Error(code), { code }) }
+      await harness.connection.handleText(requestFrame(reqId, 'files.writeBytes', {
+        workspaceFileScopeId: 's-1',
+        path: 'a.txt',
+        data: payload,
+        options: { kind: 'replace', baseVersion: 'v1' },
+      }))
+      expect(answerOf(harness, reqId).e?.code).toBe(code)
+    }
+
+    // Invalid requests fail before reaching the gateway
+    harness.gateway.invocations.length = 0
+    for (const [index, bad] of [
+      { sessionId: 's-1', path: 'a.txt', data: payload, options: { kind: 'create' } },
+      { workspaceFileScopeId: 's-1', path: 'a.txt', data: 'not base64!!!', options: { kind: 'create' } },
+      { workspaceFileScopeId: 's-1', path: 'a.txt', data: 'A'.repeat(6 * 1024 * 1024 + 4), options: { kind: 'create' } },
+      { workspaceFileScopeId: 's-1', path: 'a.txt', data: payload, options: { kind: 'replace' } },
+      { workspaceFileScopeId: 's-1', path: 'a.txt', data: payload, options: { kind: 'create', baseVersion: 'v1' } },
+      { workspaceFileScopeId: 's-1', path: 'a.txt', data: payload, options: { kind: 'append' } },
+    ].entries()) {
+      const reqId = 130 + index
+      await harness.connection.handleText(requestFrame(reqId, 'files.writeBytes', bad))
+      expect(answerOf(harness, reqId).e?.code).toBe('invalid-args')
+    }
+    expect(harness.gateway.invocations).toEqual([])
+
+    // Unauthorized subagent scope fails with 0 RPC
+    harness.gateway.handler = async call => call.method === 'list' ? { items: [{ sessionId: 'kid', origin: 'subagent', parentSessionId: 'unknown-parent' }] } : []
+    await harness.connection.handleText(requestFrame(24, 'session.list', {}))
+    harness.gateway.invocations.length = 0
+    await harness.connection.handleText(requestFrame(25, 'files.writeBytes', {
+      workspaceFileScopeId: 'kid',
+      path: 'a.txt',
+      data: payload,
+      options: { kind: 'create' },
+    }))
+    expect(answerOf(harness, 25).e?.code).toBe('session-not-followable')
+    expect(harness.gateway.invocations).toEqual([])
+
+    // Single write attempt — never blind-retry service-unavailable
+    harness.gateway.handler = async () => { throw Object.assign(new Error('down'), { code: 'gateway/service-unavailable' }) }
+    await harness.connection.handleText(requestFrame(26, 'files.writeBytes', {
+      workspaceFileScopeId: 's-1',
+      path: 'a.txt',
+      data: payload,
+      options: { kind: 'create' },
+    }))
+    expect(harness.gateway.countOf('workspaceFiles', 'writeBytes')).toBe(1)
+
+    // Read-only capability cannot invoke writeBytes
+    const readOnly = await setup([CAP_FILES_READ])
+    await readOnly.connection.handleText(requestFrame(27, 'files.writeBytes', {
+      workspaceFileScopeId: 's-1',
+      path: 'a.txt',
+      data: payload,
+      options: { kind: 'create' },
+    }))
+    expect(answerOf(readOnly, 27).e?.code).toBe('unknown-method')
+
+    // Older host without workspaceFiles/writeBytes reports files.write = false and refuses with files-unavailable
+    const older = await setup(['files.write.v1', 'host.ops.v1'], { hasEndpoint: ep => ep === 'workspaceFiles/list' })
+    await older.connection.handleText(requestFrame(28, 'host.readiness', {}))
+    expect(((answerOf(older, 28).r as { domains: { files: { write: boolean } } }).domains.files.write)).toBe(false)
+    await older.connection.handleText(requestFrame(29, 'files.writeBytes', {
+      workspaceFileScopeId: 's-1',
+      path: 'a.txt',
+      data: payload,
+      options: { kind: 'create' },
+    }))
+    expect(answerOf(older, 29).e?.code).toBe('files-unavailable')
+    expect(older.gateway.invocations).toEqual([])
+  })
 })
 
 describe('diagnostics.v1 diagnostics.link and plugins.list', () => {
@@ -305,10 +418,12 @@ describe('diagnostics.v1 diagnostics.link and plugins.list', () => {
     harness.gateway.handler = async () => ({ items: [] })
     await harness.connection.handleText(requestFrame(10, 'diagnostics.link', {}))
     const link = answerOf(harness, 10).r as Record<string, unknown>
-    expect(link).toMatchObject({ server: 'dsh-remote-bridge', minor: 23, proto: 1, hostTag: 'ops-host', paired: true, deviceId: 'dev_harness' })
+    expect(link).toMatchObject({ server: 'dsh-remote-bridge', minor: 24, proto: 1, hostTag: 'ops-host', paired: true, deviceId: 'dev_harness' })
     expect(link.gateway).toMatchObject({ ok: true })
     expect((link.endpoints as Record<string, boolean>).schedule).toBe(false)
     expect((link.endpoints as Record<string, boolean>).plugins).toBe(true)
+    expect((link.endpoints as Record<string, boolean>).filesWrite).toBe(false)
+    expect((link.endpoints as Record<string, boolean>).sessionDelete).toBe(false)
 
     const snapshot = { managementAvailable: true, entries: [{ moduleName: '@dsh/foo', enabled: true, fiberPhase: 'active' }] }
     harness.gateway.handler = async () => snapshot

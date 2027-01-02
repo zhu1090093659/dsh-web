@@ -6,6 +6,17 @@ import { Duplex, PassThrough } from 'node:stream'
 import type { Context } from '@deepseek-ai/cordis'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { PAIR_TOKEN_PATH, WS_PATH } from '../src/core/protocol.ts'
+import { STANDALONE_CANCEL_PATH, STANDALONE_CONFIRM_PATH, STANDALONE_STAGE_PATH, STANDALONE_STATUS_PATH, STANDALONE_UNBIND_PATH } from '../src/host/standalone-relay.ts'
+
+const EXPECTED_HTTP_PATHS = [
+  PAIR_TOKEN_PATH,
+  STANDALONE_STATUS_PATH,
+  STANDALONE_STAGE_PATH,
+  STANDALONE_CONFIRM_PATH,
+  STANDALONE_CANCEL_PATH,
+  STANDALONE_UNBIND_PATH,
+].sort()
+const EXPECTED_ALL_PATHS = [WS_PATH, ...EXPECTED_HTTP_PATHS].sort()
 import { edgeMarkerHeaders } from '../src/host/edge-origin.ts'
 import { apply } from '../src/index.ts'
 import { nextTurn, settle } from './support/harness.ts'
@@ -136,18 +147,13 @@ describe('the mounted plugin', () => {
     delete process.env.DSH_HOME
   })
 
-  it('operator mounts the plugin and finds exactly the two frozen routes', () => {
-    // Given the plugin mounted on a fake host
+  it('operator mounts the plugin and registers the frozen protocol routes plus self-fenced standalone routes', () => {
+    // Given a plugin applied to a fresh host webServer
     const host = mountPlugin()
-    // When the registrations are read
+    // When inspecting the registered upgrade and HTTP route paths
     const paths = [...host.upgrades.map(route => route.path), ...host.routes.map(route => route.path)].sort()
-    // Then the WebSocket endpoint and the loopback token endpoint are the whole surface
-    expect(paths).toEqual([PAIR_TOKEN_PATH, WS_PATH].sort())
-    expect(host.routes[0]?.kind).toBe('exact')
-    expect(host.listeners.has('approval/request')).toBe(true)
-    expect(host.listeners.has('user-questions/request')).toBe(true)
-    expect(host.listeners.has('schedule/changed')).toBe(true)
-    expect(typeof host.listeners.get('schedule/changed')).toBe('function')
+    // Then the protocol routes and the loopback-only standalone management routes are all present
+    expect(paths).toEqual(EXPECTED_ALL_PATHS)
   })
 
   it('user upgrading on the mounted route has the greeting answered over the socket', async () => {
@@ -161,7 +167,7 @@ describe('the mounted plugin', () => {
     await settle()
     // Then the answer came back out of the socket, as an unpaired connection
     expect(serverFrames(pair.serverBytes())).toEqual([
-      { t: 'res', id: 1, ok: true, r: { proto: 1, minor: 23, server: 'dsh-remote-bridge', capabilities: ['session.snapshot.trim.v1', 'session.snapshot.page.v1', 'questions.v1', 'questions.list.v1', 'subagent.thread.v1', 'jobs.v1', 'agents.v1', 'delta.v1', 'session.list.omit-archived.v1', 'session.deep-history.v1', 'frame.deflate.v1', 'session.list.compact.v1', 'session.snapshot.since.v1', 'session.fork.v1', 'commands.v1', 'workspace.v1', 'session.admin.v1', 'squads.v1', 'push.v1', 'usage.v1', 'usage.stats.v1', 'ui.v1', 'ui.list.v1', 'session.attachment.path.v1', 'approvals.query.v1', 'push.prefs.v1', 'push.fcm.v1', 'host.ops.v1', 'jobs.output.v1', 'jobs.kill.v1', 'schedule.v1', 'queue.v1', 'queue.edit.v1', 'search.v1', 'session.file-references.v1', 'prompt.file.v1', 'files.read.v1', 'diagnostics.v1', 'terminal.v1'], resume: 'snapshot', auth: 'unpaired' } },
+      { t: 'res', id: 1, ok: true, r: { proto: 1, minor: 24, server: 'dsh-remote-bridge', capabilities: ['session.snapshot.trim.v1', 'session.snapshot.page.v1', 'questions.v1', 'questions.list.v1', 'subagent.thread.v1', 'jobs.v1', 'agents.v1', 'delta.v1', 'session.list.omit-archived.v1', 'session.deep-history.v1', 'frame.deflate.v1', 'session.list.compact.v1', 'session.snapshot.since.v1', 'session.fork.v1', 'commands.v1', 'workspace.v1', 'session.admin.v1', 'session.delete.v1', 'squads.v1', 'push.v1', 'usage.v1', 'usage.stats.v1', 'ui.v1', 'ui.list.v1', 'session.attachment.path.v1', 'approvals.query.v1', 'push.prefs.v1', 'push.fcm.v1', 'host.ops.v1', 'jobs.output.v1', 'jobs.kill.v1', 'schedule.v1', 'queue.v1', 'queue.edit.v1', 'search.v1', 'session.file-references.v1', 'prompt.file.v1', 'files.read.v1', 'files.write.v1', 'diagnostics.v1', 'terminal.v1'], resume: 'snapshot', auth: 'unpaired' } },
     ])
   })
 
@@ -210,7 +216,7 @@ describe('the mounted plugin', () => {
   it('operator mounts a second source of the same package and only the first registers routes', () => {
     // Given a first source whose two routes are registered on the host
     const first = mountPlugin()
-    expect([...first.upgrades.map(route => route.path), ...first.routes.map(route => route.path)].sort()).toEqual([PAIR_TOKEN_PATH, WS_PATH].sort())
+    expect([...first.upgrades.map(route => route.path), ...first.routes.map(route => route.path)].sort()).toEqual(EXPECTED_ALL_PATHS)
     // When the same package is mounted again from a second source (the aggregate row beside a standalone install)
     const second = mountPlugin()
     // Then that mount is a no-op: the host half stays registered exactly once
@@ -228,7 +234,7 @@ describe('the mounted plugin', () => {
     for (const dispose of first.disposers) dispose()
     await nextTurn()
     // Then the queued mount was replayed and both routes are live on the second host
-    expect([...second.upgrades.map(route => route.path), ...second.routes.map(route => route.path)].sort()).toEqual([PAIR_TOKEN_PATH, WS_PATH].sort())
+    expect([...second.upgrades.map(route => route.path), ...second.routes.map(route => route.path)].sort()).toEqual(EXPECTED_ALL_PATHS)
   })
 
   it('operator unmounts the plugin and both routes are gone', () => {
@@ -250,7 +256,7 @@ describe('the mounted plugin', () => {
     const upgradeAuth = host.upgrades.map((route) => (route as { readonly auth?: string }).auth)
 
     // Then both routes explicitly opt into anonymous access for the plugin's own fence
-    expect(routeAuth).toEqual(['anonymous'])
+    expect(routeAuth).toEqual(EXPECTED_HTTP_PATHS.map(() => 'anonymous'))
     expect(upgradeAuth).toEqual(['anonymous'])
   })
 

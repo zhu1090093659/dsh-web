@@ -6,6 +6,20 @@ import { createArchiveStore, type ArchiveStoreInstance, type BatchKind } from '.
 
 const CHUNK_SIZE = 200
 
+export interface ArchiveWorkspacesSnapshot {
+  readonly deletingSessionIds: readonly string[]
+  readonly canDeleteSessions?: boolean
+}
+
+export interface ArchiveWorkspacesFace {
+  subscribe(listener: () => void): () => void
+  getSnapshot(): ArchiveWorkspacesSnapshot
+}
+
+const EMPTY_WORKSPACES_SNAPSHOT: ArchiveWorkspacesSnapshot = Object.freeze({
+  deletingSessionIds: Object.freeze([]),
+})
+
 export interface ArchiveControllerDeps {
   api?: ArchiveApi
   store?: ArchiveStoreInstance
@@ -13,6 +27,7 @@ export interface ArchiveControllerDeps {
     current?: () => string | undefined
     refresh?: () => Promise<void>
   }
+  workspaces?: ArchiveWorkspacesFace
 }
 
 export function chunkDeleteTargets(rows: readonly ArchiveSessionRow[], targets: readonly string[]): string[][] {
@@ -60,6 +75,7 @@ export function chunkPlain(ids: readonly string[], size = CHUNK_SIZE): string[][
 
 export class ArchiveController {
   readonly store: ArchiveStoreInstance
+  readonly workspaces: ArchiveWorkspacesFace
   private readonly api: ArchiveApi
   private readonly sessions?: ArchiveControllerDeps['sessions']
 
@@ -67,6 +83,10 @@ export class ArchiveController {
     this.api = deps.api ?? createArchiveApi()
     this.store = deps.store ?? createArchiveStore().create()
     this.sessions = deps.sessions
+    this.workspaces = deps.workspaces ?? {
+      subscribe: () => () => {},
+      getSnapshot: () => EMPTY_WORKSPACES_SNAPSHOT,
+    }
   }
 
   getCurrentSessionId(): string | undefined {
@@ -100,7 +120,11 @@ export class ArchiveController {
    */
   protectedReason(): Map<string, string> {
     const rows = this.store.getSnapshot().inventory?.rows ?? []
-    return clientProtectedReason(rows, this.currentSessionId())
+    const reasons = clientProtectedReason(rows, this.currentSessionId())
+    for (const id of this.workspaces.getSnapshot().deletingSessionIds) {
+      reasons.set(id, 'in-flight')
+    }
+    return reasons
   }
 
   planDeleteFor(directIds: readonly string[]): { plan: DeletePlanView; totalBytes: number } {

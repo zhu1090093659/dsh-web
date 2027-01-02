@@ -30,7 +30,7 @@ describe('isConnectionOrLoopbackAllowed', () => {
     const req = remoteRequest()
     expect(isConnectionOrLoopbackAllowed({ get } as never, req)).toBe(true)
     expect(admit).toHaveBeenCalledWith(req)
-    expect(get).toHaveBeenCalledWith('connection', false)
+    expect(get).toHaveBeenCalledWith('connection')
   })
 
   it('admits through a direct connection property for structural callers', () => {

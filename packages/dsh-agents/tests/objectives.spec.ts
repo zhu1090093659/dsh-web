@@ -59,6 +59,7 @@ describe('real objective execution', () => {
     expect(runs).toHaveLength(2)
     expect(runs[0]?.ok).toBe(false)
     expect(runs[0]?.timedOut).toBe(true)
+    expect(runs[0]?.exitCode).toBeNull()
     expect(runs[1]?.ok).toBe(false)
     expect(runs[1]?.tail).toContain('does not exist')
   })

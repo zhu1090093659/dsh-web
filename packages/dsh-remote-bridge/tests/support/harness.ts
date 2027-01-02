@@ -251,6 +251,9 @@ export interface HarnessOptions {
   readonly onDeviceRevoked?: (deviceId: string) => void
   readonly lineageOf?: BridgeConnectionOptions['lineageOf']
   readonly now?: () => number
+  readonly onDeclare?: (connection: BridgeConnection) => void
+  readonly standaloneProviderActive?: () => boolean
+  readonly relayScheduleEnabled?: () => boolean
 }
 
 /**
@@ -343,6 +346,9 @@ export function makeConnection(options: HarnessOptions = {}): ConnectionHarness 
     ...(options.turnEndQuiet === undefined ? {} : { turnEndQuiet: options.turnEndQuiet }),
     ...(options.onPushRegistered === undefined ? {} : { onPushRegistered: options.onPushRegistered }),
     ...(options.relay === undefined ? {} : { relay: options.relay }),
+    ...(options.onDeclare === undefined ? {} : { onDeclare: options.onDeclare }),
+    ...(options.standaloneProviderActive === undefined ? {} : { standaloneProviderActive: options.standaloneProviderActive }),
+    ...(options.relayScheduleEnabled === undefined ? {} : { relayScheduleEnabled: options.relayScheduleEnabled }),
     ...(options.ops === undefined ? {} : { ops: options.ops }),
     ...(options.onDeviceRevoked === undefined ? {} : { onDeviceRevoked: options.onDeviceRevoked }),
     ...(options.lineageOf === undefined ? {} : { lineageOf: options.lineageOf }),

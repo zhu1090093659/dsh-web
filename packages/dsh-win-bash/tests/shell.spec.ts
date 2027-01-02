@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type {
   SubprocessHandle,
   SubprocessOutcome,
@@ -226,6 +226,29 @@ describe.skipIf(!RUNNABLE)('the persistent shell over the real payload', () => {
     // Then the registry holds nothing and the process range is gone.
     expect(shells.size).toBe(0)
     expect(shells.has(owner)).toBe(false)
+  })
+
+  it('user leaving the real shell idle gets its process reclaimed and a fresh-state notice', async () => {
+    // Given a real persistent bash with a one-second idle budget,
+    const providerInstance = provider()
+    const shells = new ShellRegistry(providerInstance, () => Date.now(), { idleTimeoutMs: 1000 })
+    const owner = {}
+    await shells.run(owner, { bash: bashPath(), bin: binDir() }, process.cwd(), 'echo before-idle', BUDGET)
+    const first = (providerInstance as SubprocessRuntime & { readonly live?: ChildProcess }).live
+    if (first === undefined) throw new Error('the real payload fixture did not retain its child handle')
+
+    // When no command uses the shell before its deadline,
+    await vi.waitFor(() => {
+      expect(shells.size).toBe(0)
+      expect(first.exitCode !== null || first.signalCode !== null).toBe(true)
+    }, { timeout: 5000, interval: 25 })
+
+    // Then the process is gone and the next real call reports the fresh state.
+    const next = await shells.run(owner, { bash: bashPath(), bin: binDir() }, process.cwd(), 'echo after-idle', BUDGET)
+    expect(next.stdout.trim()).toBe('after-idle')
+    expect(next.stderr).toContain('1000 ms of inactivity')
+    expect(next.stderr).toContain('fresh state')
+    await shells.disposeAll('test teardown')
   })
 
   it('user ending the shell with exit gets its private temp directory removed', async () => {

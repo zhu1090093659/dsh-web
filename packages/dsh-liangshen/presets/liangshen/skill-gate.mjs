@@ -30,7 +30,7 @@ export function resolveTurnSkillAllow({ skills, selection, defaultSelection }) {
 function readService(ctx, serviceName) {
   if (typeof ctx?.get !== 'function') return undefined
   try {
-    return ctx.get(serviceName, false)
+    return ctx.get(serviceName)
   } catch {
     return undefined
   }
@@ -41,7 +41,7 @@ function scopedToolsOf(agent) {
   if (agentCtx === undefined || agentCtx === null) return undefined
   if (typeof agentCtx.get === 'function') {
     try {
-      const bound = agentCtx.get('tools', false)
+      const bound = agentCtx.get('tools')
       if (bound !== undefined && bound !== null) return bound
     } catch {
     }

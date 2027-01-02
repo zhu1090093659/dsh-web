@@ -130,7 +130,7 @@ export function createScopedSkillBinder(ctx: Context): PrivateSkillBinder {
           return () => undefined
         }
       }
-      const skillsService = scope.ctx.get('skills', false) as { register?: (skill: Record<string, unknown>) => () => void } | undefined
+      const skillsService = scope.ctx.get('skills') as { register?: (skill: Record<string, unknown>) => () => void } | undefined
       if (skillsService === undefined || typeof skillsService.register !== 'function') {
         try { void scope.dispose() } catch { /* Best-effort scope cleanup. */ }
         return () => undefined

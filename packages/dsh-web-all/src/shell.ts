@@ -4,7 +4,7 @@ import { isAbsolute } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import z from '@deepseek-ai/schemastery'
-import { listDegraded, recordDegraded } from './degraded.ts'
+import { clearDegraded, listDegraded, recordDegraded } from './degraded.ts'
 import { RETIRED_PLUGINS as RETIRED_PLUGINS_GENERATED } from './retired-plugins.generated.ts'
 import { shellState } from './state.ts'
 
@@ -126,8 +126,23 @@ function holdHealthRoutes(ctx: Context): void {
   })
 }
 
+const FIBER_STATE_PENDING = 0
+const FIBER_STATE_ACTIVE = 2
+const FIBER_STATE_FAILED = 3
+const FIBER_STATE_DISPOSED = 4
+const FIBER_ERROR_BRAND = Symbol.for('FiberError')
+
+type FiberSettledSnapshot =
+  | { readonly state: 0; readonly inject?: readonly string[] }
+  | { readonly state: 2; readonly value?: unknown }
+  | { readonly state: 3; readonly reason: unknown }
+  | { readonly state: 4 }
+  | { readonly state: 1 | 5 }
+
 interface NestedFiber {
-  await(): Promise<unknown>
+  readonly snapshot?: FiberSettledSnapshot
+  settle?(): Promise<FiberSettledSnapshot>
+  await?(): Promise<unknown>
 }
 
 interface MountedFamily {
@@ -210,12 +225,52 @@ function isNestedFiber(watched: NestedFiber, fiber: unknown): boolean {
  * @returns the watchable face of that fiber, or undefined for a test double.
  */
 function watchable(fiber: unknown): NestedFiber | undefined {
-  const candidate = fiber as { await?: unknown } | undefined
-  return candidate !== null && typeof candidate?.await === 'function' ? candidate as NestedFiber : undefined
+  const candidate = fiber as { await?: unknown; settle?: unknown } | undefined
+  return candidate !== null && (typeof candidate?.settle === 'function' || typeof candidate?.await === 'function')
+    ? candidate as NestedFiber
+    : undefined
+}
+
+function isShellInactiveError(error: unknown): boolean {
+  if (error === null || typeof error !== 'object') return false
+  if ((error as Record<symbol, unknown>)[FIBER_ERROR_BRAND]) return true
+  const code = (error as { code?: unknown }).code
+  return code === 'INACTIVE_EFFECT' || code === 'NOT_LIVE' || code === 'DISPOSED' || code === 'PENDING'
+}
+
+function waitForFiberOutcome(spec: string, fiber: NestedFiber): Promise<void> {
+  if (typeof fiber.settle === 'function') {
+    return fiber.settle().then((result) => {
+      if (result === undefined) return
+      if (result.state === FIBER_STATE_FAILED && 'reason' in result) throw result.reason
+      if (result.state === FIBER_STATE_ACTIVE) clearDegraded(spec)
+    })
+  }
+  if (typeof fiber.await === 'function') {
+    return fiber.await().then(() => undefined)
+  }
+  return Promise.resolve()
 }
 
 function recordDeferredStartFailure(spec: string, fiber: NestedFiber): void {
-  void fiber.await().catch(error => recordDegraded(spec, 'start', error))
+  const snapshot = fiber.snapshot
+  if (snapshot !== undefined && typeof snapshot.state === 'number') {
+    if (snapshot.state === FIBER_STATE_FAILED && 'reason' in snapshot) {
+      recordDegraded(spec, 'start', snapshot.reason)
+      return
+    }
+    if (snapshot.state === FIBER_STATE_ACTIVE) {
+      clearDegraded(spec)
+      return
+    }
+    if (snapshot.state === FIBER_STATE_PENDING || snapshot.state === FIBER_STATE_DISPOSED || snapshot.state === 1 || snapshot.state === 5) {
+      return
+    }
+  }
+  void waitForFiberOutcome(spec, fiber).catch((error) => {
+    if (isShellInactiveError(error)) return
+    recordDegraded(spec, 'start', error)
+  })
 }
 
 export async function apply(ctx: Context, config: ShellConfigInput): Promise<void> {
@@ -251,11 +306,6 @@ export async function apply(ctx: Context, config: ShellConfigInput): Promise<voi
         console.warn('[dsh-web-all] unmounting the previous family plugin failed:', error)
       }
     }
-    const isShellInactiveError = (error: unknown): boolean => {
-      if (error === null || typeof error !== 'object') return false
-      const code = (error as { code?: unknown }).code
-      return code === 'INACTIVE_EFFECT' || code === 'NOT_LIVE' || code === 'DISPOSED'
-    }
     const isFiberInactive = (): boolean => {
       const fiber = (ctx as { fiber?: { isLive?: boolean; isDisposed?: boolean; signal?: AbortSignal } }).fiber
       return fiber?.isLive === false || fiber?.isDisposed === true || fiber?.signal?.aborted === true
@@ -285,8 +335,10 @@ export async function apply(ctx: Context, config: ShellConfigInput): Promise<voi
       const fiber = mount !== undefined
         ? mount.call(ctx, plugin as Parameters<Context['plugin']>[0], family)
         : ctx.plugin(plugin as Parameters<Context['plugin']>[0], family)
-      mounted = { spec, config: family, dispose: fiber.dispose, fiber: watchable(fiber) }
-      void Promise.resolve(fiber).then(
+      const watched = watchable(fiber)
+      mounted = { spec, config: family, dispose: fiber.dispose, fiber: watched }
+      const pending = watched !== undefined ? waitForFiberOutcome(spec, watched) : Promise.resolve(fiber)
+      void pending.then(
         () => {},
         error => {
           if (isFiberInactive() || isShellInactiveError(error)) return

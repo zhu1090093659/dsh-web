@@ -265,7 +265,7 @@ describe('terminal.v1 protocol surface, gating and WIRE_TABLE exactness', () => 
     // Given the host and client fixtures for: registers terminal.v1 capability, 9 methods and exact WIRE_TABLE rows without bumping minor past 23
     // When the operator performs this scenario
     // Then the asserted protocol and client outcomes are verified
-    expect(MINOR).toBe(23)
+    expect(MINOR).toBe(24)
     expect(SERVED_CAPABILITIES).toContain(CAP_TERMINAL)
     expect(TOPIC_TERMINAL_FRAME).toBe('terminal.frame')
     for (const method of TERMINAL_METHODS) {

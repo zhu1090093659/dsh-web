@@ -218,9 +218,27 @@ describe('workspace.v1', () => {
     await harness.connection.handleText(requestFrame(1, 'hello', { proto: 1, client: 'ios/0.1' }))
     // Then the announcement carries both new names and the minor that raises them
     const hello = answerOf(harness, 1).r as { minor: number; capabilities: string[] }
-    expect(hello.minor).toBe(23)
+    expect(hello.minor).toBe(24)
     expect(hello.capabilities).toEqual([...SERVED_CAPABILITIES])
     expect(hello.capabilities).toContain(CAP_WORKSPACE)
     expect(hello.capabilities).toContain(CAP_SESSION_ADMIN)
+  })
+
+  it('operator listing workspaces includes capabilities.sessionDelete only when the host publishes it', async () => {
+    // Given a host registry that publishes canDeleteSessions = false
+    const registry: WorkspacesFace = {
+      ...registryDouble(),
+      canDeleteSessions: false,
+    }
+    const harness = await listingConnection(registry)
+    // When the operator lists workspaces
+    await harness.connection.handleText(requestFrame(2, 'workspace.list'))
+    // Then capabilities.sessionDelete reflects the host flag without altering older hosts
+    expect(answerOf(harness, 2).r).toEqual({
+      workspaces: [],
+      archivedSessionIds: [],
+      pinnedSessionIds: [],
+      capabilities: { sessionDelete: false },
+    })
   })
 })

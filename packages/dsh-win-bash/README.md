@@ -26,7 +26,8 @@ session is what makes that true.
   name would replace or be replaced, silently either way.
 - Keeps one persistent `bash -s` process per calling session. The working
   directory, exported variables, functions, aliases and shell history survive
-  across calls for that session and belong to no other session.
+  across calls for that session and belong to no other session. Idle reclamation
+  stops the process; the next call starts fresh and says which state was lost.
 - Runs each call as a foreground command with bounded stdout and stderr,
   separated streams, and the command's real exit code. Output past the budget
   is reported as truncated, in the text the model reads, rather than being cut
@@ -43,7 +44,7 @@ session is what makes that true.
   open or die with the session's shell. See [Background commands](#background-commands).
 - Gives every shell its own private directory under the machine's temp root for
   `TMPDIR`/`TMP`/`TEMP`, and deletes it when that shell ends — on `exit`, on
-  timeout or abort, on session disposal, on plugin unload, and when a background
+  timeout, abort or idle expiry, on session disposal, on plugin unload, and when a background
   job settles. Directories a killed host never got to delete are reclaimed on the
   next start, by the pid in their name, so the temp root does not grow one
   directory per shell.
@@ -129,6 +130,7 @@ so a POSIX profile can carry the same composition without mounting anything.
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `timeoutMs` | 300000 | Whole-call wall-clock limit in milliseconds (1000..3600000). On expiry the shell is stopped and the next call starts a fresh one. |
+| `idleTimeoutMs` | 600000 | Idle lifetime of the persistent shell in milliseconds. Zero disables idle reclamation; nonzero values range from 1000 to 86400000. Each command resets the interval. Expiry stops the shell and its descendants; the next result or error announces the fresh state. |
 | `maxStdoutBytes` | 131072 | Visible stdout byte budget (1024..1048576). Output past it is dropped from the front, and the result says so in its text. |
 | `maxStderrBytes` | 32768 | Visible stderr byte budget (1024..524288). |
 | `enableRunInBackground` | true | Whether `run_in_background` is offered. The parameter is advertised only when this is true and the deployment composes a job registry; a deployment without one never offers it, and a call that asks for it anyway is refused rather than run in the foreground. |
@@ -168,7 +170,7 @@ The separate process is the point, not an implementation detail. The session's
 persistent shell lives inside the subprocess provider's managed process range,
 and disposing that range terminates every process still running in it, so a
 job started with a trailing `&` dies with the shell that started it — on the
-next timeout, the next abort, or the session's disposal. A background command
+  next timeout, the next abort, idle expiry, or the session's disposal. A background command
 therefore owns its own process and outlives the call that started it.
 
 - **Its own shell.** Never the session's persistent one, so a background
@@ -282,8 +284,8 @@ with `unsafe-integrity` and name the `pwsh` fallback. Set
   to substitute a bash from `PATH` on any other platform or architecture.
 - No ssh client is vendored. The MinGit tree's OpenSSH family is deliberately
   excluded; use the session's own tools for remote work.
-- One shell per session, and the session's shell dies with it. A shell that
-  exits or wedges is replaced on the next call, and that call says so.
+- One live shell per session, and the session's shell dies with it. Exit, failure,
+  timeout, abort and idle reclamation discard its state; the next call says so.
 - A command that prints past the visible budget loses the front of its output.
   The tail is what is kept, and the result says it was cut, how many bytes are
   shown, and where the complete stream is when the provider spilled one.

@@ -39,6 +39,7 @@ function issueLabels(row: ArchiveSessionRow): string[] {
 export function SessionArchiveCard(props: SessionArchiveProps): ReactNode {
   const { controller } = props
   const ui = useSyncExternalStore(controller.store.subscribe, controller.store.getSnapshot)
+  const workspaceSnap = useSyncExternalStore(controller.workspaces.subscribe, controller.workspaces.getSnapshot)
   const [currentId, setCurrentId] = useState<string | undefined>(undefined)
 
   useEffect(() => {
@@ -46,7 +47,13 @@ export function SessionArchiveCard(props: SessionArchiveProps): ReactNode {
     setCurrentId(controller.getCurrentSessionId())
   }, [controller])
 
-  const rows = ui.inventory?.rows ?? []
+  const deletingSet = useMemo(() => new Set(workspaceSnap.deletingSessionIds), [workspaceSnap.deletingSessionIds])
+  const deleteSupported = workspaceSnap.canDeleteSessions ?? ui.inventory?.canDeleteSessions ?? true
+  const rawRows = ui.inventory?.rows ?? []
+  const rows = useMemo(
+    () => (deletingSet.size === 0 ? rawRows : rawRows.filter((row) => !deletingSet.has(row.id))),
+    [rawRows, deletingSet],
+  )
   const workspaces = ui.inventory?.workspaces ?? []
   const filtered = useMemo(
     () => sortRows(filterRows(rows, ui.filter), ui.sortKey, ui.sortDir),
@@ -58,7 +65,7 @@ export function SessionArchiveCard(props: SessionArchiveProps): ReactNode {
   const page = Math.min(ui.page, totalPages - 1)
   const shown = filtered.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE)
   const busy = ui.batch !== null && ui.batch.running
-  const protection = useMemo(() => controller.protectedReason(), [controller, rows])
+  const protection = useMemo(() => controller.protectedReason(), [controller, rows, workspaceSnap.deletingSessionIds])
   const deleteBlocked = selectionFullyProtected(ui.selection, protection)
 
   const workspaceTitle = (id: string): string => workspaces.find((workspace) => workspace.id === id)?.title ?? id
@@ -166,8 +173,8 @@ export function SessionArchiveCard(props: SessionArchiveProps): ReactNode {
           <button
             type="button"
             className={styles.dangerButton}
-            disabled={selection.size === 0 || busy || deleteBlocked}
-            title={deleteBlocked ? t('arch.batch.deleteBlocked') : undefined}
+            disabled={selection.size === 0 || busy || !deleteSupported || deleteBlocked}
+            title={!deleteSupported ? t('arch.batch.deleteUnsupported') : (deleteBlocked ? t('arch.batch.deleteBlocked') : undefined)}
             onClick={() => { requestDelete(ui.selection) }}
           >
             {t('arch.batch.delete')}
@@ -223,8 +230,8 @@ export function SessionArchiveCard(props: SessionArchiveProps): ReactNode {
                 <button
                   type="button"
                   className={`${styles.linkButton} ${styles.linkDanger}`}
-                  disabled={busy || protectedReason !== undefined}
-                  title={protectedReason === undefined ? undefined : t(`arch.reason.${protectedReason}`)}
+                  disabled={busy || !deleteSupported || protectedReason !== undefined}
+                  title={!deleteSupported ? t('arch.batch.deleteUnsupported') : (protectedReason === undefined ? undefined : t(`arch.reason.${protectedReason}`))}
                   onClick={() => { requestDelete([row.id]) }}
                 >
                   {t('arch.op.delete')}

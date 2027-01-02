@@ -91,4 +91,60 @@ describe('a family row that fails asynchronously during apply is recorded as deg
     ])
     vi.mocked(console.error).mockRestore()
   })
+
+  it('operator sees Cordis 4.3.1 settle() snapshots recorded, cleared on ACTIVE recovery, and cross-copy FiberError ignored', async () => {
+    // Given a host fiber exposing settle() + snapshot without await()
+    vi.spyOn(console, 'error').mockImplementation(() => {}) // test-standards-allow: console is the shell's own log sink, not a collaborator
+    const { root } = liveHost()
+    const failedReason = new Error('transient config error')
+    let nextSnapshot: { state: number; reason?: unknown; inject?: string[] } = { state: 0, inject: ['late'] }
+    const fiberProto = {
+      get snapshot() { return nextSnapshot },
+      settle: () => Promise.resolve(nextSnapshot),
+    }
+    const mountedFiber = Object.assign(Object.create(fiberProto), {
+      dispose: async () => undefined,
+    })
+
+    // Simulate ctx.use returning a 4.3.1 fiber directly
+    const originalUse = (root as unknown as { use?: unknown }).use
+    ;(root as unknown as { use: unknown }).use = () => mountedFiber
+    try {
+      // When the plugin mounts PENDING
+      await root.plugin(apply as never, { plugin: DEFERRED_THROWING_ROW } as never)
+      // Then the ledger remains empty
+      expect(listDegraded()).toEqual([])
+
+      // When internal/status reports FAILED snapshot, the ledger records it synchronously
+      nextSnapshot = { state: 3, reason: failedReason }
+      root.emit('internal/status', mountedFiber)
+      expect(listDegraded()).toEqual([
+        expect.objectContaining({ plugin: DEFERRED_THROWING_ROW, stage: 'start', reason: 'transient config error' }),
+      ])
+
+      // When the fiber recovers to ACTIVE, the ledger clears the stale failure
+      nextSnapshot = { state: 2 }
+      root.emit('internal/status', mountedFiber)
+      expect(listDegraded()).toEqual([])
+
+      // When a cross-copy Symbol.for('FiberError') rejects at mount, the ledger stays clean
+      const brand = Symbol.for('FiberError')
+      for (const code of ['NOT_LIVE', 'DISPOSED', 'PENDING']) {
+        const fiberError = Object.assign(new Error(code), { code, [brand]: true })
+        ;(root as unknown as { use: unknown }).use = () => { throw fiberError }
+        await root.plugin(apply as never, { plugin: DEFERRED_THROWING_ROW } as never)
+      }
+      expect(listDegraded()).toEqual([])
+
+      // When a plain business error rejects with a code, the ledger still records it
+      ;(root as unknown as { use: unknown }).use = () => { throw Object.assign(new Error('real failure'), { code: 'EBUSY' }) }
+      await root.plugin(apply as never, { plugin: DEFERRED_THROWING_ROW } as never)
+      expect(listDegraded()).toEqual([
+        expect.objectContaining({ plugin: DEFERRED_THROWING_ROW, stage: 'start', reason: 'real failure' }),
+      ])
+    } finally {
+      ;(root as unknown as { use?: unknown }).use = originalUse
+      vi.mocked(console.error).mockRestore()
+    }
+  })
 })

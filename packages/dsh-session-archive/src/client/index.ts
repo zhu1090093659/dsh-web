@@ -6,7 +6,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { createElement } from 'react'
-import { ArchiveController } from './archive-controller.ts'
+import { ArchiveController, type ArchiveWorkspacesFace, type ArchiveWorkspacesSnapshot } from './archive-controller.ts'
 import { mainViewSessionId } from './main-session.ts'
 import { SessionArchiveCard, type SessionArchiveFace } from './SessionArchiveCard.tsx'
 import { NS, en, setRuntimeTranslate, zh } from './locales.ts'
@@ -16,6 +16,56 @@ import type { SessionArchiveConfig } from '../core/config.ts'
 interface SessionsFace {
   list: { getSnapshot(): { byId?: Record<string, { id: string; retainedBy?: Readonly<Partial<Record<string, number>>> | undefined } | undefined> } }
   refresh?: () => Promise<void>
+}
+
+interface WorkspacesServiceFace {
+  list?: {
+    subscribe?(listener: () => void): () => void
+    getSnapshot?(): {
+      phase?: string
+      deletingSessionIds?: readonly string[]
+      capabilities?: { readonly sessionDelete?: boolean }
+    }
+  }
+}
+
+function createWorkspacesFace(ctx: ClientContext): ArchiveWorkspacesFace | undefined {
+  let service: WorkspacesServiceFace | undefined
+  try {
+    service = (ctx as unknown as { get(name: string): unknown }).get('workspaces') as WorkspacesServiceFace | undefined
+  } catch {
+    return undefined
+  }
+  const list = service?.list
+  if (list === undefined || typeof list.getSnapshot !== 'function') return undefined
+  let lastKey = ''
+  let cached: ArchiveWorkspacesSnapshot = { deletingSessionIds: [] }
+  const getSnapshot = (): ArchiveWorkspacesSnapshot => {
+    try {
+      const snap = list.getSnapshot?.()
+      const deleting = Array.isArray(snap?.deletingSessionIds)
+        ? snap.deletingSessionIds.filter((id): id is string => typeof id === 'string' && id !== '')
+        : []
+      // Only trust capabilities.sessionDelete once the host baseline is ready; pending defaults to false.
+      const canDelete = snap?.phase === 'ready' && typeof snap.capabilities?.sessionDelete === 'boolean'
+        ? snap.capabilities.sessionDelete
+        : undefined
+      const key = `${canDelete ?? 'u'}|${deleting.join('\0')}`
+      if (key === lastKey) return cached
+      lastKey = key
+      cached = {
+        deletingSessionIds: deleting,
+        ...(canDelete !== undefined ? { canDeleteSessions: canDelete } : {}),
+      }
+      return cached
+    } catch {
+      return cached
+    }
+  }
+  return {
+    subscribe: (listener) => (typeof list.subscribe === 'function' ? list.subscribe(listener) : () => {}),
+    getSnapshot,
+  }
 }
 
 const ARCHIVE_SETTINGS_NS = 'session-archive'
@@ -90,7 +140,7 @@ export function apply(ctx: ClientContext): void {
     }
   })()
 
-  const controller = new ArchiveController({ sessions: sessionsFace })
+  const controller = new ArchiveController({ sessions: sessionsFace, workspaces: createWorkspacesFace(ctx) })
   const face = (): SessionArchiveFace => ({ controller, settings: settingsForm })
 
   ctx.slots.inject('settings.section', () => {

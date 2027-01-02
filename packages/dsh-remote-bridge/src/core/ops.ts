@@ -34,6 +34,7 @@ import {
   METHOD_FILES_LIST,
   METHOD_FILES_READ,
   METHOD_FILES_READ_BYTES,
+  METHOD_FILES_WRITE_BYTES,
   METHOD_FILES_SEARCH,
   METHOD_FILES_STAT,
   METHOD_HOST_READINESS,
@@ -76,6 +77,7 @@ export const PROMPT_FILE_MAX_RECEIPT_CHARS = 512
 export const FILES_READ_MAX_LINES = 20_000
 export const FILES_READ_BYTES_DEFAULT = 256 * 1024
 export const FILES_READ_BYTES_MAX = 1024 * 1024
+export const FILES_WRITE_BYTES_MAX_BASE64 = 6 * 1024 * 1024
 export const FILES_SEARCH_MAX_EXCLUSIONS = 64
 export const QUEUE_MAX_ITEMS = 500
 export const FILE_REFERENCE_MAX_ITEMS = 500
@@ -108,6 +110,7 @@ export interface OpsOptions {
   readonly hostTag?: string
   readonly pushMode?: PushRoute
   readonly hasEndpoint?: (endpoint: string) => boolean
+  readonly canDeleteSessions?: () => boolean | undefined
   readonly onDeviceRevoked?: (deviceId: string) => void
   readonly pushTimeZone?: string
 }
@@ -259,6 +262,7 @@ export class OpsService {
       case METHOD_FILES_READ:
       case METHOD_FILES_STAT:
       case METHOD_FILES_READ_BYTES:
+      case METHOD_FILES_WRITE_BYTES:
       case METHOD_FILES_SEARCH:
         return await this.#files(method, payload, ctx)
       case METHOD_DIAGNOSTICS_LINK: return await this.#diagnosticsLink(ctx)
@@ -341,12 +345,12 @@ export class OpsService {
     if (bad !== undefined) return bad
     const pushEnabled = this.#o.push?.enabled ?? false
     const domains = {
-      session: { available: this.#mounted('session/list') },
+      session: { available: this.#mounted('session/list'), delete: this.#mounted('workspace/deleteSession') && this.#o.canDeleteSessions?.() !== false },
       jobs: { available: this.#o.jobs.available || this.#mounted('job/list'), output: this.#mounted('job/follow'), kill: this.#mounted('job/kill') },
       schedule: { available: this.#mounted('schedule/catalog') },
       queue: { available: this.#mounted('session/state'), edit: this.#mounted('session/updateQueue') },
       search: { available: this.#mounted('session/searchStream') },
-      files: { available: this.#mounted('workspaceFiles/list') },
+      files: { available: this.#mounted('workspaceFiles/list'), write: this.#mounted('workspaceFiles/writeBytes') },
       fileReferences: { available: this.#mounted('fileReferences/list') },
       fileUpload: { available: this.#mounted('fileUploads/upload') },
       plugins: { available: this.#mounted('pluginInventory/list') },
@@ -901,7 +905,7 @@ export class OpsService {
     const scope = nonEmptyString(payload.workspaceFileScopeId)
     if (scope === undefined) return refusal(CODE_INVALID_ARGS, `${label} requires workspaceFileScopeId`)
     const path = nonEmptyString(payload.path, OPS_PATH_MAX_CHARS)
-    if (path === undefined) return refusal(CODE_INVALID_ARGS, `${label} requires a non-empty path`)
+    if (path === undefined || path.includes('\0')) return refusal(CODE_INVALID_ARGS, `${label} requires a non-empty path`)
     if (payload.hostId !== undefined && nonEmptyString(payload.hostId, OPS_ID_MAX_CHARS) === undefined) {
       return refusal(CODE_INVALID_ARGS, `${label} hostId must be a non-empty string when present`)
     }
@@ -941,6 +945,32 @@ export class OpsService {
           ...(payload.baseFile === undefined ? {} : { baseFile: payload.baseFile }),
         },
       }
+    } else if (method === METHOD_FILES_WRITE_BYTES) {
+      endpoint = 'writeBytes'
+      if (typeof payload.data !== 'string') return refusal(CODE_INVALID_ARGS, 'files.writeBytes data must be a base64 string')
+      if (Buffer.byteLength(payload.data, 'utf8') > FILES_WRITE_BYTES_MAX_BASE64) {
+        return refusal(CODE_INVALID_ARGS, `files.writeBytes data exceeds ${FILES_WRITE_BYTES_MAX_BASE64} base64 bytes`)
+      }
+      if (payload.data !== '' && Buffer.from(payload.data, 'base64').toString('base64') !== payload.data) {
+        return refusal(CODE_INVALID_ARGS, 'files.writeBytes data must be canonical base64')
+      }
+      if (!isRecord(payload.options)) return refusal(CODE_INVALID_ARGS, 'files.writeBytes requires options')
+      const optKeys = Object.keys(payload.options)
+      const kind = payload.options.kind
+      let writeOptions: { readonly kind: 'create' } | { readonly kind: 'replace'; readonly baseVersion: string }
+      if (kind === 'create') {
+        if (optKeys.length !== 1) return refusal(CODE_INVALID_ARGS, 'files.writeBytes create options take no extra fields')
+        writeOptions = { kind: 'create' }
+      } else if (kind === 'replace') {
+        const baseVersion = nonEmptyString(payload.options.baseVersion, OPS_ID_MAX_CHARS)
+        if (baseVersion === undefined || optKeys.some(key => key !== 'kind' && key !== 'baseVersion')) {
+          return refusal(CODE_INVALID_ARGS, 'files.writeBytes replace options require only a non-empty baseVersion')
+        }
+        writeOptions = { kind: 'replace', baseVersion }
+      } else {
+        return refusal(CODE_INVALID_ARGS, 'files.writeBytes options.kind must be create or replace')
+      }
+      request = { workspaceFileScopeId: scope, location, data: payload.data, options: writeOptions }
     } else {
       endpoint = 'search'
       const query = nonEmptyString(payload.query, SEARCH_QUERY_MAX_CHARS)
@@ -992,6 +1022,15 @@ export class OpsService {
         bytes: byteCount,
         data: base64,
       }
+    } else if (endpoint === 'writeBytes') {
+      if (!isRecord(call.value) || typeof call.value.absolutePath !== 'string' || typeof call.value.version !== 'string') {
+        return refusal(CODE_INTERNAL, 'workspaceFiles/writeBytes returned an invalid stat')
+      }
+      result = {
+        absolutePath: call.value.absolutePath,
+        version: call.value.version,
+        ...(typeof call.value.bytes === 'number' && Number.isFinite(call.value.bytes) ? { bytes: call.value.bytes } : {}),
+      }
     }
     if (!fitsFrame(result)) return refusal(FRAME_TOO_LARGE, `${label} result exceeds one frame budget`)
     return { ok: true, r: result }
@@ -1022,11 +1061,13 @@ export class OpsService {
         gateway: { ok: gatewayOk, latencyMs, ...(gatewayErrorCode === undefined ? {} : { errorCode: gatewayErrorCode }) },
         endpoints: {
           sessionList: this.#mounted('session/list'),
+          sessionDelete: this.#mounted('workspace/deleteSession'),
           jobsFollow: this.#mounted('job/follow'),
           jobsKill: this.#mounted('job/kill'),
           schedule: this.#mounted('schedule/catalog'),
           search: this.#mounted('session/searchStream'),
           files: this.#mounted('workspaceFiles/list'),
+          filesWrite: this.#mounted('workspaceFiles/writeBytes'),
           fileReferences: this.#mounted('fileReferences/list'),
           fileUploads: this.#mounted('fileUploads/upload'),
           plugins: this.#mounted('pluginInventory/list'),

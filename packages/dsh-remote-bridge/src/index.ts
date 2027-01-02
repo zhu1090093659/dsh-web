@@ -57,7 +57,8 @@ import { hostWebOrigin, LoopbackUsage } from './host/usage-stats.ts'
 import { ensureFirewallRule, firewallSummary, removeFirewallRule, type FirewallSummary } from './host/firewall.ts'
 import { bindUrlHostOf, isWildcardLiteral, wildcardBindSupported, type ConfigSchemaFactory } from './host/host-bind-capability.ts'
 import { createIngressGate, type IngressGate } from './host/ingress-gate.ts'
-import { edgeOriginOfHeaders, isUntrustedRelayOrigin } from './host/edge-origin.ts'
+import { edgeOriginOfHeaders, isStandaloneEdgeHeaders, isUntrustedRelayOrigin } from './host/edge-origin.ts'
+import { StandaloneRelayManager, makeStandaloneManagementRoutes } from './host/standalone-relay.ts'
 import { IngressSync, ingressInputOf, livePortOf, type IngressSyncInput } from './host/ingress-sync.ts'
 import { lanIPv4Addresses } from './host/lan.ts'
 import {
@@ -133,7 +134,7 @@ function localTimeZone(): string | undefined {
   }
 }
 
-function makeUpgradeHandler(hub: BridgeHub, roster: DeviceRoster, log: (message: string) => void, pairing: PairingService, requireDeviceAead = false, quic?: DesktopQUIC) {
+function makeUpgradeHandler(hub: BridgeHub, roster: DeviceRoster, log: (message: string) => void, pairing: PairingService, requireDeviceAead = false, quic?: DesktopQUIC, standaloneInboundAllowed?: () => boolean, standaloneActiveNow?: () => boolean) {
   return async (req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> => {
     if (!isWebSocketUpgrade(req)) {
       refuseUpgrade(socket, 400, 'Bad Request')
@@ -144,7 +145,12 @@ function makeUpgradeHandler(hub: BridgeHub, roster: DeviceRoster, log: (message:
       refuseUpgrade(socket, 400, 'Bad Request')
       return
     }
-    const publicIngress = requireDeviceAead || isUntrustedRelayOrigin(edgeOriginOfHeaders(req.headers))
+    const standaloneIngress = isStandaloneEdgeHeaders(req.headers)
+    if (standaloneIngress && standaloneInboundAllowed?.() !== true) {
+      refuseUpgrade(socket, 403, 'Forbidden')
+      return
+    }
+    const publicIngress = standaloneActiveNow?.() === true || requireDeviceAead || standaloneIngress || isUntrustedRelayOrigin(edgeOriginOfHeaders(req.headers))
     if (publicIngress && hasQueryToken(req.url)) {
       refuseUpgrade(socket, 403, 'Forbidden')
       return
@@ -165,6 +171,7 @@ function makeUpgradeHandler(hub: BridgeHub, roster: DeviceRoster, log: (message:
         secWebSocketKey: key,
         head,
         hub,
+        standalone: standaloneIngress,
         aead: {
           required: true,
           resolveSecret: (rid) => {
@@ -324,7 +331,7 @@ function catalogDefaultOf(value: unknown): unknown {
 
 function optionalService<T>(ctx: Context, name: string): T | undefined {
   try {
-    return (ctx.get(name as never, false) ?? ctx.get(name as never)) as T | undefined
+    return ctx.get(name as never) as T | undefined
   } catch {
     return undefined
   }
@@ -473,6 +480,8 @@ export interface Config {
 
 
   relaySecondaryPublicSuffix?: string
+
+  relaySchedule?: boolean
 }
 
 export interface ResolvedBridgeConfig {
@@ -622,6 +631,7 @@ export interface BridgeWiringFacts {
   readonly candidates?: readonly string[]
   readonly wildcardSupported?: boolean
   readonly remoteArmed?: boolean
+  readonly standaloneActive?: boolean
 }
 
 export interface BridgeWiringPlan {
@@ -630,6 +640,12 @@ export interface BridgeWiringPlan {
   readonly claim: boolean
   readonly forward: ForwardPlan
   readonly ingress: IngressSyncInput
+}
+
+export function relayScheduleEnabledOf(rawConfig: unknown, env: NodeJS.ProcessEnv = process.env): boolean {
+  const envValue = env.DSH_REMOTE_RELAY_SCHEDULE?.trim().toLowerCase()
+  if (envValue !== undefined && envValue !== '') return envValue === 'on' || envValue === '1' || envValue === 'true' || envValue === 'yes'
+  return booleanField(configFieldsOf(rawConfig), 'relaySchedule', true)
 }
 
 export function bridgeWiringPlanOf(facts: BridgeWiringFacts): BridgeWiringPlan {
@@ -641,12 +657,12 @@ export function bridgeWiringPlanOf(facts: BridgeWiringFacts): BridgeWiringPlan {
   }
   return {
     awaitPort: gatePort === undefined,
-    tunnel: gatePort === undefined && config.autoTunnel ? undefined : tunnelPlanOf(config, gatePort),
-    claim: config.relay && gatePort !== undefined
+    tunnel: facts.standaloneActive === true ? undefined : (gatePort === undefined && config.autoTunnel ? undefined : tunnelPlanOf(config, gatePort)),
+    claim: config.relay && facts.standaloneActive !== true && gatePort !== undefined
       && (facts.remoteArmed !== false || tunnelPlanOf(config, gatePort).mode !== 'off'),
     forward: forwardPlanOf(config.lanBind, facts.startupHost, capability),
     ingress: ingressInputOf({
-      enabled: true,
+      enabled: facts.standaloneActive !== true,
       ingressSync: config.ingressSync,
       autoTunnel: config.autoTunnel,
       ...(config.publicBaseUrl === undefined ? {} : { publicBaseUrl: config.publicBaseUrl }),
@@ -1099,6 +1115,18 @@ function applyImpl(ctx: Context, config?: unknown): void {
   const log = (message: string): void => { console.log(`[remote-bridge] ${message}`) }
 
   const settings = resolveBridgeConfig(config)
+  const standaloneShared: { gatePort?: number } = {}
+  const standaloneHooks: { onActivate?: () => Promise<void> | void; onDeactivate?: () => Promise<void> | void } = {}
+  let standaloneHubRef: BridgeHub | undefined
+  const standaloneManager = new StandaloneRelayManager({
+    profile: settings.profile,
+    gatePort: () => standaloneShared.gatePort,
+    hasUnconfirmedWrites: () => (standaloneHubRef?.unconfirmedWrites() ?? 0) > 0,
+    relayScheduleEnabled: relayScheduleEnabledOf(config),
+    onActivate: async () => { await standaloneHooks.onActivate?.() },
+    onDeactivate: async () => { await standaloneHooks.onDeactivate?.() },
+    log: message => { log('standalone relay: ' + message) },
+  })
   const roster = new DeviceRoster({ file: join(dshHome(), ROSTER_PATH), log })
 
 
@@ -1302,8 +1330,9 @@ function applyImpl(ctx: Context, config?: unknown): void {
   const relayFace: RelayTierFace | undefined = secondaryWiring === undefined || !settings.relay
     ? undefined
     : {
-      origin: () => liveSecondary.half?.origin(),
+      origin: () => standaloneManager.isStandaloneActive() ? undefined : liveSecondary.half?.origin(),
       grantLanded: () => {
+        if (standaloneManager.isStandaloneActive()) return
 
 
         void liveSecondary.half?.grantReceived().catch((error: unknown) => {
@@ -1347,6 +1376,8 @@ function applyImpl(ctx: Context, config?: unknown): void {
   })
   const hub = new BridgeHub({
     routeCatalog,
+    standaloneProviderActive: () => standaloneManager.isStandaloneActive(),
+    relayScheduleEnabled: () => standaloneManager.relayScheduleEnabled(),
     extensions,
     gateway: ctx.typertGateway,
     pairing,
@@ -1370,6 +1401,7 @@ function applyImpl(ctx: Context, config?: unknown): void {
     ops: {
       ...(hostTag === undefined ? {} : { hostTag }),
       hasEndpoint: (endpoint: string) => endpointMounted(ctx, endpoint),
+      canDeleteSessions: () => sessionMeta.canDeleteSessions(),
       pushMode,
     },
     ...(relayFace === undefined ? {} : { relay: relayFace }),
@@ -1382,6 +1414,7 @@ function applyImpl(ctx: Context, config?: unknown): void {
 
 
 
+  standaloneHubRef = hub
   if (typeof (ctx as { provide?: unknown }).provide === 'function') {
     ctx.provide(REMOTE_BRIDGE_SERVICE, createRemoteBridgeFace(extensions, hub))
   }
@@ -1417,7 +1450,7 @@ function applyImpl(ctx: Context, config?: unknown): void {
 
 
       auth: 'anonymous',
-      handler: makeUpgradeHandler(hub, roster, log, pairing, false, desktopQUIC),
+      handler: makeUpgradeHandler(hub, roster, log, pairing, false, desktopQUIC, () => standaloneManager.pairFacts().ready, () => standaloneManager.isStandaloneActive()),
     }
     const disposeUpgrade = ctx.webServer.registerUpgrade(upgradeRoute)
     const disposeRoute = ctx.webServer.register(makePairTokenRoute({
@@ -1428,7 +1461,9 @@ function applyImpl(ctx: Context, config?: unknown): void {
       realtime: realtimeOrigin,
       lan: lanOrigin,
       onPairTokenIssued: () => { wakeRelay() },
+      standalone: () => standaloneManager.pairFacts(),
     }))
+    const disposeStandaloneRoutes = makeStandaloneManagementRoutes(standaloneManager).map(route => ctx.webServer.register(route))
     log(`protocol v1 listening on ${WS_PATH}`)
 
 
@@ -1443,6 +1478,7 @@ function applyImpl(ctx: Context, config?: unknown): void {
     return () => {
       disposeUpgrade()
       disposeRoute()
+      for (const dispose of disposeStandaloneRoutes) dispose()
       sessionFocus.dispose()
       watchers.dispose()
       turnEndQuiet.dispose()
@@ -1452,6 +1488,8 @@ function applyImpl(ctx: Context, config?: unknown): void {
       jobs.dispose()
     }
   }, 'remote-bridge: protocol v1 routes')
+
+  ctx.effect(() => () => { standaloneManager.dispose() }, 'remote-bridge: standalone relay')
 
 
 
@@ -1474,7 +1512,7 @@ function applyImpl(ctx: Context, config?: unknown): void {
 
     liveIngress.forward = () => forwarder.snapshot()
     liveIngress.armRelay = () => {
-      if (disposed || gatePort === undefined || !settings.relay) return
+      if (disposed || gatePort === undefined || !settings.relay || standaloneManager.isStandaloneActive()) return
       ensureRelay()
       claimer?.claim(gatePort, tunnel.info.url)
 
@@ -1541,7 +1579,7 @@ function applyImpl(ctx: Context, config?: unknown): void {
 
     tunnel.onPhase((info) => {
       announcer.sync({
-        relay: settings.relay,
+        relay: settings.relay && !standaloneManager.isStandaloneActive(),
         mode: plan?.mode,
         url: info.phase === 'running' ? info.url : undefined,
       })
@@ -1554,7 +1592,7 @@ function applyImpl(ctx: Context, config?: unknown): void {
 
 
     const ensureRelay = (): void => {
-      if (relayPair !== undefined || claimer !== undefined || !settings.relay) return
+      if (relayPair !== undefined || claimer !== undefined || !settings.relay || standaloneManager.isStandaloneActive()) return
       const identity = identityOf()
       if (identity === undefined) return
       relayPair = new RelayConnectorPair(identity, {
@@ -1584,7 +1622,7 @@ function applyImpl(ctx: Context, config?: unknown): void {
 
 
     const ensureSecondary = (identity: RelayIdentity): void => {
-      if (secondary !== undefined || secondaryWiring === undefined) return
+      if (secondary !== undefined || secondaryWiring === undefined || standaloneManager.isStandaloneActive()) return
 
       const secondaryRunner = createRelayBridgeRunner({
         stateFile: relaySecondaryBridgeStateFile(),
@@ -1681,9 +1719,14 @@ function applyImpl(ctx: Context, config?: unknown): void {
         candidates: privateLanCandidates(lanIPv4Addresses()),
         wildcardSupported: wildcardBindSupported(),
         remoteArmed: isRemoteArmed(),
+        standaloneActive: standaloneManager.isStandaloneActive(),
       })
       plan = next.tunnel
-      if (next.tunnel === undefined) {
+      if (standaloneManager.isStandaloneActive()) {
+        plan = undefined
+        tunnel.stop()
+        announcer.sync({ relay: false, mode: undefined, url: undefined })
+      } else if (next.tunnel === undefined) {
         log('autoTunnel is on but the web server port is not bound yet — the quick tunnel starts once it settles')
       } else if (next.tunnel.mode === 'quick') {
 
@@ -1697,7 +1740,7 @@ function applyImpl(ctx: Context, config?: unknown): void {
           log('tunnelToken is set but publicBaseUrl is missing or not a valid URL — the named tunnel stays off')
         }
       }
-      if (settings.relay) {
+      if (settings.relay && !standaloneManager.isStandaloneActive()) {
 
 
         announcer.sync({ relay: true, mode: next.tunnel?.mode, url: tunnel.info.url })
@@ -1712,7 +1755,7 @@ function applyImpl(ctx: Context, config?: unknown): void {
 
           void roster.load().then(() => secondary?.claim()).catch(() => undefined)
         }
-      } else {
+      } else if (!settings.relay) {
 
         relayHalf.off()
       }
@@ -1758,6 +1801,8 @@ function applyImpl(ctx: Context, config?: unknown): void {
       }
       if (disposed) return
       applyPlan(facts.port)
+      standaloneShared.gatePort = gatePort
+      void standaloneManager.recover().catch(() => { log('standalone relay recovery did not complete') })
     }
 
 
@@ -1776,11 +1821,50 @@ function applyImpl(ctx: Context, config?: unknown): void {
 
     cleaner.run()
 
+    const stopOfficialForStandalone = async (): Promise<void> => {
+      const previousPair = relayPair
+      relayPair = undefined
+      claimer = undefined
+      liveIngress.pair = undefined
+      const previousSecondary = secondary
+      secondary = undefined
+      liveSecondary.half = undefined
+      announcer.sync({ relay: false, mode: undefined, url: undefined })
+      tunnel.stop()
+      if (previousPair !== undefined) {
+        try { await previousPair.release() } catch { }
+        previousPair.dispose()
+      }
+      if (previousSecondary !== undefined) {
+        try { await previousSecondary.release() } catch { }
+        previousSecondary.dispose()
+      }
+    }
+    const resumeOfficialAfterStandalone = async (): Promise<void> => {
+      if (disposed) return
+      const currentFacts = webServerFacts(ctx.webServer)
+      if (currentFacts.port !== undefined) {
+        applyPlan(currentFacts.port)
+      } else {
+        announcer.sync({ relay: settings.relay, mode: plan?.mode, url: tunnel.info.url })
+        if (settings.relay && gatePort !== undefined) {
+          ensureRelay()
+          claimer?.claim(gatePort, tunnel.info.url)
+        }
+        liveIngress.pair = relayPair
+      }
+    }
+    standaloneHooks.onActivate = stopOfficialForStandalone
+    standaloneHooks.onDeactivate = resumeOfficialAfterStandalone
+
     retireStaleRelayHalf()
     void start()
 
     return () => {
       disposed = true
+      standaloneShared.gatePort = undefined
+      standaloneHooks.onActivate = undefined
+      standaloneHooks.onDeactivate = undefined
       stopDiscovery?.()
       mappedRoute?.stop()
       mappedRoute = undefined

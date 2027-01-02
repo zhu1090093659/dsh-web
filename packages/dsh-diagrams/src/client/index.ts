@@ -12,7 +12,7 @@ export const inject = {
 }
 
 export function apply(ctx: ClientContext): void {
-  const slots = typeof ctx.get === 'function' ? ctx.get('slots', false) : undefined
+  const slots = typeof ctx.get === 'function' ? ctx.get('slots') : undefined
   if (slots !== undefined) {
     slots.inject(FENCE_SLOT_NAME, () => slots.register({
       name: FENCE_SLOT_NAME,

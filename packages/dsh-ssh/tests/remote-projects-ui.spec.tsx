@@ -1186,10 +1186,11 @@ describe('remote projects UI slots, device dropdown, sidebar tree, and session v
         return undefined
       },
     }
+    const attach = document.createElement('button')
+    attach.textContent = '添加'
     const send = document.createElement('button')
-    send.className = 'uV2eYG_primary'
     send.textContent = '发送'
-    card.append(input, send)
+    card.append(input, attach, send)
     content.append(card)
     document.body.append(content)
     const unmount = mountHeroRemoteSubmit(ctrl, heroInputCtx)

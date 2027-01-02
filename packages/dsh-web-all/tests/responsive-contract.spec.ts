@@ -54,12 +54,12 @@ describe('aggregate responsive compat contract', () => {
     let id = 0
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.set(++id, callback); return id })
     vi.stubGlobal('cancelAnimationFrame', (frame: number) => { frames.delete(frame) })
-    document.body.innerHTML = '<main><aside class="sidebarCol"></aside><section class="centerCol"></section></main>'
+    document.body.innerHTML = '<main><aside><div data-slot="sidebar"></div></aside><section><div><div data-slot="main"></div></div></section><aside data-rightbar-col></aside></main>'
     let cleanup: (() => void) | undefined
     apply({ effect: (effect: () => (() => void) | void) => { cleanup = effect() ?? undefined } } as never)
     try {
       const code = document.createElement('pre')
-      document.querySelector('.centerCol')!.appendChild(code)
+      document.querySelector('[data-pane="conversation"]')!.appendChild(code)
       await Promise.resolve()
       expect(frames.size).toBe(1)
       const callbacks = [...frames.values()]
@@ -68,7 +68,7 @@ describe('aggregate responsive compat contract', () => {
       expect(code.getAttribute('data-dsh-responsive-part')).toBe('code')
       expect(frames.size).toBe(0)
 
-      document.querySelector('.centerCol')!.appendChild(document.createElement('pre'))
+      document.querySelector('[data-pane="conversation"]')!.appendChild(document.createElement('pre'))
       await Promise.resolve()
       expect(frames.size).toBe(1)
       cleanup?.()
@@ -108,7 +108,7 @@ describe('aggregate responsive compat contract', () => {
       batch.forEach(callback => callback(0))
     }
     // Given a mounted shell, when the shim stamps its frame, then the lock is on.
-    document.body.innerHTML = '<main><aside class="sidebarCol"></aside><section class="centerCol"></section></main>'
+    document.body.innerHTML = '<main><aside><div data-slot="sidebar"></div></aside><section><div><div data-slot="main"></div></div></section><aside data-rightbar-col></aside></main>'
     let cleanup: (() => void) | undefined
     apply({ effect: (effect: () => (() => void) | void) => { cleanup = effect() ?? undefined } } as never)
     try {
@@ -198,17 +198,19 @@ describe('aggregate responsive compat contract', () => {
 
   it('does not attach dead pre-0.4 mobile header shims onto modern conversation headers', () => {
     document.body.innerHTML = `
-      <main class="shell_frame">
-        <aside class="hash_sidebarCol"><div data-slot="sidebar"><div><div><button>toggle</button></div></div></div></aside>
-        <section class="hash_centerCol">
-          <div data-slot="conversation.session">
-            <header>
-              <div data-slot="conversation.session.header"><div><nav aria-label="Hierarchy"><button>Session title</button></nav></div></div>
-            </header>
-            <div data-conversation-scroll></div>
-          </div>
+      <main>
+        <aside><div data-slot="sidebar"><div><div><button>toggle</button></div></div></div></aside>
+        <section>
+          <div><div data-slot="main">
+            <div data-slot="conversation.session">
+              <header>
+                <div data-slot="conversation.session.header"><div><nav aria-label="Hierarchy"><button>Session title</button></nav></div></div>
+              </header>
+              <div data-conversation-scroll></div>
+            </div>
+          </div></div>
         </section>
-        <aside class="hash_detailsCol"></aside>
+        <aside data-rightbar-col></aside>
       </main>`
     let cleanup: (() => void) | undefined
     apply({ effect: (effect: () => (() => void) | void) => { cleanup = effect() ?? undefined } } as never)
@@ -233,10 +235,10 @@ describe('aggregate responsive compat contract', () => {
     expect(RESPONSIVE_CSS).toMatch(/\[data-dsh-frame\]:where\(:not\(\[data-mobile-nav\]\)\):not\(\[data-sidebar-collapsed\]\)::after\s*\{[^}]*z-index:\s*1050;[^}]*background:/s)
     expect(RESPONSIVE_CSS).toMatch(/\[data-dsh-frame\]\[data-sidebar-collapsed\] \[data-dsh-center-view-back\]\s*\{[^}]*margin-inline-start:\s*52px;/s)
     document.body.innerHTML = `
-      <main class="shell_frame" data-sidebar-collapsed>
-        <aside class="hash_sidebarCol"><div data-slot="sidebar"><div><div><button>brand</button><button>toggle</button></div><nav><button>nav</button></nav><footer><button>footer</button></footer></div></div></aside>
-        <section class="hash_centerCol"><div data-slot="conversation.composer"><textarea data-phase="input"></textarea></div><pre>code</pre></section>
-        <aside class="hash_detailsCol"><div>details</div></aside>
+      <main data-sidebar-collapsed>
+        <aside><div data-slot="sidebar"><div><div><button>brand</button><button>toggle</button></div><nav><button>nav</button></nav><footer><button>footer</button></footer></div></div></aside>
+        <section><div><div data-slot="main"><div data-slot="conversation.composer"><textarea data-phase="input"></textarea></div><pre>code</pre></div></div></section>
+        <aside data-rightbar-col><div>details</div></aside>
       </main>`
     let cleanup: (() => void) | undefined
     apply({ effect: (effect: () => (() => void) | void) => { cleanup = effect() ?? undefined } } as never)
@@ -270,22 +272,22 @@ describe('aggregate responsive compat contract', () => {
   it('operator using session or group row actions keeps the mobile drawer open until navigation', () => {
     // Given an open narrow-viewport drawer whose group and session rows carry rowActions controls
     document.body.innerHTML = `<main data-dsh-frame><aside data-pane="sidebar"><div data-slot="sidebar"><div><div><button data-dsh-responsive-part="sidebar-toggle">toggle</button></div></div>
-      <div class="hash_groupSection">
-        <div class="hash_projectRow" role="treeitem" aria-expanded="true"><span>workspace</span>
-          <span class="hash_rowActions"><button data-context-menu-trigger="" aria-label="workspace actions"><svg></svg></button><button aria-label="new session">plus</button></span>
+      <div data-group-section="">
+        <div data-row-key="workspace:one" role="treeitem" aria-expanded="true"><span>workspace</span>
+          <span><button data-context-menu-trigger="" aria-label="workspace actions"><svg></svg></button><button aria-label="new session">plus</button></span>
         </div>
-        <div class="hash_sessionRow" role="treeitem"><span>session inside</span>
-          <span class="hash_rowActions"><button data-context-menu-trigger="" aria-label="session actions"><svg></svg></button><button aria-label="pin session">pin</button></span>
+        <div data-row-key="session:inside" role="treeitem"><span>session inside</span>
+          <span><button data-context-menu-trigger="" aria-label="session actions"><svg></svg></button><button aria-label="pin session">pin</button></span>
         </div>
       </div>
-      <div class="hash_sessionRow" role="treeitem" data-row-key="session:top"><span>top session</span>
-        <span class="hash_rowActions"><button data-context-menu-trigger="" aria-label="top session actions">dots</button></span>
+      <div data-row-key="session:top" role="treeitem"><span>top session</span>
+        <span><button data-context-menu-trigger="" aria-label="top session actions">dots</button></span>
       </div>
-      <div class="hash_projectRow" role="treeitem" aria-expanded="false"><span>ungrouped</span>
-        <span class="hash_rowActions"><button aria-label="ungrouped new session">plus</button></span>
+      <div data-row-key="workspace:ungrouped" role="treeitem" aria-expanded="false"><span>ungrouped</span>
+        <span><button aria-label="ungrouped new session">plus</button></span>
       </div>
-      <div class="hash_projectRow" role="treeitem" aria-expanded="false"><span>menu-only group</span>
-        <span class="hash_rowActions"><button data-context-menu-trigger="" aria-label="lone group menu">dots</button></span>
+      <div data-row-key="workspace:menu-only" role="treeitem" aria-expanded="false"><span>menu-only group</span>
+        <span><button data-context-menu-trigger="" aria-label="lone group menu">dots</button></span>
       </div>
     </div></aside><section data-pane="conversation"></section></main>`
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { callback(0); return 1 })
@@ -299,14 +301,14 @@ describe('aggregate responsive compat contract', () => {
 
     try {
       // When the operator taps a group label or its ellipsis icon child
-      document.querySelector<HTMLElement>('[class*="projectRow"] > span')!.click()
+      document.querySelector<HTMLElement>('[data-row-key^="workspace:"] > span')!.click()
       expect(frame.hasAttribute('data-sidebar-collapsed')).toBe(false)
-      document.querySelector<SVGElement>('[class*="projectRow"] [data-context-menu-trigger] svg')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+      document.querySelector<SVGElement>('[data-row-key^="workspace:"] [data-context-menu-trigger] svg')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
       // Then in-place group and menu-trigger taps keep the drawer open
       expect(frame.hasAttribute('data-sidebar-collapsed')).toBe(false)
 
       // When the operator taps session ellipsis triggers and quick actions
-      document.querySelector<HTMLElement>('[class*="groupSection"] [class*="sessionRow"] [data-context-menu-trigger]')!.click()
+      document.querySelector<HTMLElement>('[data-row-key^="session:"] [data-context-menu-trigger]')!.click()
       document.querySelector<HTMLElement>('[aria-label="top session actions"]')!.click()
       document.querySelector<HTMLElement>('[aria-label="pin session"]')!.click()
       // Then session row action taps keep the drawer open
@@ -328,7 +330,7 @@ describe('aggregate responsive compat contract', () => {
       frame.removeAttribute('data-sidebar-collapsed')
 
       // When the operator taps a session row label to open that session
-      document.querySelector<HTMLElement>('[class*="groupSection"] [class*="sessionRow"] > span')!.click()
+      document.querySelector<HTMLElement>('[data-row-key^="session:"] > span')!.click()
       // Then opening a session folds the drawer
       expect(frame.hasAttribute('data-sidebar-collapsed')).toBe(true)
       frame.removeAttribute('data-sidebar-collapsed')
@@ -398,9 +400,10 @@ describe('aggregate responsive compat contract', () => {
     expect(RESPONSIVE_CSS).toContain('[data-dsh-boot-splash]')
     expect(RESPONSIVE_CSS).toContain('[data-dsh-boot-splash][data-ready]')
     document.body.innerHTML = `
-      <main class="shell_frame">
-        <aside class="hash_sidebarCol"><div data-slot="sidebar"><div><div><button>toggle</button></div></div></div></aside>
-        <section class="hash_centerCol"><div data-slot="conversation.session"></div></section>
+      <main>
+        <aside><div data-slot="sidebar"><div><div><button>toggle</button></div></div></div></aside>
+        <section><div><div data-slot="main"><div data-slot="conversation.session"></div></div></div></section>
+        <aside data-rightbar-col></aside>
       </main>`
     let cleanup: (() => void) | undefined
     apply({ effect: (effect: () => (() => void) | void) => { cleanup = effect() ?? undefined } } as never)
@@ -574,20 +577,18 @@ describe('aggregate responsive compat contract', () => {
   })
 
   it('user with the official rightbar layout sees the details pane tagged (#2088)', () => {
-    // Given the official shell columns carry css-module class names, and the
-    // current layout names the right column `rightbarCol` (older hosts keep
-    // `detailsCol`)
+    // Given the official shell columns expose stable data-slot wrappers and the rightbar column carries data-rightbar-col
     document.body.innerHTML = `
-      <main class="shell_frame">
-        <aside class="hash_sidebarCol"><div data-slot="sidebar"><div><div><button>toggle</button></div></div></div></aside>
-        <section class="hash_centerCol"></section>
-        <aside class="hash_rightbarCol"><div>details</div></aside>
+      <main>
+        <aside><div data-slot="sidebar"><div><div><button>toggle</button></div></div></div></aside>
+        <section><div><div data-slot="main"></div></div></section>
+        <aside data-rightbar-col><div>details</div></aside>
       </main>`
     // When the compat shim stamps the columns
     let cleanup: (() => void) | undefined
     apply({ effect: (effect: () => (() => void) | void) => { cleanup = effect() ?? undefined } } as never)
     // Then the rightbar column is stamped as the details pane
-    const details = document.querySelector('.hash_rightbarCol')
+    const details = document.querySelector('[data-rightbar-col]')
     expect(details?.getAttribute('data-pane')).toBe('details')
     cleanup?.()
   })

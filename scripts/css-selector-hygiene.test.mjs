@@ -34,9 +34,7 @@ const BUCKETED_SCROLLBAR_PARTS = new Set([
   'track-piece',
 ])
 
-const BASELINE_FINDINGS = [
-  'packages/dsh-agents/src/client/model-menu.module.css | has-outside-subject | button:has([data-dsh-part]) > span[class]',
-].sort()
+const BASELINE_FINDINGS = []
 
 const FORBIDDEN_REGRESSIONS = [
   '.timelineInner > *',

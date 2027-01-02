@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2027-01-02-stable-host-hooks-audit.md: b6d2e50c3894082a7b77648d6e9dd31464833797
+2027-01-02-stable-host-hooks-audit.zh.md: 47e6e827bd6b3adb75006875868998ac2f9eaf65

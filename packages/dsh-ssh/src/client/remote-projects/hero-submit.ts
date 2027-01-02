@@ -15,8 +15,6 @@ import type { RemotePromptImageMediaType } from '../../protocol.ts'
 import type { RemoteDraftImage, RemoteProjectsController } from './controller.ts'
 import { openHeroWorkspaceMenu } from './HeroRemoteWorkspacePicker.tsx'
 
-const PRIMARY_CLASS = /(?:^|\s)[A-Za-z0-9_-]*_primary(?:\s|$)/
-const THUMBNAIL_CLASS = /(?:^|\s)[A-Za-z0-9_-]*_thumbnail(?:\s|$)/
 
 function readDraftText(input: HTMLElement | null): string {
   if (input === null) return ''
@@ -27,12 +25,18 @@ function readDraftText(input: HTMLElement | null): string {
 }
 
 function collectDraftImageElements(card: HTMLElement): HTMLImageElement[] {
+  // The official composer renders each draft attachment preview as an <img> inside its thumbnail button.
   return [...card.querySelectorAll<HTMLImageElement>('img')].filter((image) => {
     const src = image.currentSrc !== '' ? image.currentSrc : image.src
     if (!src.startsWith('blob:') && !src.startsWith('data:image/')) return false
-    const button = image.closest('button')
-    return button !== null && THUMBNAIL_CLASS.test(button.className)
+    return image.closest('button') !== null
   })
+}
+
+// The official composer keeps the primary send/stop control as the last button inside the composer card.
+function primaryButton(card: HTMLElement): HTMLButtonElement | null {
+  const buttons = card.querySelectorAll<HTMLButtonElement>('button')
+  return buttons.item(buttons.length - 1)
 }
 
 function imageMediaType(type: string): RemotePromptImageMediaType | null {
@@ -82,9 +86,16 @@ async function readDraftImages(elements: readonly HTMLImageElement[]): Promise<O
 
 function removeDraftAttachments(card: HTMLElement): void {
   for (const image of collectDraftImageElements(card)) {
-    const item = image.closest('button')?.parentElement
-    const remove = item?.querySelector<HTMLButtonElement>('button[class*="_remove"]')
-    remove?.click()
+    const thumbnail = image.closest('button')
+    const item = thumbnail?.parentElement ?? null
+    if (item === null) continue
+    // The attachment item renders the preview button and its sibling remove button.
+    for (const child of Array.from(item.children)) {
+      if (child instanceof HTMLButtonElement && child !== thumbnail) {
+        child.click()
+        break
+      }
+    }
   }
 }
 
@@ -192,7 +203,7 @@ export function mountHeroRemoteSubmit(controller: RemoteProjectsController, ctx?
       if (document.querySelector('[role="listbox"]') !== null) return
     } else if (event.type === 'click') {
       const button = target.closest('button')
-      if (button === null || !PRIMARY_CLASS.test(button.className)) return
+      if (button === null || button !== primaryButton(card)) return
       if (button.hasAttribute('disabled') || button.getAttribute('aria-disabled') === 'true') return
     } else {
       return

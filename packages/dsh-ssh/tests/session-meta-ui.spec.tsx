@@ -187,12 +187,12 @@ describe('local sidebar session metadata', () => {
     const scrollport = document.createElement('div')
     scrollport.setAttribute('data-sidebar-scrollport', '')
     const row = document.createElement('div')
-    row.className = 'YDXeBa_sessionRow'
     row.setAttribute('role', 'treeitem')
     row.setAttribute('aria-selected', 'false')
     row.setAttribute('data-row-key', 'session:s1')
+    const leading = document.createElement('span')
+    row.appendChild(leading)
     const title = document.createElement('span')
-    title.className = 'Ak1RXq_text YDXeBa_title'
     title.textContent = 'Native session'
     row.appendChild(title)
     scrollport.appendChild(row)
@@ -278,12 +278,12 @@ describe('local sidebar session metadata', () => {
     const scrollport = document.createElement('div')
     scrollport.setAttribute('data-sidebar-scrollport', '')
     const row = document.createElement('div')
-    row.className = 'YDXeBa_sessionRow'
     row.setAttribute('role', 'treeitem')
     row.setAttribute('aria-selected', 'false')
     row.setAttribute('data-row-key', 'session:s1')
+    const leading = document.createElement('span')
+    row.appendChild(leading)
     const title = document.createElement('span')
-    title.className = 'Ak1RXq_text YDXeBa_title'
     title.textContent = 'Native session'
     row.appendChild(title)
     scrollport.appendChild(row)
@@ -379,22 +379,19 @@ describe('local sidebar session metadata', () => {
     const scrollport = document.createElement('div')
     scrollport.setAttribute('data-sidebar-scrollport', '')
     const header = document.createElement('div')
-    header.className = 'YDXeBa_projectRow'
     header.setAttribute('role', 'treeitem')
     header.setAttribute('data-row-key', 'workspace:ws-1')
     const projectText = document.createElement('span')
-    projectText.className = 'YDXeBa_projectText'
     projectText.textContent = 'repo'
     const rowActions = document.createElement('span')
-    rowActions.className = 'YDXeBa_rowActions'
     header.append(projectText, rowActions)
     const row = document.createElement('div')
-    row.className = 'YDXeBa_sessionRow'
     row.setAttribute('role', 'treeitem')
     row.setAttribute('aria-selected', 'false')
     row.setAttribute('data-row-key', 'session:s1')
+    const leading = document.createElement('span')
+    row.appendChild(leading)
     const title = document.createElement('span')
-    title.className = 'YDXeBa_title'
     title.textContent = 'Native session'
     row.appendChild(title)
     scrollport.append(header, row)
@@ -613,7 +610,7 @@ function buildOfficialFlatSidebarDom(localSessions: Array<{ id: string; updatedA
     const wrapper = document.createElement('span')
     wrapper.className = 'kxABTG_root'
     const row = document.createElement('div')
-    row.className = 'bhn1Oq_sessionRow'
+    row.setAttribute('role', 'treeitem')
     row.setAttribute('data-row-key', `session:${session.id}`)
     row.setAttribute('aria-selected', 'false')
     row.textContent = session.id

@@ -36,6 +36,7 @@ export interface LocalSessionMetaOptions {
 
 interface SessionSummaryLike {
   cwd?: string
+  displayTitle?: string
   projectionValues?: Readonly<Record<string, unknown>>
 }
 
@@ -52,8 +53,8 @@ interface SessionsFace {
   }
 }
 
-const ROW_SELECTOR = '[data-row-key^="session:"]'
-const WORKSPACE_ROW_SELECTOR = '[data-row-key^="workspace:"]'
+const ROW_SELECTOR = '[data-row-key^="session:"][role="treeitem"]'
+const WORKSPACE_ROW_SELECTOR = '[data-row-key^="workspace:"][role="treeitem"]'
 const ROW_META_ATTR = 'data-dsh-ssh-session-meta-row'
 const TITLE_ATTR = 'data-dsh-ssh-session-title'
 const LINE_ATTR = 'data-dsh-ssh-session-meta-line'
@@ -74,26 +75,17 @@ function forgeBranch(projectionValues: Readonly<Record<string, unknown>> | undef
   return typeof branch === 'string' && branch.trim() !== '' ? branch.trim() : null
 }
 
-function isSessionRow(element: Element): element is HTMLElement {
-  if (!(element instanceof HTMLElement)) return false
-  if (element.getAttribute('aria-selected') === null) return false
-  return /(?:^|\s)[A-Za-z0-9_-]*_sessionRow(?:\s|$)/.test(element.className)
-}
-
-function isWorkspaceRow(element: Element): element is HTMLElement {
-  return element instanceof HTMLElement && /(?:^|\s)[A-Za-z0-9_-]*_projectRow(?:\s|$)/.test(element.className)
-}
-
-function childByClass(row: HTMLElement, local: string): HTMLElement | null {
-  const pattern = new RegExp(`(?:^|\\s)[A-Za-z0-9_-]*_${local}(?:\\s|$)`)
-  for (const child of Array.from(row.children)) {
-    if (child instanceof HTMLElement && pattern.test(child.className)) return child
+// The official session row renders its title as the second direct child after the leading slot;
+// prefer the child whose text matches the session summary and keep the positional fallback for rename edits.
+function titleElement(row: HTMLElement, displayTitle: string | undefined): HTMLElement | null {
+  const children = Array.from(row.children)
+  if (displayTitle !== undefined && displayTitle.trim() !== '') {
+    const wanted = displayTitle.trim()
+    const match = children.find(child => child instanceof HTMLElement && (child.textContent ?? '').trim() === wanted)
+    if (match instanceof HTMLElement) return match
   }
-  return null
-}
-
-function titleElement(row: HTMLElement): HTMLElement | null {
-  return childByClass(row, 'title')
+  const candidate = children[1]
+  return candidate instanceof HTMLElement ? candidate : null
 }
 
 function svgIcon(symbolId: string): SVGSVGElement {
@@ -132,8 +124,9 @@ function updateWorkspaceRow(row: HTMLElement, label: string, tooltip: string): v
     badge = document.createElement('span')
     badge.className = `${css.workspaceDevice} ${css.workspaceDeviceLocal}`
     badge.setAttribute(WORKSPACE_DEVICE_ATTR, 'local')
-    const anchor = childByClass(row, 'projectText')
-    if (anchor !== null) anchor.after(badge)
+    // The workspace label sits right before the trailing action strip, which is the row's last child.
+    const actions = row.lastElementChild
+    if (actions !== null && row.children.length > 1) row.insertBefore(badge, actions)
     else row.appendChild(badge)
   }
   const signature = `${label}\0${tooltip}`
@@ -152,13 +145,13 @@ function clearRow(row: HTMLElement): void {
   row.querySelector(`:scope > [${TITLE_ATTR}]`)?.removeAttribute(TITLE_ATTR)
 }
 
-function updateRow(row: HTMLElement, branch: string | null, device: string | undefined): void {
+function updateRow(row: HTMLElement, branch: string | null, device: string | undefined, displayTitle: string | undefined): void {
   if (branch === null && device === undefined) {
     clearRow(row)
     return
   }
   row.setAttribute(ROW_META_ATTR, '1')
-  const title = titleElement(row)
+  const title = titleElement(row, displayTitle)
   if (title !== null) title.setAttribute(TITLE_ATTR, '1')
   let line = row.querySelector<HTMLElement>(`:scope > [${LINE_ATTR}]`)
   if (line === null) {
@@ -227,8 +220,7 @@ export function mountLocalSessionMeta(
     const sessionRowMetaMode = readSessionRowMetaMode(options.sessionRowMeta)
     const flatList = readRemoteSidebarViewState().groupBy === 'flat'
 
-    for (const element of Array.from(document.querySelectorAll(ROW_SELECTOR))) {
-      if (!isSessionRow(element)) continue
+    for (const element of Array.from(document.querySelectorAll<HTMLElement>(ROW_SELECTOR))) {
       if (element.closest('[data-sidebar-scrollport]') === null) continue
       const rowKey = element.getAttribute('data-row-key') ?? ''
       const id = rowKey.slice('session:'.length)
@@ -243,7 +235,7 @@ export function mountLocalSessionMeta(
         branch: forgeBranch(summary.projectionValues) ?? entry?.branch ?? null,
         device: flatList && showLocalDeviceName ? entry?.device : undefined,
       })
-      updateRow(element, visibleMeta.branch, visibleMeta.device)
+      updateRow(element, visibleMeta.branch, visibleMeta.device, summary.displayTitle)
     }
 
     const mixedDevices = options.workspaceDeviceScope?.get() === true
@@ -252,8 +244,7 @@ export function mountLocalSessionMeta(
     const hostname = cache.localDeviceName()
     const workspaceLabel = showLocalDeviceName && hostname !== undefined ? hostname : localLabel
     const workspaceTooltip = hostname !== undefined && hostname !== workspaceLabel ? `${localLabel} · ${hostname}` : workspaceLabel
-    for (const element of Array.from(document.querySelectorAll(WORKSPACE_ROW_SELECTOR))) {
-      if (!isWorkspaceRow(element)) continue
+    for (const element of Array.from(document.querySelectorAll<HTMLElement>(WORKSPACE_ROW_SELECTOR))) {
       if (element.closest('[data-sidebar-scrollport]') === null) continue
       if (showWorkspaceDevice) updateWorkspaceRow(element, workspaceLabel, workspaceTooltip)
       else clearWorkspaceRow(element)

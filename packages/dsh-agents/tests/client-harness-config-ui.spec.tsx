@@ -367,11 +367,20 @@ describe('Model selector runtime controls on mirror sessions', () => {
     trigger.style.color = 'rgb(20, 30, 40)'
     Object.defineProperty(trigger, 'getBoundingClientRect', { value: () => ({ left: 596, right: 690, top: 300, height: 28, width: 94, bottom: 328 }) })
     const labelSpan = document.createElement('span')
-    labelSpan.className = 'triggerLabel-test'
     labelSpan.style.color = 'rgb(20, 30, 40)'
-    labelSpan.textContent = 'placeholder'
+    const labelSlot = document.createElement('span')
+    labelSlot.setAttribute('data-slot', 'conversation.input.model.label')
+    labelSlot.style.display = 'contents'
+    const labelMarker = document.createElement('span')
+    labelMarker.setAttribute('data-dsh-part', 'mirror-model-label')
+    labelMarker.textContent = 'placeholder'
+    labelSlot.appendChild(labelMarker)
+    labelSpan.appendChild(labelSlot)
     Object.defineProperty(labelSpan, 'getBoundingClientRect', { value: () => ({ left: 600, right: 680, top: 300, height: 28, width: 80, bottom: 328 }) })
+    const captionSpan = document.createElement('span')
+    captionSpan.textContent = 'high'
     trigger.appendChild(labelSpan)
+    trigger.appendChild(captionSpan)
     document.body.appendChild(trigger)
     const bridge = createMirrorBridge(['mirror-bridge-1'])
     const status = mirrorStatus('gemini-4-neon', 'AGY One')
@@ -388,6 +397,7 @@ describe('Model selector runtime controls on mirror sessions', () => {
       expect(button.textContent).toContain('Gemini 4 Neon')
       expect(button.style.color).toBe('rgb(20, 30, 40)')
       expect(labelSpan.style.color).toBe('transparent')
+      expect(captionSpan.hasAttribute('data-dsh-agents-mirror-caption')).toBe(true)
       // When clicking the trigger button, popover opens hosting AgentModelMenuPane runtime controls
       click(button)
       await flush()
@@ -401,6 +411,7 @@ describe('Model selector runtime controls on mirror sessions', () => {
     }
     // Then cleanup restores original span color and removes overlay button and popover
     expect(labelSpan.style.color).toBe('rgb(20, 30, 40)')
+    expect(captionSpan.hasAttribute('data-dsh-agents-mirror-caption')).toBe(false)
     expect(document.querySelector('[data-dsh-part="mirror-trigger-label"]') === null).toBe(true)
     expect(document.querySelector('[data-dsh-part="mirror-switcher-popover"]') === null).toBe(true)
   })
@@ -539,8 +550,14 @@ describe('Review regression guards on wrapper settings and mirror labels', () =>
       const button = document.createElement('button')
       button.setAttribute('aria-haspopup', 'menu')
       const label = document.createElement('span')
-      label.className = 'triggerLabel-test'
-      label.textContent = 'default'
+      const labelSlot = document.createElement('span')
+      labelSlot.setAttribute('data-slot', 'conversation.input.model.label')
+      labelSlot.style.display = 'contents'
+      const marker = document.createElement('span')
+      marker.setAttribute('data-dsh-part', 'mirror-model-label')
+      marker.textContent = 'default'
+      labelSlot.appendChild(marker)
+      label.appendChild(labelSlot)
       Object.defineProperty(label, 'getBoundingClientRect', { value: () => ({ left: 600, right: 680, top: 300, height: 28, width: 80, bottom: 328 }) })
       button.appendChild(label)
       document.body.appendChild(button)

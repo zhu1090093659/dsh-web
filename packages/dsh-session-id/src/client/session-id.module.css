@@ -38,8 +38,9 @@
   box-shadow: 0 0 0 2px var(--dsw-alias-bg-layer-2), 0 0 0 4px var(--dsw-alias-brand-primary);
 }
 
-/* Rail seat geometry: stack occupants so the 56px rail keeps each 36px column. */
-[class*='footerActions']:has([data-dsh-plugin='session-id'][data-wide='rail']) {
+/* Rail seat geometry: stack occupants inside the official footer action slot so the 56px rail keeps each 36px column. */
+[data-slot='sidebar.footer.action']:has([data-dsh-plugin='session-id'][data-wide='rail']) {
+  display: flex !important;
   flex-direction: column;
   align-items: center;
   gap: 4px;

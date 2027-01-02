@@ -1,11 +1,32 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { subscribeBodyInvalidations } from './body-mutations.ts'
 
-const COLUMN_SHIMS: ReadonlyArray<readonly [selector: string, attribute: string]> = [
-  ['[class*="sidebarCol"]', 'data-pane="sidebar"'],
-  ['[class*="centerCol"]', 'data-pane="conversation"'],
-  ['[data-rightbar-col], [class*="detailsCol"], [class*="rightbarCol"]', 'data-pane="details"'],
-]
+const SIDEBAR_SLOT_SELECTOR = '[data-slot="sidebar"]'
+const MAIN_SLOT_SELECTOR = '[data-slot="main"]'
+const RIGHTBAR_SLOT_SELECTOR = '[data-slot="rightbar"]'
+const RIGHTBAR_COL_SELECTOR = '[data-rightbar-col]'
+const FRAME_SELECTOR = '[data-dsh-frame]'
+const ROW_KEY_SELECTOR = '[data-row-key^="session:"], [data-row-key^="workspace:"]'
+
+interface PaneColumns {
+  sidebar: Element | null
+  conversation: Element | null
+  details: Element | null
+}
+
+function paneColumns(): PaneColumns {
+  return {
+    sidebar: document.querySelector(SIDEBAR_SLOT_SELECTOR)?.parentElement ?? null,
+    conversation: document.querySelector(MAIN_SLOT_SELECTOR)?.parentElement?.parentElement ?? null,
+    details: document.querySelector(RIGHTBAR_COL_SELECTOR) ?? document.querySelector(RIGHTBAR_SLOT_SELECTOR)?.parentElement ?? null,
+  }
+}
+
+function rowActionStrip(row: Element): HTMLElement | null {
+  const last = row.lastElementChild
+  if (!(last instanceof HTMLElement)) return null
+  return last.querySelector('button') !== null ? last : null
+}
 
 export const RESPONSIVE_CSS = `
 [data-dsh-frame] { min-height: 0; }
@@ -354,12 +375,15 @@ function installMobileSidebarDismiss(frame: HTMLElement): () => void {
     }
     if (target.closest('[data-dsh-responsive-part="sidebar-toggle"]') !== null) return
     // Only navigation folds the drawer: row action menus and group expansion act in place.
-    const sessionRow = target.closest('[class*="sessionRow"]')
+    const row = target.closest<HTMLElement>(ROW_KEY_SELECTOR)
+    const rowKey = row?.getAttribute('data-row-key') ?? ''
+    const sessionRow = rowKey.startsWith('session:') ? row : null
+    const workspaceRow = rowKey.startsWith('workspace:') ? row : null
     if (sessionRow !== null) {
-      if (target.closest('[class*="rowActions"]') !== null) return
-    } else if (target.closest('[class*="projectRow"]') !== null) {
-      const actions = target.closest('[class*="rowActions"]')
-      if (actions === null) return
+      if (rowActionStrip(sessionRow)?.contains(target) === true) return
+    } else if (workspaceRow !== null) {
+      const actions = rowActionStrip(workspaceRow)
+      if (actions === null || !actions.contains(target)) return
       const buttons = actions.querySelectorAll('button')
       const button = target.closest('button')
       if (button === null || button !== buttons[buttons.length - 1] || button.hasAttribute('data-context-menu-trigger')) return
@@ -382,19 +406,21 @@ function installMobileSidebarDismiss(frame: HTMLElement): () => void {
 
 const FRAME_LOCK_ATTRIBUTE = 'data-dsh-frame-active'
 
+function stampPane(element: Element | null, pane: string): boolean {
+  if (element === null || element.getAttribute('data-pane') === pane) return false
+  element.setAttribute('data-pane', pane)
+  return true
+}
+
 function applyShims(): boolean {
-  let changed = false
-  for (const [selector, attribute] of COLUMN_SHIMS) {
-    const el = document.querySelector(selector)
-    const eq = attribute.indexOf('=')
-    const name = attribute.slice(0, eq)
-    const value = attribute.slice(eq + 1).replace(/^"|"$/g, '')
-    if (el !== null && el.getAttribute(name) !== value) {
-      el.setAttribute(name, value)
-      changed = true
-    }
-  }
-  const frame = document.querySelector('[class*="sidebarCol"]')?.parentElement ?? null
+  const columns = paneColumns()
+  let changed = stampPane(columns.sidebar, 'sidebar')
+  changed = stampPane(columns.conversation, 'conversation') || changed
+  changed = stampPane(columns.details, 'details') || changed
+  const frame = columns.sidebar?.parentElement
+    ?? columns.conversation?.parentElement
+    ?? columns.details?.parentElement
+    ?? document.querySelector(FRAME_SELECTOR)
   if (frame !== null && frame.getAttribute('data-dsh-frame') !== '') {
     frame.setAttribute('data-dsh-frame', '')
     changed = true

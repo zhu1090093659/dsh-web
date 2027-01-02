@@ -25,6 +25,8 @@ export interface MirrorTriggerLabelBridgeProps {
   readonly menu?: MirrorTriggerMenuProps
 }
 
+const MIRROR_CAPTION_ATTR = 'data-dsh-agents-mirror-caption'
+
 interface TriggerRect {
   readonly rightOffset: number
   readonly top: number
@@ -34,18 +36,21 @@ interface TriggerRect {
   readonly color: string
 }
 
-function modelTriggerSpansIn(root: ParentNode): HTMLSpanElement[] {
-  const out: HTMLSpanElement[] = []
-  for (const span of root.querySelectorAll('span[class*="triggerLabel"]')) {
-    if (!(span instanceof HTMLSpanElement)) continue
-    const button = span.closest('button')
-    if (button !== null && button.getAttribute('aria-haspopup') === 'menu' && span.getBoundingClientRect().width > 0) out.push(span)
+// The native model label slot renders our [data-dsh-part="mirror-model-label"] inside the official trigger label span.
+function modelTriggerSpansIn(root: ParentNode): HTMLElement[] {
+  const out: HTMLElement[] = []
+  for (const marker of root.querySelectorAll('[data-dsh-part="mirror-model-label"]')) {
+    const slot = marker.closest('[data-slot="conversation.input.model.label"]')
+    const label = slot?.parentElement ?? marker.parentElement
+    if (label === null || !(label instanceof HTMLElement)) continue
+    const button = label.closest('button')
+    if (button !== null && button.getAttribute('aria-haspopup') === 'menu' && label.getBoundingClientRect().width > 0) out.push(label)
   }
   return out
 }
 
 /** Locate the unique model trigger belonging to this bridge's conversation subtree; never guess across sibling panes. */
-function findScopedModelTriggerSpan(anchor: HTMLElement | null): HTMLSpanElement | undefined {
+function findScopedModelTriggerSpan(anchor: HTMLElement | null): HTMLElement | undefined {
   if (anchor === null || typeof document === 'undefined') return undefined
   for (let el = anchor.parentElement; el !== null; el = el.parentElement) {
     const spans = modelTriggerSpansIn(el)
@@ -59,7 +64,7 @@ function findScopedModelTriggerSpan(anchor: HTMLElement | null): HTMLSpanElement
 function safeLeftBound(button: HTMLButtonElement | null, box: DOMRect): number {
   if (button === null) return box.left
   const btnBox = button.getBoundingClientRect()
-  const scope = button.closest('[class*="row"]') ?? button.parentElement
+  const scope = button.closest('[data-composer-card]') ?? button.parentElement
   if (scope === null) return box.left
   let maxRightBefore = 0
   for (const other of scope.querySelectorAll('button')) {
@@ -104,16 +109,31 @@ export function MirrorTriggerLabelBridge({ sessionId, bridge, transport, menu }:
 
   useLayoutEffect(() => {
     if (!isMirror || typeof document === 'undefined') return
-    let bound: { el: HTMLSpanElement; prevColor: string } | undefined
+    let bound: { el: HTMLElement; prevColor: string; captions: HTMLElement[] } | undefined
+    const release = (value: typeof bound): void => {
+      if (value === undefined) return
+      value.el.style.color = value.prevColor
+      for (const caption of value.captions) caption.removeAttribute(MIRROR_CAPTION_ATTR)
+    }
     let raf = 0
     const measure = (): void => {
       const span = findScopedModelTriggerSpan(anchorRef.current)
       if (span !== bound?.el) {
-        if (bound !== undefined) bound.el.style.color = bound.prevColor
-        bound = span === undefined ? undefined : { el: span, prevColor: span.style.color }
+        release(bound)
+        bound = span === undefined ? undefined : { el: span, prevColor: span.style.color, captions: [] }
       }
       if (bound === undefined) { setRect(prev => prev === undefined ? prev : undefined); return }
       const button = bound.el.closest('button')
+      if (button !== null) {
+        // The host effort caption is the only text-only direct span beside the label span.
+        for (const child of Array.from(button.children)) {
+          if (!(child instanceof HTMLElement) || child === bound.el) continue
+          if (child.tagName !== 'SPAN' || child.children.length > 0) continue
+          if ((child.textContent ?? '').trim() === '') continue
+          if (!bound.captions.includes(child)) bound.captions.push(child)
+          if (!child.hasAttribute(MIRROR_CAPTION_ATTR)) child.setAttribute(MIRROR_CAPTION_ATTR, '')
+        }
+      }
       const computed = getComputedStyle(button ?? bound.el)
       if (bound.el.style.color !== 'transparent') bound.el.style.color = 'transparent'
       const box = bound.el.getBoundingClientRect()
@@ -147,7 +167,7 @@ export function MirrorTriggerLabelBridge({ sessionId, bridge, transport, menu }:
       observer.disconnect()
       window.removeEventListener('resize', schedule)
       document.removeEventListener('scroll', schedule, true)
-      if (bound !== undefined) bound.el.style.color = bound.prevColor
+      release(bound)
     }
   }, [isMirror, sessionId])
 

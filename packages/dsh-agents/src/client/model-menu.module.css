@@ -160,7 +160,8 @@
   text-decoration: underline;
   font-size: 12px;
 }
-:global(button:has([data-dsh-part="mirror-model-label"]) > span[class*="triggerEffort"]) {
+/* The mirror trigger bridge tags the host effort caption span; mirror buttons render the remote effort themselves. */
+[data-dsh-agents-mirror-caption] {
   display: none;
 }
 

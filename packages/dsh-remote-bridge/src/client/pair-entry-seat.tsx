@@ -1,17 +1,40 @@
-import { createElement } from 'react'
+import { createElement, useSyncExternalStore, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { subscribeBodyInvalidations } from './body-mutations.ts'
-import { PairEntry } from './PairEntry.tsx'
+import { PairEntry, type PairEntryProps } from './PairEntry.tsx'
 import type { PairTokenOutcome } from './pair-token.ts'
 import css from './panel.module.css'
 
 export const PAIR_SEAT_SELECTOR = '[data-dsh-remote-bridge-seat]'
+export const PAIR_FALLBACK_SLOT = 'sidebar.footer.action'
+export const PAIR_FALLBACK_ID = 'remote-bridge'
+export const PAIR_FALLBACK_ORDER = 20
 
-const FOOT_AREA_SELECTOR = '[class*="footArea"]'
-const TRIGGER_ROW_SELECTOR = '[class*="settingsArea"] [class*="triggerRow"]'
+const SETTINGS_SLOT_SELECTOR = '[data-slot="sidebar.settings"]'
+const LAUNCHER_SLOT_SELECTOR = '[data-slot="settings.launcher"]'
+const FOOTER_ACTION_SLOT_SELECTOR = '[data-slot="sidebar.footer.action"]'
+const FRAME_SELECTOR = '[data-dsh-frame]'
 const LAUNCHER_BUTTON_SELECTOR = 'button[data-collapsed]'
 const NS = 'remote-bridge'
+
+const seatPresenceListeners = new Set<() => void>()
+let seatPresence = false
+
+export function subscribePairSeatPresence(listener: () => void): () => void {
+  seatPresenceListeners.add(listener)
+  return () => { seatPresenceListeners.delete(listener) }
+}
+
+export function isPairSeatMounted(): boolean {
+  return seatPresence
+}
+
+function setSeatPresence(next: boolean): void {
+  if (seatPresence === next) return
+  seatPresence = next
+  for (const listener of [...seatPresenceListeners]) listener()
+}
 
 export interface PairSeatLocale {
   bind(ns: string): (key: string, params?: Record<string, unknown>) => string
@@ -23,6 +46,26 @@ export interface PairEntrySeatOptions {
   copy: (text: string) => Promise<boolean>
   locale?: PairSeatLocale
   subscribeInvalidations?: (listener: () => void) => () => void
+}
+
+function triggerRowOf(settingsSlot: HTMLElement): HTMLElement | null {
+  const launcher = settingsSlot.querySelector<HTMLElement>(LAUNCHER_SLOT_SELECTOR)
+  const row = launcher?.parentElement ?? null
+  if (row !== null && row !== settingsSlot && settingsSlot.contains(row)) return row
+  for (const child of settingsSlot.children) {
+    if (child instanceof HTMLElement && child.querySelector('button[aria-haspopup]') !== null) return child
+  }
+  return null
+}
+
+function isCollapsed(launcher: HTMLElement | null): boolean {
+  if (document.querySelector(FRAME_SELECTOR)?.getAttribute('data-sidebar-collapsed') === 'true') return true
+  return launcher?.querySelector<HTMLElement>(LAUNCHER_BUTTON_SELECTOR)?.getAttribute('data-collapsed') === 'true'
+}
+
+export function PairEntryFallback(props: PairEntryProps): ReactNode {
+  const active = useSyncExternalStore(subscribePairSeatPresence, isPairSeatMounted, () => false)
+  return active ? null : createElement(PairEntry, props)
 }
 
 export function mountPairEntrySeat(options: PairEntrySeatOptions): () => void {
@@ -44,31 +87,45 @@ export function mountPairEntrySeat(options: PairEntrySeatOptions): () => void {
     root.render(createElement(PairEntry, { wide, read: options.read, copy: options.copy, t }))
   }
 
+  const setWide = (next: boolean): void => {
+    if (next === wide && container.getAttribute('data-wide') !== null) return
+    wide = next
+    render()
+  }
+
   const place = (): void => {
     if (disposed) return
-    const footArea = document.querySelector<HTMLElement>(FOOT_AREA_SELECTOR)
-    if (footArea === null) return
-    const triggerRow = footArea.querySelector<HTMLElement>(TRIGGER_ROW_SELECTOR)
-    const collapseButton = triggerRow?.querySelector(LAUNCHER_BUTTON_SELECTOR)
-    const railRow = triggerRow !== null && Array.from(triggerRow.classList).some(name => name.endsWith('_railRow') || name === 'railRow')
-    const nextWide = triggerRow !== null && !railRow && collapseButton?.getAttribute('data-collapsed') !== 'true'
-    if (nextWide && triggerRow !== null) {
-      if (container.parentElement !== triggerRow || triggerRow.lastElementChild !== container) triggerRow.appendChild(container)
-    } else if (container.parentElement !== footArea || footArea.firstElementChild !== container) {
-      footArea.insertBefore(container, footArea.firstChild)
-    }
-    if (nextWide !== wide) {
-      wide = nextWide
-      render()
+    const settingsSlot = document.querySelector<HTMLElement>(SETTINGS_SLOT_SELECTOR)
+    const footerSlot = document.querySelector<HTMLElement>(FOOTER_ACTION_SLOT_SELECTOR)
+    const launcher = settingsSlot?.querySelector<HTMLElement>(LAUNCHER_SLOT_SELECTOR) ?? null
+    const row = settingsSlot === null ? null : triggerRowOf(settingsSlot)
+    const footArea = settingsSlot?.parentElement?.parentElement ?? footerSlot?.parentElement?.parentElement ?? null
+    if (row !== null && !isCollapsed(launcher)) {
+      if (container.parentElement !== row || row.lastElementChild !== container) row.appendChild(container)
+      setSeatPresence(true)
+      setWide(true)
       return
     }
-    const mark = wide ? 'wide' : 'rail'
-    if (container.getAttribute('data-wide') !== mark) container.setAttribute('data-wide', mark)
+    if (footArea !== null) {
+      if (container.parentElement !== footArea || footArea.firstElementChild !== container) footArea.insertBefore(container, footArea.firstElementChild)
+      setSeatPresence(true)
+      setWide(false)
+      return
+    }
+    if (container.parentElement !== null) container.remove()
+    setSeatPresence(false)
   }
 
   place()
-  render()
   const unsubscribeInvalidations = (options.subscribeInvalidations ?? subscribeBodyInvalidations)(place)
+  const attributeObserver = typeof MutationObserver === 'function'
+    ? new MutationObserver(() => { place() })
+    : null
+  attributeObserver?.observe(document.body ?? document.documentElement, {
+    attributes: true,
+    subtree: true,
+    attributeFilter: ['data-sidebar-collapsed', 'data-collapsed', 'data-slot'],
+  })
   const unsubscribeLocale = options.locale?.subscribe(() => {
     render()
     place()
@@ -79,7 +136,9 @@ export function mountPairEntrySeat(options: PairEntrySeatOptions): () => void {
     disposed = true
     unsubscribeInvalidations()
     unsubscribeLocale?.()
+    attributeObserver?.disconnect()
     root.unmount()
     container.remove()
+    setSeatPresence(false)
   }
 }

@@ -4,7 +4,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-remote-connection/client'
 import { writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import { mountPairEntrySeat } from './pair-entry-seat.tsx'
+import { mountPairEntrySeat, PairEntryFallback, PAIR_FALLBACK_ID, PAIR_FALLBACK_ORDER, PAIR_FALLBACK_SLOT } from './pair-entry-seat.tsx'
 import { RemoteConnectionExtension } from './RemoteConnectionExtension.tsx'
 import { readPairToken } from './pair-token.ts'
 import { registerPresentToolview } from './toolview-slot.ts'
@@ -31,6 +31,20 @@ export function apply(ctx: ClientContext): void {
     }
   }, 'remote-bridge: dictionaries')
 
+  ctx.slots.inject(PAIR_FALLBACK_SLOT, () => {
+    try {
+      return ctx.slots.register({
+        name: PAIR_FALLBACK_SLOT,
+        id: PAIR_FALLBACK_ID,
+        order: PAIR_FALLBACK_ORDER,
+        locale: NS,
+        inject: () => ({ read: readPairToken, copy: writeClipboard }),
+      }, PairEntryFallback)
+    } catch {
+      return () => {}
+    }
+  })
+
   ctx.effect(() => mountPairEntrySeat({
     read: readPairToken,
     copy: writeClipboard,
@@ -38,7 +52,7 @@ export function apply(ctx: ClientContext): void {
       bind: (ns: string) => ctx.locale.bind(ns),
       subscribe: (listener: () => void) => ctx.locale.subscribe(listener),
     },
-  }), 'remote-bridge: footer pair seat')
+  }), 'remote-bridge: account row pair seat')
 
   ctx.slots.inject('settings.remoteConnection.extensions', () => {
     try {

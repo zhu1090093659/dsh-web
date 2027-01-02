@@ -6,6 +6,7 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import { apply } from '../src/client/index.ts'
 import { en, type RemoteBridgeKey } from '../src/client/locales.ts'
 import { RemoteConnectionExtension } from '../src/client/RemoteConnectionExtension.tsx'
+import { PairEntryFallback } from '../src/client/pair-entry-seat.tsx'
 
 afterEach(() => {
   cleanup()
@@ -19,10 +20,10 @@ const t: ComponentProps<typeof RemoteConnectionExtension>['t'] = (key, params) =
 }
 
 describe('official settings.remoteConnection.extensions integration', () => {
-  it('operator mounts the pairing seat on the account launcher row alongside settings.remoteConnection.extensions', () => {
-    // Given a sidebar shell with an account launcher row and a client context exposing slots, locale and effects
-    document.body.innerHTML = '<div class="h_footArea"><div class="h_footerActions"></div><div class="h_settingsArea"><div class="s_triggerRow"><div data-slot="settings.launcher" style="display: contents"><div class="a_root"><button data-collapsed="false">已登录 DeepSeek</button></div></div></div></div></div>'
-    const registrations: Array<{ name: string; id?: string; order?: number; component: unknown }> = []
+  it('operator mounts the pairing seat on the account launcher row and keeps the native footer action as a hidden fallback', () => {
+    // Given a sidebar shell built from stable data-slot wrappers and a client context exposing slots, locale and effects
+    document.body.innerHTML = '<div data-dsh-frame><div><div><div data-slot="sidebar.footer.action" style="display: contents"></div><div><div data-slot="sidebar.settings" style="display: contents"><div><div data-slot="settings.launcher" style="display: contents"><div><button data-collapsed="false" aria-haspopup="menu">已登录 DeepSeek</button></div></div></div></div></div></div></div>'
+    const registrations: Array<{ name: string; id?: string; order?: number; component: unknown; options: Record<string, unknown> }> = []
     const cleanups: Array<() => void> = []
     const ctx = {
       effect: (fn: () => unknown) => {
@@ -34,7 +35,7 @@ describe('official settings.remoteConnection.extensions integration', () => {
       slots: {
         inject: (_name: string, cb: () => unknown) => { cb() },
         register: (options: { name: string; id?: string; order?: number }, component: unknown) => {
-          registrations.push({ name: options.name, id: options.id, order: options.order, component })
+          registrations.push({ name: options.name, id: options.id, order: options.order, component, options: options as Record<string, unknown> })
           return () => {}
         },
       },
@@ -43,20 +44,31 @@ describe('official settings.remoteConnection.extensions integration', () => {
     // When the remote-bridge client plugin applies
     act(() => { apply(ctx) })
     const injectedSeat = document.querySelector('[data-dsh-remote-bridge-seat]')
-    const seatInTriggerRow = document.querySelector('.s_triggerRow')?.contains(injectedSeat) ?? false
+    const triggerRow = document.querySelector('[data-slot="settings.launcher"]')?.parentElement ?? null
+    const seatInTriggerRow = triggerRow?.contains(injectedSeat) ?? false
     const entryButtonMounted = document.querySelector('[data-dsh-plugin="remote-bridge"][data-dsh-part="entry"]') !== null
-    act(() => { for (const run of cleanups.splice(0)) run() })
 
-    // Then the settings extension slot is registered, the triggerRow owns the seat during apply, and no sidebar.footer.action entry exists
+    // Then the settings extension is registered and the footer action slot only holds the dormant fallback
     const ext = registrations.find(entry => entry.name === 'settings.remoteConnection.extensions')
     const footer = registrations.find(entry => entry.name === 'sidebar.footer.action')
     expect(ext?.id).toBe('remote-bridge-ios')
     expect(ext?.component).toBe(RemoteConnectionExtension)
-    expect(footer).toBeUndefined()
+    expect(footer?.id).toBe('remote-bridge')
+    expect(footer?.component).toBe(PairEntryFallback)
     expect(injectedSeat?.getAttribute('data-wide')).toBe('wide')
     expect(seatInTriggerRow).toBe(true)
     expect(entryButtonMounted).toBe(true)
+
+    // When the native fallback renders while the account-row seat is active and after it unmounts
+    if (footer === undefined) throw new Error('expected the sidebar.footer.action fallback registration')
+    const FooterComponent = footer.component as typeof PairEntryFallback
+    const face = (footer.options.inject as () => Pick<ComponentProps<typeof PairEntryFallback>, 'read' | 'copy'>)()
+    const fallbackView = render(<FooterComponent wide {...face} t={t} />)
+    expect(fallbackView.container.querySelector('[data-dsh-part="entry"]')).toBeNull()
+    act(() => { for (const run of cleanups.splice(0)) run() })
     expect(document.querySelector('[data-dsh-remote-bridge-seat]')).toBeNull()
+    expect(fallbackView.container.querySelector('[data-dsh-part="entry"]')?.getAttribute('data-wide')).toBe('wide')
+    fallbackView.unmount()
   })
 
   it('user opening the Remote Connection extension card requests a pairing code and opens the QR modal', async () => {

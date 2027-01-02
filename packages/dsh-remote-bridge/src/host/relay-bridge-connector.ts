@@ -5,7 +5,7 @@ import http from 'node:http'
 import https from 'node:https'
 import { dirname, join } from 'node:path'
 import { WS_PATH } from '../core/protocol.ts'
-import { EDGE_ORIGIN_HEADER, EDGE_TOKEN_HEADER, edgeMarkerHeaders } from './edge-origin.ts'
+import { EDGE_ORIGIN_HEADER, EDGE_STANDALONE_HEADER, EDGE_TOKEN_HEADER, edgeMarkerHeaders } from './edge-origin.ts'
 import { dshHome } from './dsh-home.ts'
 import type { RelayBridgeStart } from './relay-connector.ts'
 
@@ -30,6 +30,8 @@ export const BRIDGE_HOP_BY_HOP = new Set([
   'x-real-ip',
   EDGE_TOKEN_HEADER,
   EDGE_ORIGIN_HEADER,
+  EDGE_STANDALONE_HEADER,
+  'x-whale-route',
 ])
 
 const HTTP_BODY = 1
@@ -246,6 +248,10 @@ export interface RelayBridgeConnectorOptions {
   maxDelayMs?: number
   timerFn?: (fn: () => void, ms: number) => { unref?: () => void }
   onState?: (state: RelayBridgeState) => void
+  standalone?: boolean
+  upgradeTimeoutMs?: number
+  openTlsSocket?: (target: URL, timeoutMs: number) => Promise<import('node:net').Socket>
+  allowInbound?: () => boolean
 }
 
 interface BridgePeer {
@@ -258,6 +264,17 @@ interface BridgePeer {
   resume: () => void
 }
 
+class PreconnectedAgent extends http.Agent {
+  readonly #socket: import('node:net').Socket
+  constructor(socket: import('node:net').Socket) {
+    super({ keepAlive: false, maxSockets: 1 })
+    this.#socket = socket
+  }
+  override createConnection(): import('node:net').Socket {
+    return this.#socket
+  }
+}
+
 export class RelayBridgeConnector {
   private socket: import('node:net').Socket | undefined
   private upgrade: http.ClientRequest | undefined
@@ -266,6 +283,7 @@ export class RelayBridgeConnector {
   private stateValue: RelayBridgeState = { state: 'idle' }
   private attempts = 0
   private disposed = false
+  private dialEpoch = 0
   private readonly requests = new Map<number, http.ClientRequest>()
   private readonly responses = new Map<number, http.IncomingMessage>()
   private readonly peers = new Map<number, BridgePeer>()
@@ -302,21 +320,36 @@ export class RelayBridgeConnector {
   private dial(): void {
     if (this.disposed) return
     const { endpoint, id, secret } = this.options
+    const epoch = ++this.dialEpoch
     const url = relayBridgeDialUrl(endpoint, id)
     const target = new URL(url)
+    if (this.options.standalone === true && target.protocol !== 'wss:') {
+      this.fail('standalone connector requires a wss endpoint')
+      return
+    }
+    const headers = bridgeUpgradeHeaders(endpoint, secret)
+    const timeoutMs = this.options.upgradeTimeoutMs ?? BRIDGE_UPGRADE_TIMEOUT_MS
+    if (this.options.openTlsSocket !== undefined) {
+      void this.dialOverTlsSocket(target, headers, timeoutMs, epoch)
+      return
+    }
     const transport = target.protocol === 'wss:' ? https : http
     const request = transport.request({
       host: target.hostname,
       port: target.port === '' ? (target.protocol === 'wss:' ? 443 : 80) : Number(target.port),
       path: target.pathname + target.search,
       method: 'GET',
-      headers: bridgeUpgradeHeaders(endpoint, secret),
+      headers,
     })
+    this.watchUpgradeRequest(request, timeoutMs)
+  }
+
+  private watchUpgradeRequest(request: http.ClientRequest, timeoutMs: number): void {
     this.upgrade = request
     const deadline = setTimeout(() => {
       if (this.upgrade !== request) return
       request.destroy(new Error('relay upgrade timed out'))
-    }, BRIDGE_UPGRADE_TIMEOUT_MS)
+    }, timeoutMs)
     deadline.unref?.()
     request.once('close', () => { clearTimeout(deadline) })
     const finish = (): boolean => {
@@ -342,6 +375,28 @@ export class RelayBridgeConnector {
     request.end()
   }
 
+  private async dialOverTlsSocket(target: URL, headers: Record<string, string>, timeoutMs: number, epoch: number): Promise<void> {
+    const opener = this.options.openTlsSocket
+    if (opener === undefined) return
+    let socket: import('node:net').Socket
+    try {
+      socket = await opener(target, timeoutMs)
+    } catch (error) {
+      if (this.disposed || epoch !== this.dialEpoch) return
+      this.fail(error instanceof Error ? error.message : 'tls-connect-failed')
+      return
+    }
+    if (this.disposed || epoch !== this.dialEpoch) { socket.destroy(); return }
+    const request = http.request({
+      host: target.hostname,
+      port: target.port === '' ? 443 : Number(target.port),
+      path: target.pathname + target.search,
+      method: 'GET',
+      headers,
+      agent: new PreconnectedAgent(socket),
+    })
+    this.watchUpgradeRequest(request, timeoutMs)
+  }
   private attach(socket: import('node:net').Socket, head: Buffer): void {
     this.socket = socket
     socket.setNoDelay(true)
@@ -490,6 +545,27 @@ export class RelayBridgeConnector {
     this.peers.get(id)?.resume()
   }
 
+  private inboundAllowed(): boolean {
+    try { return this.options.allowInbound?.() !== false } catch { return false }
+  }
+
+  private refuseForbidden(id: number): void {
+    const body = Buffer.from('{"error":"forbidden"}')
+    this.sendText(JSON.stringify({
+      t: 'res',
+      id,
+      status: 403,
+      statusText: 'Forbidden',
+      headers: [
+        ['content-type', 'application/json'],
+        ['content-length', String(body.byteLength)],
+        ['connection', 'close'],
+      ],
+    }))
+    this.sendChunk(encodeChunk(HTTP_BODY, id, body))
+    this.sendText(JSON.stringify({ t: 'fin', id }))
+  }
+
   private refuseNotFound(id: number): void {
     const body = Buffer.from(BRIDGE_NOT_FOUND_BODY)
     this.sendText(JSON.stringify({
@@ -513,6 +589,10 @@ export class RelayBridgeConnector {
       this.refuseNotFound(id)
       return
     }
+    if (!this.inboundAllowed()) {
+      this.refuseForbidden(id)
+      return
+    }
     const upstream = new URL(this.options.upstream)
     const method = typeof frame.method === 'string' ? frame.method : 'GET'
     const host = bridgeUpstreamHost(frame.host, this.options.hostname)
@@ -523,7 +603,7 @@ export class RelayBridgeConnector {
       method,
       headers: {
         ...bridgeUpstreamHeaders(frame.headers, host),
-        ...edgeMarkerHeaders('relay-bridge'),
+        ...edgeMarkerHeaders('relay-bridge', this.options.standalone === true),
       },
     }, (response: http.IncomingMessage) => {
       if (this.requests.get(id) !== request) { response.destroy(); return }
@@ -565,16 +645,21 @@ export class RelayBridgeConnector {
       this.sendText(JSON.stringify({ t: 'ws-fail', id, message: '404 ' + BRIDGE_NOT_FOUND_BODY }))
       return
     }
+    if (!this.inboundAllowed()) {
+      this.sendText(JSON.stringify({ t: 'ws-fail', id, message: '403 {"error":"forbidden"}' }))
+      return
+    }
     const upstream = new URL(this.options.upstream)
     const host = bridgeUpstreamHost(frame.host, this.options.hostname)
     const headers: Record<string, string> = {
       ...bridgeUpstreamHeaders(frame.headers, host),
-      ...edgeMarkerHeaders('relay-bridge'),
+      ...edgeMarkerHeaders('relay-bridge', this.options.standalone === true),
     }
     headers.connection = 'Upgrade'
     headers.upgrade = 'websocket'
     headers['sec-websocket-key'] = randomBytes(16).toString('base64')
     headers['sec-websocket-version'] = '13'
+    if (this.options.standalone === true) { delete headers.authorization; delete headers.cookie }
     const owner = this.socket
     try {
       const dialed = await new Promise<{ socket: import('node:net').Socket; head: Buffer }>((resolve, reject) => {
@@ -697,6 +782,7 @@ export class RelayBridgeConnector {
     const pending = this.upgrade
     this.upgrade = undefined
     pending?.destroy()
+    this.dialEpoch += 1
     if (this.heartbeat !== undefined) clearInterval(this.heartbeat)
     this.heartbeat = undefined
     const socket = this.socket
@@ -736,6 +822,9 @@ export function createRelayBridgeRunner(options: {
   onState?: (state: RelayBridgeState) => void
   stateFile?: string | null
   now?: () => string
+  standalone?: boolean
+  upgradeTimeoutMs?: number
+  openTlsSocket?: (target: URL, timeoutMs: number) => Promise<import('node:net').Socket>
 } = {}): RelayBridgeRunner {
   const stateFile = options.stateFile === undefined ? relayBridgeStateFile() : options.stateFile
   const now = options.now ?? (() => new Date().toISOString())
@@ -773,6 +862,9 @@ export function createRelayBridgeRunner(options: {
         secret: start.identity.secret,
         hostname: lease.hostname,
         upstream: lease.upstream,
+        ...(options.standalone === undefined ? {} : { standalone: options.standalone }),
+        ...(options.upgradeTimeoutMs === undefined ? {} : { upgradeTimeoutMs: options.upgradeTimeoutMs }),
+        ...(options.openTlsSocket === undefined ? {} : { openTlsSocket: options.openTlsSocket }),
         onState: observe,
       })
       connector.start()

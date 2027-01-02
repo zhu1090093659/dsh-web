@@ -102,6 +102,12 @@ export class BridgeHub {
     this.#options = options
   }
 
+  unconfirmedWrites(): number {
+    let count = 0
+    for (const connection of this.#connections) count += connection.unconfirmedWrites
+    return count
+  }
+
   get pairedClients(): number {
     let count = 0
     for (const connection of this.#connections) if (connection.paired) count += 1

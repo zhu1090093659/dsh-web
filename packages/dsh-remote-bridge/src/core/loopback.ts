@@ -42,3 +42,22 @@ export function loopbackDenialOf(req: IncomingMessage): string | undefined {
   }
   return undefined
 }
+
+// Local management routes also require a same-origin browser context or non-cross-site loopback fetch.
+export function sameOriginLoopbackDenialOf(req: IncomingMessage): string | undefined {
+  const base = loopbackDenialOf(req)
+  if (base !== undefined) return base
+  const site = req.headers['sec-fetch-site']
+  if (site === 'cross-site' || site === 'same-site') return 'the request is not same-origin'
+  const origin = req.headers.origin
+  if (origin === undefined) return site === 'same-origin' || site === 'none' || site === undefined ? undefined : 'missing origin'
+  if (typeof origin !== 'string' || origin === '' || origin === 'null') return 'origin is not trusted'
+  try {
+    const originUrl = new URL(origin)
+    const hostUrl = new URL('http://' + (req.headers.host ?? ''))
+    if (originUrl.protocol !== 'http:' && originUrl.protocol !== 'https:') return 'origin scheme is not allowed'
+    return originUrl.host.toLowerCase() === hostUrl.host.toLowerCase() ? undefined : 'origin host does not match'
+  } catch {
+    return 'origin is malformed'
+  }
+}

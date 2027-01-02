@@ -4,7 +4,7 @@ import http from 'node:http'
 import { connect } from 'node:net'
 import type { AddressInfo, Socket } from 'node:net'
 import { WS_PATH } from '../core/protocol.ts'
-import { EDGE_REWRITTEN_HEADERS, edgeMarkerHeaders, edgeOriginOfHeaders } from './edge-origin.ts'
+import { EDGE_REWRITTEN_HEADERS, edgeMarkerHeaders, edgeOriginOfHeaders, isStandaloneEdgeHeaders } from './edge-origin.ts'
 
 export const INGRESS_NOT_FOUND_BODY = '{"error":"not-found"}'
 
@@ -50,7 +50,7 @@ function upstreamHead(request: http.IncomingMessage, authority: string): string 
   lines.push('Host: ' + authority)
   const incoming = edgeOriginOfHeaders(request.headers)
   const origin = incoming === 'lan' || incoming === 'relay-bridge' ? incoming : 'tunnel'
-  for (const [name, value] of Object.entries(edgeMarkerHeaders(origin))) lines.push(name + ': ' + value)
+  for (const [name, value] of Object.entries(edgeMarkerHeaders(origin, isStandaloneEdgeHeaders(request.headers)))) lines.push(name + ': ' + value)
   return lines.join('\r\n') + '\r\n\r\n'
 }
 

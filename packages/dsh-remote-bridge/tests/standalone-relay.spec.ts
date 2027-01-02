@@ -605,7 +605,7 @@ describe('StandaloneRelayManager lifecycle persistence and failure discipline', 
       expect(manager.isStandaloneActive()).toBe(true)
       expect(manager.pairFacts().ready).toBe(false)
       expect(confirm.code).toBe('state-corrupt')
-      expect(statSync(dir).mode & 0o077).toBe(0o075)
+      expect(statSync(dir).mode & 0o777).toBe(0o755)
     } else {
       expect(manager.corrupt).toBe(false)
       expect(confirm.code).toBe('notStaged')

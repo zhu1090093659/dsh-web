@@ -465,6 +465,49 @@ describe('remote session mirror official session invariants', () => {
     }
   })
 
+  it('operator splitting a compacted remote log across seed and sync maps compaction ranges on official Session', async () => {
+    // Given a remote log with skipped ignorable records, a summary and a later prune split across two reads
+    const harness = new OfficialHarness()
+    const manager = new ControlledRemoteManager()
+    const ctx = await harness.makeContext()
+    const mirror = harness.makeMirror(manager, ctx, join(harness.tempDir(), 'mirrors.json'))
+    try {
+      const user = (id: string, text: string) => ({ id, role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } })
+      const events: RawEvent[] = [
+        { type: 'user/message', seq: 0, time: 10, data: user('m0', 'zero'), surfaceOp: 'append' },
+        { type: 'plugin:demo/skip', seq: 1, time: 11, data: {}, ignorable: true },
+        { type: 'user/message', seq: 2, time: 12, data: user('m2', 'two'), surfaceOp: 'append' },
+        { type: 'compaction/summary', seq: 3, time: 13, data: { compactionId: 'c1', summary: [{ type: 'text', text: 'sum' }], shadowedRange: { start: 0, end: 2 }, shadowedSeqs: [0, 2], omittedSeqs: [2], shadowedTokenCount: 9, provider: 'p', model: 'm' } },
+        { type: 'user/message', seq: 4, time: 14, data: user('checkpoint', 'sum'), surfaceOp: { op: 'replace', startSeq: 0, endSeq: 2 }, sourceEventSeqs: [0, 2] },
+        { type: 'tool/result', seq: 5, time: 15, data: { turn: 1, step: 1, message: { id: 'tr-5', role: 'tool', content: [{ type: 'text', text: 'tool out' }], source: { kind: 'tool', callId: 'call-5' }, toolCallId: 'call-5' } }, surfaceOp: 'append' },
+        { type: 'plugin:demo/skip', seq: 6, time: 16, data: {}, ignorable: true },
+        { type: 'compaction/prune', seq: 7, time: 17, data: { shadowedRange: { start: 5, end: 5 }, shadowedSeqs: [5], shadowedTokenCount: 3 } },
+        { type: 'tool/result', seq: 8, time: 18, data: { turn: 1, step: 1, message: { id: 'tr-5', role: 'tool', content: [], source: { kind: 'tool', callId: 'call-5' }, toolCallId: 'call-5' } }, surfaceOp: { op: 'replace', startSeq: 5, endSeq: 5 }, sourceEventSeqs: [5] },
+      ]
+      manager.setLog('mac', 'compacted-split', headerFor('compacted-split'), events, 4)
+      // When the operator opens through the summary and then syncs the replacement and prune
+      const opened = await mirror.openMirror('mac', 'compacted-split')
+      manager.publish('mac', 'compacted-split', events.length)
+      await mirror.syncNow()
+      expect(mirror.errorFor(opened.sessionId)).toBeUndefined()
+      const session = harness.localSession(ctx, opened.sessionId)
+      assertOfficialSessionValid(session)
+      const view = localView(session)
+      expect(view.map(item => item.type)).toEqual([
+        'user/message', 'user/message', 'compaction/summary', 'user/message', 'tool/result', 'compaction/prune', 'tool/result',
+      ])
+      // Then the official Session holds local-seq compaction ranges adjacent to their replacement ranges
+      const summary = view.find(event => event.type === 'compaction/summary')
+      expect(summary?.data).toMatchObject({ shadowedRange: { start: 0, end: 1 }, shadowedSeqs: [0, 1], omittedSeqs: [1] })
+      const prune = view.find(event => event.type === 'compaction/prune')
+      expect(prune?.data).toMatchObject({ shadowedRange: { start: 4, end: 4 }, shadowedSeqs: [4] })
+      expect(session.surface.nodes).toEqual([3, 6])
+      expect(mirror.errorFor(opened.sessionId)).toBeUndefined()
+    } finally {
+      await harness.cleanup()
+    }
+  })
+
   it('operator opening the same remote id on different devices gets distinct persistent local ids', async () => {
     // Given two aliases hosting different logs that both use remote session id same-id
     const harness = new OfficialHarness()

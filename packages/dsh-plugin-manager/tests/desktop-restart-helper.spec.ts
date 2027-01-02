@@ -188,12 +188,12 @@ describe('desktop relaunch external helper', () => {
 
       await vi.waitFor(() => {
         expect(existsSync(launchMarker)).toBe(true)
+        expect(readLog(launchLogPath)).toContain('desktop relaunch started on attempt 1')
       }, { timeout: 25_000, interval: 100 })
       expect(readFileSync(launchMarker, 'utf8')).toBe('relaunched-over-http')
       expect(readFileSync(join(dir, 'host-flushed.txt'), 'utf8')).toBe('flushed')
       expect(host.child.exitCode).toBe(0)
       expect(main.child.signalCode).toBe('SIGKILL')
-      expect(readFileSync(launchLogPath, 'utf8')).toContain('desktop relaunch started on attempt 1')
     } finally {
       await new Promise<void>((resolveClose) => server.close(() => resolveClose()))
       if (prevHome === undefined) delete process.env.DSH_HOME

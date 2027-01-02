@@ -1,7 +1,7 @@
 {
   "name": "@linxin666/dsh-client-ui-market",
   "description": "Workshop browser card: browse skins, pets and community plugins from dsh-market.com and install them in the GUI (assets into the DSH home directories, plugins through the optional plugin manager).",
-  "version": "0.4.47",
+  "version": "0.4.48",
   "icon": "icon.svg",
   "type": "module",
   "main": "lib/index.js",
@@ -58,6 +58,7 @@
     "@deepseek-ai/dsh-client-ui-slots": "^0.4.1-alpha.2",
     "@deepseek-ai/dsh-host-webserver": "^0.4.1-alpha.2",
     "@deepseek-ai/dsh-settings": "^0.4.1-alpha.2",
+    "@deepseek-ai/schemastery": "~3.21.1-alpha.3",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^22.20.0",
     "@types/react": "~19.3.2",

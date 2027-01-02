@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, readdirSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -9,7 +10,8 @@ import type {
   SubprocessSpawnSpec,
   SubprocessRuntime,
 } from '@deepseek-ai/dsh-subprocess'
-import { ShellRegistry } from '../src/shell.ts'
+import { startBackgroundJob, type JobHooksLike, type JobRegistryLike } from '../src/background.ts'
+import { ShellRegistry, removeShellTempDir, shellArgv, shellEnvironment, shellTempDir } from '../src/shell.ts'
 import { binDir, bashPath } from '../src/runtime.ts'
 
 const RUNNABLE = process.platform === 'win32' && process.arch === 'x64'
@@ -86,6 +88,29 @@ function ownTempDirs(): string[] {
   return readdirSync(tmpdir())
     .filter(name => name.startsWith(stem))
     .map(name => join(tmpdir(), name))
+}
+
+function jobRegistry() {
+  const hooks: { current?: JobHooksLike } = {}
+  const registry: JobRegistryLike = {
+    start(spec): string {
+      hooks.current = spec.run({ id: 'win-bash-test', append: () => undefined })
+      return 'win-bash-test'
+    },
+  }
+  return { registry, hooks }
+}
+
+function nativeChildCommand(pidFile: string): string {
+  const child = "require('fs').writeFileSync(process.argv[1], String(process.pid)); setTimeout(() => {}, 60000)"
+  const node = '"' + process.execPath.replace(/\\/g, '/') + '"'
+  return 'sleep 30 | ' + node + ' -e "' + child + '" "' + pidFile.replace(/\\/g, '/') + '"'
+}
+
+async function childGone(pid: number): Promise<void> {
+  await vi.waitFor(() => {
+    expect(() => process.kill(pid, 0)).toThrow()
+  }, { timeout: 10_000, interval: 25 })
 }
 
 const BUDGET = { stdoutBytes: 64 * 1024, stderrBytes: 16 * 1024, timeoutMs: 30_000 }
@@ -294,5 +319,73 @@ describe.skipIf(!RUNNABLE)('the persistent shell over the real payload', () => {
     expect(result.stdout.toLowerCase()).toContain('/etc')
     expect(result.stdout).toContain('fstab')
     await shells.disposeAll('test teardown')
+  })
+
+  it('operator disposing a session kills the native child its command started', async () => {
+    // Given a real shell running a pipeline whose native child records its Windows pid,
+    const shells = new ShellRegistry(provider())
+    const owner = {}
+    const pidFile = join(tmpdir(), 'dsh-win-bash-child-' + process.pid.toString() + '-' + randomUUID().slice(0, 8) + '.pid')
+    const pending = shells.run(owner, { bash: bashPath(), bin: binDir() }, process.cwd(),
+      nativeChildCommand(pidFile), BUDGET)
+    let childPid: number | undefined
+    try {
+      await vi.waitFor(() => { expect(existsSync(pidFile)).toBe(true) }, { timeout: 10_000, interval: 25 })
+      childPid = Number(readFileSync(pidFile, 'utf8'))
+      // When the session is disposed while that child is still running,
+      await shells.dispose(owner, 'the test disposed the session')
+      await pending.catch(() => undefined)
+      // Then the native child is gone with the shell instead of surviving as an orphan.
+      await childGone(childPid)
+    } finally {
+      if (childPid !== undefined) {
+        try { process.kill(childPid, 9) } catch {
+        }
+      }
+      rmSync(pidFile, { force: true })
+    }
+  })
+})
+
+describe.skipIf(!RUNNABLE)('background shell containment over the real payload', () => {
+  it('operator cancelling a background job kills the native child its script started', async () => {
+    // Given a real background job whose native child records its Windows pid,
+    const { registry, hooks } = jobRegistry()
+    const temp = shellTempDir()
+    const pidFile = join(temp, 'child.pid')
+    const id = startBackgroundJob({
+      subprocess: provider(),
+      jobs: registry,
+      owner: 'session-1',
+      script: nativeChildCommand(pidFile),
+      argv: shellArgv({ bash: bashPath() }),
+      cwd: process.cwd(),
+      env: shellEnvironment({ bin: binDir() }, temp),
+      temp,
+      label: 'native child containment',
+      stdoutBytes: 64 * 1024,
+      stderrBytes: 16 * 1024,
+    })
+    const jobHooks = hooks.current
+    if (jobHooks === undefined) throw new Error('the job registry did not start the background job')
+    let childPid: number | undefined
+    try {
+      expect(id).toBe('win-bash-test')
+      await vi.waitFor(() => { expect(existsSync(pidFile)).toBe(true) }, { timeout: 10_000, interval: 25 })
+      childPid = Number(readFileSync(pidFile, 'utf8'))
+      // When the job is cancelled while that child is still running,
+      jobHooks.cancel('the test stopped the job')
+      const outcome = await jobHooks.done
+      // Then the job settles as killed, the native child is gone, and its temp directory is reclaimed.
+      expect(outcome.status).toBe('killed')
+      await childGone(childPid)
+      expect(existsSync(temp)).toBe(false)
+    } finally {
+      if (childPid !== undefined) {
+        try { process.kill(childPid, 9) } catch {
+        }
+      }
+      await removeShellTempDir(temp)
+    }
   })
 })

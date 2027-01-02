@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import type { SubprocessHandle, SubprocessRuntime, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
@@ -15,29 +15,63 @@ import {
 import { resolveConfig } from '../src/config.ts'
 import { shellTempDir, type ShellRegistry } from '../src/shell.ts'
 import { buildWinBashTool, readJobRegistry } from '../src/tool.ts'
+import type { ManagedJobFactory } from '../src/win32-job.ts'
 
 interface Spawned {
   readonly spec: SubprocessSpawnSpec
   terminates: number
+  readonly writes: string[]
+  script?: string
 }
 
 function fakeSubprocess(options: { failWith?: string } = {}) {
   const spawns: Spawned[] = []
   const settle: ((code: number) => void)[] = []
+  const jobs: { assigned: number[], closed: boolean }[] = []
+  const createJob = () => {
+    const record = { assigned: [] as number[], closed: false }
+    jobs.push(record)
+    return {
+      assign(pid: number): void { record.assigned.push(pid) },
+      close(): void { record.closed = true },
+    }
+  }
   const runtime = {
+    createJob,
     spawn(spec: SubprocessSpawnSpec): SubprocessHandle {
       if (options.failWith !== undefined) throw new Error(options.failWith)
-      const record: Spawned = { spec, terminates: 0 }
+      const record: Spawned = { spec, terminates: 0, writes: [] }
       spawns.push(record)
+      let stdout = ''
       const done = new Promise<{ exitCode: number | null, signal: NodeJS.Signals | null }>((resolve) => {
         settle.push(code => { resolve({ exitCode: code, signal: null }) })
       })
       return {
-        stdin: undefined,
+        stdin: {
+          write(script: string): void {
+            record.writes.push(script)
+            const begin = /__DSH_WIN_BASH_[A-Za-z0-9]+__BEGIN/.exec(script)?.[0]
+            const end = /__DSH_WIN_BASH_[A-Za-z0-9]+__END/.exec(script)?.[0]
+            if (begin === undefined || end === undefined) throw new Error('the fixture received an unframed handshake')
+            if (!script.includes('"$BASH_VERSION"')) throw new Error('the fixture expected the startup handshake')
+            stdout += '\n' + begin + '\n5.2.0 12345\n' + end + '0\n'
+          },
+          end(script: string): void {
+            record.script = script
+            record.writes.push(script)
+          },
+        },
         stdout: undefined,
         stderr: undefined,
         control: undefined,
-        collected: {},
+        collected: {
+          stdout: {
+            readFrom: (offset: number) => ({ text: stdout.slice(offset), nextOffset: stdout.length, lossy: false }),
+          },
+          stderr: {
+            readFrom: (offset: number) => ({ text: '', nextOffset: offset, lossy: false }),
+          },
+        },
         done,
         terminate: () => { record.terminates += 1 },
         waitForExit: async () => true,
@@ -47,6 +81,8 @@ function fakeSubprocess(options: { failWith?: string } = {}) {
   return {
     runtime: runtime as unknown as SubprocessRuntime,
     spawns,
+    jobs,
+    createJob,
     settle: (code: number) => { for (const resolve of settle) resolve(code) },
   }
 }
@@ -110,11 +146,13 @@ async function runBackground(
   config = resolveConfig(undefined),
   args: Record<string, unknown> = { command: 'echo bg', run_in_background: true },
 ): Promise<{ value?: Record<string, unknown>, error?: string }> {
+  const createJob = (services?.subprocess as unknown as { createJob?: ManagedJobFactory } | undefined)?.createJob
   const tool = buildWinBashTool(
     context(services),
     config,
     { bash: 'C:/payload/bash.exe', bin: 'C:/payload/usr/bin' },
     forbiddenShells(),
+    createJob === undefined ? {} : { createJob },
   )
   try {
     return { value: (await tool.execute(args, exec() as never)) as Record<string, unknown> }
@@ -218,10 +256,11 @@ describe('a background call with a registry', () => {
     // When the model runs one command in the background,
     await runBackground({ jobs: registry, subprocess: subprocess.runtime }, resolveConfig(undefined),
       { command: 'echo bg', workdir: 'C:/work', run_in_background: true })
-    // Then the command reached the process as its stdin batch, with the
-    const stdin = subprocess.spawns[0].spec.stdio.stdin as { data: string }
-    expect(stdin.data).toContain("cd -- 'C:/work'")
-    expect(stdin.data).toContain('echo bg')
+    // Then the command reached the process stdin only after the containment handshake owned bash,
+    await vi.waitFor(() => { expect(subprocess.spawns[0]?.script).toContain("cd -- 'C:/work'") })
+    expect(subprocess.spawns[0].spec.stdio.stdin).toBe('pipe')
+    expect(subprocess.spawns[0]?.script).toContain('echo bg')
+    expect(subprocess.jobs[0]?.assigned).toEqual([12345])
   })
 
   it('user asking for a background command gets its streams registered as pull sources, not buffered twice', async () => {
@@ -347,7 +386,7 @@ describe('background refusal and cancellation', () => {
     expect(outcome?.detail).toBe('exit code: 3')
   })
 
-  it('user asking for a background command on a process that cannot start gets a failed job, not a hang', () => {
+  it('user asking for a background command on a process that cannot start gets a failed job, not a hang', async () => {
     // Given a subprocess seam that refuses to spawn,
     const subprocess = fakeSubprocess({ failWith: 'spawn refused by the provider' })
     const { registry, registrations } = fakeRegistry()
@@ -363,10 +402,13 @@ describe('background refusal and cancellation', () => {
       label: 'echo bg',
       stdoutBytes: 1024,
       stderrBytes: 1024,
+      createJob: subprocess.createJob,
     })
     // Then the id is still issued — the registry owns the record — and its
     expect(id).toBe('win-bash-1')
-    return expect(registrations[0].hooks?.done).resolves.toMatchObject({ status: 'failed' })
+    const outcome = await registrations[0].hooks?.done
+    expect(outcome).toMatchObject({ status: 'failed' })
+    expect(subprocess.jobs[0]?.closed).toBe(true)
   })
 
   it('user asking for a background command on a process that cannot start gets its temp directory reclaimed anyway', async () => {
@@ -386,6 +428,7 @@ describe('background refusal and cancellation', () => {
       label: 'echo bg',
       stdoutBytes: 1024,
       stderrBytes: 1024,
+      createJob: subprocess.createJob,
     })
     // When the failed job settles,
     const outcome = await registrations[0].hooks?.done

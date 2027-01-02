@@ -1,0 +1,4 @@
+# Bilingual-pair consistency record: the git blob hash of each side as of the
+# last confirmed-consistent state. Both languages carry equal authority.
+2027-01-02-win-bash-nested-job-containment.md: 26d27d1c0e6f1de075849cfa15f68640305265a6
+2027-01-02-win-bash-nested-job-containment.zh.md: 3541768c6a0290ce2d7ab65b111382d4cbddc6f9

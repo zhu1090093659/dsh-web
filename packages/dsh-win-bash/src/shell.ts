@@ -9,7 +9,9 @@ import { rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { SubprocessHandle, SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
+import { HANDSHAKE_COMMAND, HANDSHAKE_POLL_MS, HANDSHAKE_TIMEOUT_MS, parseHandshakeOutput } from './handshake.ts'
 import { buildFrame, markerFor, parseFrame, type FrameMarker, type FrameOutcome } from './protocol.ts'
+import { createStrictJob, type ManagedJob, type ManagedJobFactory } from './win32-job.ts'
 
 export const DEFAULT_MAX_STDOUT_BYTES = 128 * 1024
 
@@ -24,8 +26,6 @@ export const FRAME_WATCH_BYTES = 4 * 1024 * 1024
 export const SHELL_STDERR_CAPTURE_BYTES = 256 * 1024
 
 const POLL_INTERVAL_MS = 15
-
-const HANDSHAKE_TIMEOUT_MS = 15_000
 
 export const TIMEOUT_EXIT_CODE = 124
 
@@ -182,10 +182,13 @@ export class ShellUnavailableError extends Error {
 
 export interface ShellRegistryOptions {
   readonly idleTimeoutMs?: number
+  /** Builds the per-shell nested Job that blocks MSYS breakaway; injectable for tests. */
+  readonly createJob?: ManagedJobFactory
 }
 
 interface LiveShell {
   readonly handle: SubprocessHandle
+  readonly job: ManagedJob
   /** Recorded because only teardown knows when the directory became garbage. */
   readonly temp: string
   exited: boolean
@@ -302,6 +305,7 @@ export class ShellRegistry {
   private readonly queues = new WeakMap<object, Promise<void>>()
   private readonly running = new WeakMap<object, number>()
   private readonly idleTimeoutMs: number
+  private readonly createJob: ManagedJobFactory
 
   constructor(
     private readonly subprocess: SubprocessRuntime,
@@ -309,6 +313,7 @@ export class ShellRegistry {
     options: ShellRegistryOptions = {},
   ) {
     this.idleTimeoutMs = options.idleTimeoutMs ?? 0
+    this.createJob = options.createJob ?? createStrictJob
   }
 
   get size(): number {
@@ -464,23 +469,39 @@ export class ShellRegistry {
     if (existing !== undefined && !existing.exited) return existing
     if (existing !== undefined) this.shells.delete(owner)
     const temp = shellTempDir()
-    const handle = this.subprocess.spawn({
-      argv: shellArgv(runtime),
-      cwd,
-      stdio: {
-        stdin: 'pipe',
-        stdout: { maxBytes: FRAME_WATCH_BYTES, spill: { maxBytes: DEFAULT_SPILL_BYTES } },
-        stderr: { maxBytes: SHELL_STDERR_CAPTURE_BYTES, spill: { maxBytes: DEFAULT_SPILL_BYTES } },
-      },
-      graceMs: GRACE_MS,
-      env: shellEnvironment(runtime, temp),
-    })
-    const shell: LiveShell = { handle, temp, exited: false, cursor: { stdout: 0, stderr: 0 }, exitCode: null }
+    let job: ManagedJob
+    try {
+      job = this.createJob()
+    } catch (error) {
+      throw containmentFailure(error)
+    }
+    let handle: SubprocessHandle
+    try {
+      handle = this.subprocess.spawn({
+        argv: shellArgv(runtime),
+        cwd,
+        stdio: {
+          stdin: 'pipe',
+          stdout: { maxBytes: FRAME_WATCH_BYTES, spill: { maxBytes: DEFAULT_SPILL_BYTES } },
+          stderr: { maxBytes: SHELL_STDERR_CAPTURE_BYTES, spill: { maxBytes: DEFAULT_SPILL_BYTES } },
+        },
+        graceMs: GRACE_MS,
+        env: shellEnvironment(runtime, temp),
+      })
+    } catch (error) {
+      closeJob(job)
+      throw error
+    }
+    const shell: LiveShell = { handle, job, temp, exited: false, cursor: { stdout: 0, stderr: 0 }, exitCode: null }
     const markExited = (outcome: { exitCode: number | null }): void => {
       shell.exitCode = outcome.exitCode
       shell.exited = true
+      closeJob(shell.job)
     }
-    void handle.done.then(markExited, () => { shell.exited = true })
+    void handle.done.then(markExited, () => {
+      shell.exited = true
+      closeJob(shell.job)
+    })
     this.shells.set(owner, shell)
     try {
       await this.handshake(shell, signal)
@@ -496,7 +517,7 @@ export class ShellRegistry {
   private async handshake(shell: LiveShell, signal?: AbortSignal): Promise<void> {
     const marker = markerFor(randomUUID())
     const stdout = new StreamTail('stdout', shell.cursor.stdout)
-    shell.handle.stdin?.write(buildFrame('printf %s "$BASH_VERSION"', marker))
+    shell.handle.stdin?.write(buildFrame(HANDSHAKE_COMMAND, marker))
     const deadline = this.now() + HANDSHAKE_TIMEOUT_MS
     for (;;) {
       if (shell.exited) {
@@ -511,11 +532,19 @@ export class ShellRegistry {
       const drained = stdout.drain(shell.handle, 256 * 1024)
       const outcome = drained.appended ? parseFrame(stdout.text(), marker, true) : undefined
       if (outcome !== undefined) {
-        if (outcome.exitCode !== 0 || !/^\d+(\.\d+)?/.test(outcome.stdout)) {
+        const facts = parseHandshakeOutput(outcome.stdout)
+        if (outcome.exitCode !== 0 || facts === undefined) {
           throw new ShellUnavailableError(
             'handshake-failed',
-            'The vendored bash did not report a version (exit ' + outcome.exitCode.toString() + ').' + NATIVE_FALLBACK_HINT,
+            'The vendored bash did not report a version and Windows PID (exit ' + outcome.exitCode.toString() + ').'
+            + NATIVE_FALLBACK_HINT,
           )
+        }
+        try {
+          // The handshake forks nothing; assign before the first model command can start a native child.
+          shell.job.assign(facts.winpid)
+        } catch (error) {
+          throw containmentFailure(error)
         }
         // Consume the handshake frame so the first command resumes after it.
         shell.cursor.stdout = stdout.consumed()
@@ -527,7 +556,7 @@ export class ShellRegistry {
           'The vendored bash did not answer its startup handshake in time.' + NATIVE_FALLBACK_HINT,
         )
       }
-      await new Promise<void>(resolve => { setTimeout(resolve, POLL_INTERVAL_MS) })
+      await new Promise<void>(resolve => { setTimeout(resolve, HANDSHAKE_POLL_MS) })
     }
   }
 
@@ -671,11 +700,32 @@ function recoverPartial(text: string, marker: FrameMarker): string {
   return begin < 0 ? text : text.slice(begin + marker.begin.length).replace(/^\n/, '')
 }
 
+/** A shell without the nested Job cannot promise descendant cleanup, so startup fails toward pwsh. */
+function containmentFailure(error: unknown): ShellUnavailableError {
+  const detail = error instanceof Error ? error.message : String(error)
+  return new ShellUnavailableError(
+    'job-containment-failed',
+    'win_bash could not place bash in a child Job Object, so descendants could outlive the shell (' + detail + ').'
+    + NATIVE_FALLBACK_HINT,
+  )
+}
+
+function closeJob(job: ManagedJob): void {
+  try {
+    job.close()
+  } catch {
+  }
+}
+
 /** Delete the temp directory only after the managed range is gone. */
 async function terminate(shell: LiveShell, reason: string): Promise<void> {
   void reason
   try {
     shell.handle.terminate()
+  } catch {
+  }
+  closeJob(shell.job)
+  try {
     await shell.handle.waitForExit()
   } catch {
   }

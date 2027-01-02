@@ -10,6 +10,7 @@ import { ShellRegistry } from '../src/shell.ts'
 import { buildWinBashTool } from '../src/tool.ts'
 
 const RUNTIME = { bash: 'C:/payload/bash.exe', bin: 'C:/payload/usr/bin' }
+const INERT_JOB = () => ({ assign: () => undefined, close: () => undefined })
 
 function recordingSubprocess() {
   const argv: string[][] = []
@@ -112,7 +113,7 @@ describe('the sandbox mode declaration', () => {
   it('operator on a read-only session is refused before any shell is spawned', async () => {
     // Given a session the user restricted to read-only,
     const subprocess = recordingSubprocess()
-    const shells = new ShellRegistry(subprocess.runtime)
+    const shells = new ShellRegistry(subprocess.runtime, undefined, { createJob: INERT_JOB })
     const tool = buildWinBashTool(
       context({ mode: 'read-only', subprocess: subprocess.runtime }),
       resolveConfig(undefined),
@@ -131,7 +132,7 @@ describe('the sandbox mode declaration', () => {
   it('operator on a workspace-write session is refused by the same rule', async () => {
     // Given a session in the other restricted mode,
     const subprocess = recordingSubprocess()
-    const shells = new ShellRegistry(subprocess.runtime)
+    const shells = new ShellRegistry(subprocess.runtime, undefined, { createJob: INERT_JOB })
     const tool = buildWinBashTool(
       context({ mode: 'workspace-write', subprocess: subprocess.runtime }),
       resolveConfig(undefined),
@@ -150,7 +151,7 @@ describe('the sandbox mode declaration', () => {
   it('operator on a danger-full-access session gets the payload shell spawned unwrapped', async () => {
     // Given the one mode this tool supports,
     const subprocess = recordingSubprocess()
-    const shells = new ShellRegistry(subprocess.runtime)
+    const shells = new ShellRegistry(subprocess.runtime, undefined, { createJob: INERT_JOB })
     const tool = buildWinBashTool(
       context({ mode: 'danger-full-access', subprocess: subprocess.runtime }),
       resolveConfig(undefined),
@@ -166,7 +167,7 @@ describe('the sandbox mode declaration', () => {
   it('operator restricting one session cannot have it run on the deployment default', async () => {
     // Given a deployment whose default is full access but whose CALLING session
     const subprocess = recordingSubprocess()
-    const shells = new ShellRegistry(subprocess.runtime)
+    const shells = new ShellRegistry(subprocess.runtime, undefined, { createJob: INERT_JOB })
     const contextUnderTest = context({
       mode: 'danger-full-access',
       sessionOverride: 'read-only',
@@ -187,7 +188,7 @@ describe('the sandbox mode declaration', () => {
     // Given a subprocess whose process never answers the startup handshake,
     const subprocess = recordingSubprocess()
     let ticks = 0
-    const shells = new ShellRegistry(subprocess.runtime, () => (ticks += 20_000))
+    const shells = new ShellRegistry(subprocess.runtime, () => (ticks += 20_000), { createJob: INERT_JOB })
     const tool = buildWinBashTool(
       context({ mode: 'danger-full-access', subprocess: subprocess.runtime }),
       resolveConfig(undefined),

@@ -36,6 +36,10 @@ shell 必须持久，因为 shell 是有状态的：一条命令 `cd` 过、expo
   shell 结束时删除它——正常 `exit`、超时、中止或空闲到期、会话销毁、插件卸载，以及后台任务
   结算时都在内。宿主被强杀、来不及删除的目录，会在下次启动时按目录名里的 pid 回收，
   因此 temp 根不会每个 shell 攒一个目录。
+- 给每个前台与后台 bash 进程各建一个不开放 breakaway 权限的嵌套 Windows Job，
+  使 `rg.exe`、`python.exe`、`git.exe`、`powershell.exe` 等原生后代无法离开托管范围。
+  超时、中止、空闲回收、会话销毁、插件卸载与后台取消都会终止整棵进程树；无法创建 Job
+  的 shell 会拒绝启动并指明 `pwsh` 退路。
 - 为每个 shell 显式提供 `HOME`：保留宿主已有值，缺失时使用 Node 返回的 Unicode 用户目录，避免非 ASCII Windows 用户目录经过 MSYS 的 ANSI 推导而损坏。
 - 工具注册之前先按 SHA256 清单校验随包载荷，并把校验过的副本发布到 DSH home
   下；摘要不匹配即拒绝挂载，且每个 shell 都从该副本启动，而不是从包目录启动。

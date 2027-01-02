@@ -6,5 +6,6 @@ export default clientBundle('@linxin666/dsh-win-bash', ['src/index.ts'], {
     '@deepseek-ai/dsh-sandbox',
     '@deepseek-ai/dsh-subprocess',
     '@deepseek-ai/dsh-tools',
+    'koffi',
   ],
 })

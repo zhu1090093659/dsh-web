@@ -48,6 +48,12 @@ session is what makes that true.
   job settles. Directories a killed host never got to delete are reclaimed on the
   next start, by the pid in their name, so the temp root does not grow one
   directory per shell.
+- Puts every foreground and background bash process in its own nested Windows
+  Job without breakaway permission, so native descendants such as `rg.exe`,
+  `python.exe`, `git.exe` and `powershell.exe` cannot leave the managed range.
+  Timeout, abort, idle reclamation, session disposal, plugin unload and
+  background cancellation terminate the whole tree; a shell whose Job cannot be
+  created refuses to start and names the `pwsh` fallback.
 - Supplies every shell with an explicit `HOME`: an existing host value is preserved, otherwise Node's Unicode user-home path is used so a non-ASCII Windows profile does not pass through MSYS's ANSI inference.
 - Verifies the vendored payload against its SHA256 manifest and publishes a
   verified copy under the DSH home before the tool is registered at all; a

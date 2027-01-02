@@ -12,6 +12,7 @@ import { BACKGROUND_STDERR_BYTES, BACKGROUND_STDOUT_BYTES, startBackgroundJob } 
 import type { WinBashConfig } from './config.ts'
 import { createRemoteWinBashRunner } from './environment.ts'
 import { removeShellTempDir, shellArgv, shellEnvironment, shellTempDir, type ShellRegistry } from './shell.ts'
+import type { ManagedJobFactory } from './win32-job.ts'
 
 export const WIN_BASH_TOOL = 'win_bash'
 
@@ -169,11 +170,17 @@ function resolvePolicy(ctx: Context, agent: unknown): SandboxExecutionPolicy | u
   return policy
 }
 
+export interface WinBashToolOptions {
+  /** Builds the background shell's nested Job; injectable for tests. */
+  readonly createJob?: ManagedJobFactory
+}
+
 export function buildWinBashTool(
   ctx: Context,
   config: WinBashConfig,
   runtime: { bash: string, bin: string },
   shells: ShellRegistry,
+  options: WinBashToolOptions = {},
 ): ToolDefinition {
   // Build the tool without run_in_background when no registry can honor it.
   const jobs = config.enableRunInBackground ? readJobRegistry(ctx) : undefined
@@ -337,6 +344,7 @@ export function buildWinBashTool(
             label: args.command,
             stdoutBytes: BACKGROUND_STDOUT_BYTES,
             stderrBytes: BACKGROUND_STDERR_BYTES,
+            ...(options.createJob === undefined ? {} : { createJob: options.createJob }),
           })
         } catch (error) {
           await removeShellTempDir(temp)

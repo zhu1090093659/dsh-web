@@ -73,6 +73,14 @@ packages/AGENTS.md 的全局/包级规则。
   provider 的托管进程范围内，销毁该范围会杀掉其中所有存活进程，所以壳内 `&` 起的任务会随壳
   而死。后台一律走独立 pinned 进程 + `ctx.jobs` 注册，输出经 registry 的 pull 源（
   `handle.collected.*.readFrom`），不得自行无界缓冲。
+- **每个 shell 都必须在严格嵌套 Job 内**（`src/win32-job.ts`、`src/handshake.ts`）：DSH
+  外层 Job 带 `JOB_OBJECT_LIMIT_BREAKAWAY_OK`，MSYS2 会给派生的原生子进程加
+  `CREATE_BREAKAWAY_FROM_JOB`，所以前台与后台 bash 都必须根据握手返回的
+  `/proc/$$/winpid` 放进只设 `KILL_ON_JOB_CLOSE`、不含 `BREAKAWAY_OK` 的内层 Job，且在分配
+  完成前不得向 stdin 写用户命令。Job 句柄由插件持有，并在直接进程退出、销毁、启动失败、取消与
+  结算时关闭；创建或分配失败必须以 `job-containment-failed` 拒绝该 shell 并指向 `pwsh`，
+  不得降级成无约束运行。后台握手帧不得进入 job 输出；新增任何 spawn 路径都要走同一套约束。
+  `koffi` 是该 Win32 调用的运行时依赖，不许改成可选导入或去掉固定版本。
 - **`ctx.jobs` 只做结构化镜像**：本包不依赖 `@deepseek-ai/dsh-jobs`，
   只用 `src/background.ts` 头部抄录的公开签名。组合没有该服务时**诚实拒绝**
   （`BACKGROUND_UNAVAILABLE`），绝不静默退化到前台执行——那会让调用方等到命令结束，

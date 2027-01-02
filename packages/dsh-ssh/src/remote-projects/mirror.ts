@@ -463,6 +463,37 @@ function mapSurfaceOptions(localSeqByRemote: ReadonlyMap<number, number>, event:
   return { surfaceOp: mappedOp, ...(mappedSources !== undefined ? { sourceEventSeqs: mappedSources } : {}) }
 }
 
+function mapCompactionData(localSeqByRemote: ReadonlyMap<number, number>, event: MirrorEvent): unknown {
+  if ((event.type !== 'compaction/summary' && event.type !== 'compaction/prune') || !isRecord(event.data)) return event.data
+  const data = event.data
+  const mapSeq = (value: unknown, field: string): number => {
+    if (!isEventSeqValue(value) || value >= event.seq) {
+      throw new Error(`remote ${event.type} ${field} is malformed at seq ${event.seq}`)
+    }
+    const localSeq = localSeqByRemote.get(value)
+    if (localSeq === undefined) {
+      throw new Error(`remote ${event.type} ${field} references unmirrored seq ${value} at seq ${event.seq}`)
+    }
+    return localSeq
+  }
+  const mapped: Record<string, unknown> = { ...data }
+  if (data.shadowedRange !== undefined) {
+    if (!isRecord(data.shadowedRange)) throw new Error(`remote ${event.type} shadowedRange is malformed at seq ${event.seq}`)
+    mapped.shadowedRange = {
+      ...data.shadowedRange,
+      start: mapSeq(data.shadowedRange.start, 'shadowedRange.start'),
+      end: mapSeq(data.shadowedRange.end, 'shadowedRange.end'),
+    }
+  }
+  for (const field of ['shadowedSeqs', 'omittedSeqs'] as const) {
+    const seqs = data[field]
+    if (seqs === undefined) continue
+    if (!Array.isArray(seqs)) throw new Error(`remote ${event.type} ${field} is malformed at seq ${event.seq}`)
+    mapped[field] = seqs.map((seq, index) => mapSeq(seq, `${field}[${index}]`))
+  }
+  return mapped
+}
+
 function mapPromptData(data: unknown, pending: { requestId: string; text: string } | undefined): { data: unknown; nextPending: { requestId: string; text: string } | undefined } {
   if (isRecord(data) && pending !== undefined) {
     const source = isRecord(data.source) ? data.source : undefined
@@ -1178,7 +1209,12 @@ export class RemoteSessionMirror {
       }
       const mappedData = event.type === 'user/message'
         ? mapPromptData(event.data, pendingPrompt)
-        : { data: event.type === 'subagent/catalog' ? rewriteCatalogChildId(event.data, childId => this.localIdForRemote(entry.alias, childId)) : event.data, nextPending: pendingPrompt }
+        : {
+            data: event.type === 'subagent/catalog'
+              ? rewriteCatalogChildId(event.data, childId => this.localIdForRemote(entry.alias, childId))
+              : mapCompactionData(localSeqByRemote, event),
+            nextPending: pendingPrompt,
+          }
       pendingPrompt = mappedData.nextPending
       const opts = mapSurfaceOptions(localSeqByRemote, event)
       if (opts !== undefined) tuples.push([event.type, mappedData.data, opts])

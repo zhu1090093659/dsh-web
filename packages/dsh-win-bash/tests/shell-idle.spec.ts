@@ -14,6 +14,15 @@ interface FakeProcess {
 
 function fakeSubprocess() {
   const processes: FakeProcess[] = []
+  const jobs: { assigned: number[], closed: boolean }[] = []
+  const createJob = () => {
+    const record = { assigned: [] as number[], closed: false }
+    jobs.push(record)
+    return {
+      assign(pid: number): void { record.assigned.push(pid) },
+      close(): void { record.closed = true },
+    }
+  }
   let holdCommands = false
   let failNextHandshake = false
   const runtime = {
@@ -32,7 +41,7 @@ function fakeSubprocess() {
           const handshake = script.includes('"$BASH_VERSION"')
           const failed = handshake && failNextHandshake
           if (failed) failNextHandshake = false
-          const body = failed ? 'not-a-version' : handshake ? '5.2.0' : 'command-ok'
+          const body = failed ? 'not-a-version' : handshake ? '5.2.0 12345' : 'command-ok'
           stdout += '\n' + begin + '\n' + body + '\n' + end + (failed ? '1' : '0') + '\n'
         },
       }
@@ -71,6 +80,8 @@ function fakeSubprocess() {
   } as unknown as SubprocessRuntime
   return {
     processes,
+    jobs,
+    createJob,
     runtime,
     holdCommands(): void { holdCommands = true },
     failHandshakeOnNextSpawn(): void { failNextHandshake = true },
@@ -92,9 +103,13 @@ describe('persistent shell idle reclamation', () => {
     // Given a session shell with a one-minute idle budget,
     vi.useFakeTimers()
     const subprocess = fakeSubprocess()
-    const shells = new ShellRegistry(subprocess.runtime, () => Date.now(), { idleTimeoutMs: 60_000 })
+    const shells = new ShellRegistry(subprocess.runtime, () => Date.now(), {
+      idleTimeoutMs: 60_000,
+      createJob: subprocess.createJob,
+    })
     const owner = {}
     await shells.run(owner, RUNTIME, process.cwd(), 'first', BUDGET)
+    expect(subprocess.jobs[0]?.assigned).toEqual([12345])
     expect(vi.getTimerCount()).toBe(1)
 
     // When the deadline arrives, but not one millisecond before,
@@ -105,6 +120,7 @@ describe('persistent shell idle reclamation', () => {
     // Then the managed range is gone and the next call starts one fresh process with a visible notice.
     expect(shells.size).toBe(0)
     expect(subprocess.processes[0]?.terminated).toBe(true)
+    expect(subprocess.jobs[0]?.closed).toBe(true)
     const next = await shells.run(owner, RUNTIME, process.cwd(), 'second', BUDGET)
     expect(subprocess.processes).toHaveLength(2)
     expect(next.stderr).toContain('60000 ms of inactivity')
@@ -118,7 +134,10 @@ describe('persistent shell idle reclamation', () => {
     // Given a shell halfway through its idle interval,
     vi.useFakeTimers()
     const subprocess = fakeSubprocess()
-    const shells = new ShellRegistry(subprocess.runtime, () => Date.now(), { idleTimeoutMs: 60_000 })
+    const shells = new ShellRegistry(subprocess.runtime, () => Date.now(), {
+      idleTimeoutMs: 60_000,
+      createJob: subprocess.createJob,
+    })
     const owner = {}
     await shells.run(owner, RUNTIME, process.cwd(), 'first', BUDGET)
     await vi.advanceTimersByTimeAsync(30_000)
@@ -139,7 +158,10 @@ describe('persistent shell idle reclamation', () => {
     // Given an existing shell whose next command remains in flight,
     vi.useFakeTimers()
     const subprocess = fakeSubprocess()
-    const shells = new ShellRegistry(subprocess.runtime, () => Date.now(), { idleTimeoutMs: 1000 })
+    const shells = new ShellRegistry(subprocess.runtime, () => Date.now(), {
+      idleTimeoutMs: 1000,
+      createJob: subprocess.createJob,
+    })
     const owner = {}
     await shells.run(owner, RUNTIME, process.cwd(), 'first', BUDGET)
     subprocess.holdCommands()
@@ -162,7 +184,10 @@ describe('persistent shell idle reclamation', () => {
     // Given a registry whose idle timeout is disabled,
     vi.useFakeTimers()
     const subprocess = fakeSubprocess()
-    const shells = new ShellRegistry(subprocess.runtime, () => Date.now(), { idleTimeoutMs: 0 })
+    const shells = new ShellRegistry(subprocess.runtime, () => Date.now(), {
+      idleTimeoutMs: 0,
+      createJob: subprocess.createJob,
+    })
     const owner = {}
     await shells.run(owner, RUNTIME, process.cwd(), 'first', BUDGET)
 
@@ -181,7 +206,10 @@ describe('persistent shell idle reclamation', () => {
     // Given a shell already reclaimed after idling,
     vi.useFakeTimers()
     const subprocess = fakeSubprocess()
-    const shells = new ShellRegistry(subprocess.runtime, () => Date.now(), { idleTimeoutMs: 1000 })
+    const shells = new ShellRegistry(subprocess.runtime, () => Date.now(), {
+      idleTimeoutMs: 1000,
+      createJob: subprocess.createJob,
+    })
     const owner = {}
     await shells.run(owner, RUNTIME, process.cwd(), 'first', BUDGET)
     await vi.advanceTimersByTimeAsync(1000)

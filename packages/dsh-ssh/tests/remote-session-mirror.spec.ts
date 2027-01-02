@@ -25,6 +25,10 @@ function rawEvent(type: string, seq: number, data: unknown, extra: Partial<RawEv
   return { type, seq, time: 1_700_000_000_000 + seq, data, ...extra }
 }
 
+function userData(id: string, text: string): Record<string, unknown> {
+  return { id, role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } }
+}
+
 function makeLog(header: Record<string, unknown>, events: RawEvent[]): RawLog {
   return { header: { type: 'session', version: 4, ...header }, events, fileVersion: 'v1' }
 }
@@ -572,6 +576,116 @@ describe('remote session native mirror', () => {
       expect(mirror.errorFor(opened.sessionId)).toMatch(/event gap/)
       const persisted = JSON.parse(readFileSync(registryPath, 'utf8')) as { sessions: Record<string, unknown> }
       expect(Object.keys(persisted.sessions)).toContain(childLocalId)
+    } finally {
+      mirror.dispose()
+    }
+  })
+
+  it('operator opening a compacted remote session after skipped ignorable records maps compaction seq references locally', async () => {
+    // Given a remote log where ignorable plugin records shift seqs before a compaction and a prune
+    const manager = new FakeManager()
+    const host = new FakeHost()
+    const registryPath = join(tempDir(), 'mirrors.json')
+    manager.setLog('server', 'session-compacted', makeLog({ id: 'session-compacted', createdAt: 1, cwd: '/srv/app', isSeeded: false, delegationDepth: 0 }, [
+      rawEvent('turn/start', 0, { turn: 1 }),
+      rawEvent('user/message', 1, userData('m-1', 'first'), { surfaceOp: 'append' }),
+      rawEvent('plugin:timeline/ignored', 2, { skipped: true }, { ignorable: true }),
+      rawEvent('user/message', 3, userData('m-3', 'second'), { surfaceOp: 'append' }),
+      rawEvent('plugin:timeline/ignored', 4, { skipped: true }, { ignorable: true }),
+      rawEvent('compaction/summary', 5, {
+        compactionId: 'compaction-1',
+        summary: [{ type: 'text', text: 'first two turns' }],
+        shadowedRange: { start: 1, end: 3 },
+        shadowedSeqs: [1, 3],
+        omittedSeqs: [3],
+        shadowedTokenCount: 120,
+        provider: 'deepseek',
+        model: 'deepseek-chat',
+      }),
+      rawEvent('user/message', 6, userData('checkpoint', 'summary'), { surfaceOp: { op: 'replace', startSeq: 1, endSeq: 3 }, sourceEventSeqs: [1, 3] }),
+      rawEvent('tool/result', 7, { turn: 1, step: 1, message: { role: 'tool', content: [{ type: 'text', text: 'tool output' }] } }, { surfaceOp: 'append' }),
+      rawEvent('plugin:timeline/ignored', 8, { skipped: true }, { ignorable: true }),
+      rawEvent('compaction/prune', 9, { shadowedRange: { start: 7, end: 7 }, shadowedSeqs: [7], shadowedTokenCount: 42 }),
+      rawEvent('tool/result', 10, { turn: 1, step: 1, message: { role: 'tool', content: [] } }, { surfaceOp: { op: 'replace', startSeq: 7, endSeq: 7 }, sourceEventSeqs: [7] }),
+    ]))
+    const mirror = makeMirror(manager, host, registryPath)
+    try {
+      // When the operator opens the already-compacted remote session
+      const opened = await mirror.openMirror('server', 'session-compacted')
+      const live = host.live.get(opened.sessionId)!
+      // Then every compaction seq reference matches the local log while the surface replacement still lines up
+      expect(live.log.map(event => event.type)).toEqual([
+        'turn/start', 'user/message', 'user/message', 'compaction/summary', 'user/message', 'tool/result', 'compaction/prune', 'tool/result',
+      ])
+      const summary = live.log.find(event => event.type === 'compaction/summary')!
+      expect(summary.seq).toBe(3)
+      expect(summary.data).toMatchObject({
+        compactionId: 'compaction-1',
+        shadowedRange: { start: 1, end: 2 },
+        shadowedSeqs: [1, 2],
+        omittedSeqs: [2],
+        shadowedTokenCount: 120,
+        provider: 'deepseek',
+        model: 'deepseek-chat',
+      })
+      const checkpoint = live.log.find(event => event.seq === 4)!
+      expect(checkpoint.surfaceOp).toEqual({ op: 'replace', startSeq: 1, endSeq: 2 })
+      expect(checkpoint.sourceEventSeqs).toEqual([1, 2])
+      const prune = live.log.find(event => event.type === 'compaction/prune')!
+      expect(prune.seq).toBe(6)
+      expect(prune.data).toMatchObject({ shadowedRange: { start: 5, end: 5 }, shadowedSeqs: [5], shadowedTokenCount: 42 })
+      const replacement = live.log.find(event => event.seq === 7)!
+      expect(replacement.surfaceOp).toEqual({ op: 'replace', startSeq: 5, endSeq: 5 })
+      expect(replacement.sourceEventSeqs).toEqual([5])
+    } finally {
+      mirror.dispose()
+    }
+  })
+
+  it('operator syncing compaction events after skipped live records keeps compaction ranges mapped to local seqs', async () => {
+    // Given an open mirror with one skipped ignorable record after its seed
+    const manager = new FakeManager()
+    const host = new FakeHost()
+    const registryPath = join(tempDir(), 'mirrors.json')
+    const log = makeLog({ id: 'session-live-compact', createdAt: 1, cwd: '/srv/app', isSeeded: false, delegationDepth: 0 }, [
+      rawEvent('turn/start', 0, { turn: 1 }),
+      rawEvent('user/message', 1, userData('m-1', 'hello'), { surfaceOp: 'append' }),
+      rawEvent('plugin:timeline/ignored', 2, { skipped: true }, { ignorable: true }),
+    ])
+    manager.setLog('server', 'session-live-compact', log)
+    const mirror = makeMirror(manager, host, registryPath)
+    try {
+      const opened = await mirror.openMirror('server', 'session-live-compact')
+      // When the remote log later appends a summary, replacement, skipped record and prune
+      log.events.push(
+        rawEvent('compaction/summary', 3, {
+          compactionId: 'compaction-2',
+          summary: [{ type: 'text', text: 'compacted' }],
+          shadowedRange: { start: 1, end: 1 },
+          shadowedSeqs: [1],
+          omittedSeqs: [1],
+          shadowedTokenCount: 12,
+          provider: 'deepseek',
+          model: 'deepseek-chat',
+        }),
+        rawEvent('user/message', 4, userData('checkpoint', 'compacted'), { surfaceOp: { op: 'replace', startSeq: 1, endSeq: 1 }, sourceEventSeqs: [1] }),
+        rawEvent('plugin:timeline/ignored', 5, { skipped: true }, { ignorable: true }),
+        rawEvent('compaction/prune', 6, { shadowedRange: { start: 4, end: 4 }, shadowedSeqs: [4], shadowedTokenCount: 7 }),
+        rawEvent('tool/result', 7, { turn: 1, step: 1, message: { role: 'tool', content: [] } }, { surfaceOp: { op: 'replace', startSeq: 4, endSeq: 4 }, sourceEventSeqs: [4] }),
+      )
+      manager.bump('server', 'session-live-compact')
+      await mirror.syncNow()
+      const live = host.live.get(opened.sessionId)!
+      // Then the incremental batch remaps compaction ranges through the persisted remote-to-local map
+      const summary = live.log.find(event => event.type === 'compaction/summary')!
+      expect(summary.seq).toBe(2)
+      expect(summary.data).toMatchObject({ shadowedRange: { start: 1, end: 1 }, shadowedSeqs: [1], omittedSeqs: [1] })
+      const prune = live.log.find(event => event.type === 'compaction/prune')!
+      expect(prune.seq).toBe(4)
+      expect(prune.data).toMatchObject({ shadowedRange: { start: 3, end: 3 }, shadowedSeqs: [3] })
+      const replacement = live.log.find(event => event.seq === 5)!
+      expect(replacement.surfaceOp).toEqual({ op: 'replace', startSeq: 3, endSeq: 3 })
+      expect(replacement.sourceEventSeqs).toEqual([3])
     } finally {
       mirror.dispose()
     }

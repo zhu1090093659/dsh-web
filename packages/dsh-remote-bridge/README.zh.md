@@ -46,6 +46,16 @@
 
 在协商了 AEAD 的连接上，上述协议 v1 帧全部封装在外层文本信封里传输。握手依次交换 `{"t":"aead.hi","v":1,"rid":"<base64url>","epk":"<base64url>","n":"<base64url>"}`（发起方到宿主）、`{"t":"aead.accept","v":1,"epk":"<base64url>","n":"<base64url>","cr":"<base64url>"}`（宿主到发起方）与 `{"t":"aead.confirm","ci":"<base64url>"}`（发起方到宿主）；双向确认标签都校验通过后，每个协议 v1 JSON 字符串都密封为 `{"t":"aead","d":"<base64url>"}`，就绪前的拒绝帧为 `{"t":"aead.refused","code":"aead-required"}` 或 `{"t":"aead.refused","code":"handshake-failed"}`。`d` 解码后为 `version(1) || counter(8 字节大端) || ciphertext || GCM tag(16)`：AES-256-GCM 密钥按方向独立（`c2s` 与 `s2c`），每次 nonce 为 12 字节（前 4 字节为零、后 8 字节大端计数器），AAD 绑定协议标签、握手 transcript 哈希、方向字节与计数器。每个接收方向维护 1024 项滑动 `ReplayWindow`：已接受过的计数器（重放）或滑出窗口的旧序号（过时）直接丢弃、不断开连接，且永远到不了 `handleText`；新计数器若 GCM 认证失败（篡改、跨会话或跨方向拼接）或在就绪后注入明文帧，连接以 WebSocket 关闭码 `1008` 关闭。密封帧永不做 deflate 压缩。
 
+### 分片封包与调度（frame.packet.v1 与 relay.schedule.v1）
+
+`frame.packet.v1`（协议 §41.12）是可选协商的帧承载包装，不新增方法或业务信封，也不提升 `hello.r.minor`（仍为 `24`），也不加入基础 `SERVED_CAPABILITIES` 集合。客户端必须在 `hello.cap` 中声明 `frame.packet.v1`，宿主才在 `hello.r.capabilities` 回显并启用；在写出 `hello` 应答之前绝不发送 `pkt`。逻辑 JSON 文本帧可按 `{"t":"pkt","v":1,"e":"raw"|"deflate","id","i","n","d"}` 封包：原文超过 64 KiB 字符时按不超过 64 KiB 字符切片；仅在压缩收益明显时采用裸 DEFLATE（无 zlib 头）加规范 base64url，压缩逐帧独立进行并发生在 AEAD/W1 之前，不压缩密文。每个分片都是独立的普通文本帧，随后各自经过既有 AEAD/W1 与承载层。它与 `frame.deflate.v1`（明文链路可用的整帧二进制 DEFLATE 形态）不同：`pkt` 在加密前仍是 JSON 文本信封。
+
+接收端边界最多同时保留 8 个未完成 `pkt` id，`n` 不超过 256，id 为 8–32 个 base64url 字符，同一 `id` 的 `i` 必须从 0 起连续到达。累计保留的 `d` 字符受 10 MiB 帧预算约束，DEFLATE 解压使用 `maxOutputLength` 限定在 `MAX_FRAME_BYTES`；空 `d`、非规范 base64url、在途 `id` 元数据冲突、乱序下标、非 `{` 开头的载荷以及把 `pkt` 再包一层都会被拒绝。非法、超限或嵌套输入只丢弃当前未完成帧并记录静态脱敏原因——不会让宿主崩溃、不会自行中断存活会话，也绝不当作普通 JSON 分发。重新 `hello`、连接重建或切换 socket 会同时清空入站重组状态与未发队列；单帧确认迟到或部分输入不完整不会结束仍存活的会话。
+
+双向 `pkt` 与车道调度（`relay.schedule.v1`，§46.3）只在独立会话（连接器带来的 standalone 传输或已激活的独立提供方）且双方同时声明 `frame.packet.v1` 和 `relay.schedule.v1` 并且配置允许调度时开启。上行 `pkt` 只接受 `e: "raw"`，并在信封解码前（承载层完成 AEAD 解密后）重组。未协商时——包括只声明 `frame.packet.v1` 的普通官方或局域网连接——拒绝上行 `pkt`，下行走严格有界的 FIFO 分片队列（默认最多 160 片 / 16 MiB 字符，入队前先核预算，超限拒绝准入而不无限堆积），每个事件循环轮次只发 1 片（约 64 KiB）且不跨逻辑帧重排。未协商 `frame.packet.v1` 的连接（或尚未写出 `hello` 应答前）保持原有同步直写路径，完全不走异步分片队列。
+
+`relay.schedule.v1` 发送器同一时刻只让一个多片任务处于分片阶段，按车道游标在 `interactive`、`events`、`history`、`background` 间有界轮转选择下一个非短帧任务，每轮发出有界批次分片。只有其他车道队头中未分片且非 `pkt` 的短帧才能在批次间隙交错，并使用独立的短帧轮转游标（每次访问车道即推进游标），因此持续的交互短帧不会饿死后台短帧。由于交错帧从不产生 `pkt` 分片且同时只有一个大消息在途，对端未完成的 `pkt` id 数始终不超过 1，累计保留的 `pkt` `d` 字符也不会超过这一个逻辑帧的大小——即使大消息接近 10 MiB 也不会被插入分片撑爆预算。车道内严格保持 FIFO（有因果顺序要求的写方法回包与有序事件序列同放 `events` 车道），`ping`/`pong` 控制帧直接写出，已入队工作绝不驱逐，入队前先检查队列预算，重传只使用原密文。仍在调度器或有界分片队列中等待发送的有序写回包同样计入 `unconfirmedWrites()`（只在末片标记扣减，多片回包不会重复扣成负数），因此这些回包真正交给传输层之前切换中继提供方都会被 `write-pending` 拦截。
+
 ## 方法集
 
 | 方法 | 请求 `p` | 响应 `r` |
@@ -146,13 +156,15 @@ fork 的方法同样什么都不解释。`session.fork` 把 `sessionId` 与客�
 
 `frame.deflate.v1` 改的是帧的形态而不是内容，而它必须存在于这一层：101 响应不公告任何 `Sec-WebSocket-Extensions`，这个承载层拒绝所有 RSV 位，而 WebSocket API 无法提供 `permessage-deflate` 的客户端根本无从协商，因此线上走什么压缩只能在这里决定。声明了该能力的客户端可能会收到 WebSocket 二进制帧，其载荷是本该写成文本的那段 JSON 的裸 DEFLATE（RFC 1951，不带 zlib 头、不带 adler32 尾）：对载荷做 `inflateRaw` 得到的就是那一帧本身，逐字节一致。只有 UTF-8 文本达到 1024 字节的帧才会被考虑；压缩后没有变小的帧仍按文本发送——比原文更大的二进制帧什么也省不下来；方向是单向的，客户端一律继续发文本帧。10 MiB 上限不变，且仍按文本计量，所以本文档里的每一份预算都还是未压缩 JSON 的预算。未声明该能力的客户端拿到的，与协议 v1 一直以来写出的文本帧逐字节一致，握手在两种情况下也完全一样。
 
+`frame.packet.v1` 是加密传输上的对应能力：只有声明的客户端在宿主 hello 应答之后才会收到 `pkt` 帧。超过 64 KiB 字符，或逐帧裸 DEFLATE 后转 base64url 能明显变小的 JSON 帧，会写成一组有序、分别封装的包，携带编码、消息 id、序号和总数。接收方在 AEAD 解密后重组，限制保留与解压后的字节数，并拒绝畸形、嵌套或超限的包。发送方每轮事件循环只写一个包，使 W1 回执和探测能插入；方法、事件、加密记录形状、单写者以及 10 MiB 未压缩上限都不变。此方向仅为宿主到客户端。
+
 `subagent.thread.v1` 让一种 delta 存在：宿主持久事件 `subagent/catalog` 登记一个被委派的子会话，桥据此发 `subagent`，载荷 `{childId, label?, mode?, callId?}`。`callId` 是派生出该子会话的那次 `tool/call`，判定按两级、先问 spawn 自己的结果：某条 `tool/result` 点名了这个 child——`subagent` 工具返回的激活句柄 `{"kind":"activation","subagentId":…}`（单独返回，或嵌在 `run_code` 的答案里），或它打印的 `started subagent …` 通知——就由那次调用决定，哪怕这一步发过多条调用、或一次调用起了一整队子会话。没有任何结果点名该 child 时，退回原有判据：同一个 turn+step 里恰好一条 `tool/call` 时才给；那一步发过两条以上、或该 call 已经关联过另一个 child 时一律省略，因为猜出来的 id 会把线程挂到错的卡片上。spawn 的 catalog 事件可能先于它自己的结果被投影，因此实时 delta 只能用这条流到目前为止带过的内容作答，而基线用整个会话作答——两边是同一条规则、同一个 `SpawnCallIndex`。`subagent/catalog` 因此也成了裁剪基线保留的 entry 类型之一，并在 `data.callId` 里带上派生它的那次调用：在子会话已经被派生之后才打开会话的手机，直接读到标签、模式与造出它们的调用，而不是从 agent 消息反推线程。`user-message` 的 `actor` 不受任何能力约束：delta 与快照里的 `user/message` entry 都带 `{kind, sourceKind, sessionId?, label?}`，机械地取自宿主自己的 `source` 记录——`user` 与 `user-approval` 是 `human`，`agent-message` 与 `subagent-settled` 是 `agent`，其余来源种类一律 `system` 并保留原文——所以一条消息不会因为来源种类没被本协议分类过就被丢弃，而 source kind 不可读的事件干脆不带 `actor`。跟随一个会话需要授权，而不是默认成立：本连接已经打开过的会话、以及名册里作为普通会话列出的会话可以直接跟随；被委派的子会话只有它挂靠的父会话属于这两者之一时才可跟随。父会话无法由任何名册解析出来的子会话回 `session-not-followable`，且不为它打开任何流，因此放宽子会话这道闸门不会变成读取调用方从未被授权会话的通道。普通会话用它自己的 id 寻址；被委派的子会话——名册行带 `origin:"subagent"` 的那些——只能通过它的持久父会话寻址，而把一个子会话当作普通会话来问，宿主会回 `session/agent-busy`。父 id 来自名册——唯一携带谱系的端点——而桥在第一次尝试之前就读它，因此名册指明了父的子会话直接用 `{kind:"subagent", parentSessionId, childSessionId, mode:"unknown"}` 寻址，并拿到自己的真实历史。那次读取没解析出父时，改由宿主自己的拒绝当信号：只对这一个会话用委派地址重试一次。先列会话再打开会话的客户端不会多付一次读取，而每个连接最多读一次名册。普通会话永远不为此付费：它们用自己的 id 第一次尝试就打开。没有内容可看的会话也不等于失败：日志里只有宿主自己记账记录的会话，回的是真实投影加一个空回合；只有拿不到开帧、或宿主自己抛错，才会被拒绝。
 
 `session.list.omit-archived.v1` 是这里唯一不协商任何东西的能力。桥从不传输已归档的会话——宿主归档集在每次列出时读一次，其中每个 id 都在该行构造之前被跳过——无论客户端是否声明该能力，因此那之后写下的客户端拿到的就是它本来要自己过滤掉的较短名册。在它之后：没有任何 `session.list` 行是归档集点名的会话；存活行在不变的 schema 下仍携带 `archived: false`；读不到归档集的那次列出则一行都不丢。已归档父会话的活跃子会话仍是自己的一行，并仍然点出那个父 id：父 id 由子会话自己的行走带，因此父被归档从不会让子会话失去谱系。名册同时也是 delta 机器做差分的那一集，所以两次列出之间被归档的会话以移除的形式到达，被恢复的则以变更的形式到达，两者都不需要任何特例。
 
 `session.history` 以分页方式往回读一个会话的历史，而且它是纯读：既不打开、也不丢弃或改指任何订阅，同一个游标永远给出同一页。它的数据来自 `session.snapshot` 所用的那份开帧基线，因此两者永远不会在某个回合或某条 entry 上给出不同答案——`history` 只是对这份投影做切片。分页按 **entry** 切，不按回合切：一页从调用方游标之下取最新的 entry，直到编码后的页达到 `maxBytes`（默认 524288，即 512 KiB）；因此一个回合的 entry 可以跨页，而该回合仍保留自己的 `seq`、`endSeq`、`reason` 与 `time`；单条 entry 若比整页预算还大，就独占一页，而不是被拒绝。`before` 是持久水位而非下标：这一页取 `seq` 严格小于它的 entry，所以游标跨连接仍然有意义，投影在它之下改变形状也不会让分页跳号或重复。省略 `before` 即取最新一页；`hasMore` 说明下面是否还有更旧的 entry，而下一页的游标 `nextBefore` 恰好在 `hasMore` 为真时出现。裁剪能力在这里的生效方式与快照完全一致。
 
-`session.list` 除名册自身字段外还带上手机用来分组与命名的元数据：`cwd`、`parentSessionId`、`origin` 只在宿主确实上报时才出现，`blank` 始终存在，`archived` 只在本次进程能读到宿主归档集时出现——读不到就省略该键，而不是回 `false`。已归档的会话根本不是一行：归档集每次列出只读一次，其中的 id 在构造该行之前就被跳过，因此真正穿过去的标记永远是 `false`，而手机本来要藏起来的那些行一个字节都不再花。`title` 就是该行自己带来的名字：宿主自己的 `projections.values.title`，冷会话与活跃会话都由它同步从投影缓存里折出；取不到才退回本连接已经通过 `session.titles` 解析过的值，再取不到才是 `""`。因此列名册仍然只是一次调用，不会给每一行挂上一次标题读取；而 `session.titles` 依旧是活跃会话的即时来源——改名之后最先刷新的就是它——手机要给冷会话命名，两个方法都不必调用。`session.titles` 用宿主自己的标题服务回答一批 1 到 100 个 id——读的是本进程的活跃会话，绝不为每个会话各开一条 follow 流——且每个被请求的 id 都是键：本宿主没有活跃持有的 id、或标题尚未落地的 id，一律回 `""`。一个已解析的标题会在 10 秒内被直接复用，之后才再问服务，因此重命名最多要等这么久才可见。与其它会话方法一样，没有设备令牌时两者都回 `unpaired`。
+`session.list` 除名册自身字段外还带上手机用来分组与命名的元数据：`cwd`、`parentSessionId`、`origin` 只在宿主确实上报时才出现，`blank` 始终存在，`archived` 只在本次进程能读到宿主归档集时出现——读不到就省略该键，而不是回 `false`。已归档的会话根本不是一行：归档集每次列出只读一次，其中的 id 在构造该行之前就被跳过，因此真正穿过去的标记永远是 `false`，而手机本来要藏起来的那些行一个字节都不再花。`title` 就是该行自己带来的名字：宿主自己的 `projections.values.title`，冷会话与活跃会话都由它同步从投影缓存里折出；取不到才退回本连接已经通过 `session.titles` 解析过的值。只有带父链接的 `origin: "subagent"` 行再尝试子会话描述标签或对应父目录中该子项的标签、名字。仍无可用名称才填 `""`。因此列名册仍然只是一次调用，不会给每一行挂上一次标题读取；而 `session.titles` 依旧是活跃会话的即时来源——改名之后最先刷新的就是它——手机要给冷会话命名，两个方法都不必调用。`session.titles` 用宿主自己的标题服务回答一批 1 到 100 个 id——读的是本进程的活跃会话，绝不为每个会话各开一条 follow 流——且每个被请求的 id 都是键：本宿主没有活跃持有的 id、或标题尚未落地的 id，一律回 `""`。一个已解析的标题会在 10 秒内被直接复用，之后才再问服务，因此重命名最多要等这么久才可见。与其它会话方法一样，没有设备令牌时两者都回 `unpaired`。
 
 紧凑名册是同一份名册的另一种形态，需要两半同时出现：`session.list.compact.v1` 能力，以及请求里至少一个紧凑参数。`cwd` 是布尔值，决定绝对目录是否过线；`maxRows` 把名册切成每页这么多行；`after` 是上一页最后一行的 id，因此是续页而不是重取。行按最近优先排序、id 作平手判据，这正是 `after` 成为游标而不是位置的原因；`nextAfter` 只在后面还有行时出现，而指不到任何行的游标回第一页——就像本窗口从未签发过的 delta 令牌回 reset。`updatedAt` 只在本连接尚未把该 id 的这个值发给该客户端时出现，因此重复列出时一个都不带；`compact:true` 表明这些行就在这个 schema 下，于是缺失的 `updatedAt` 永远不会被误读成宿主从来没有的值。不带任何紧凑参数的请求，以及未声明该能力的客户端发出的每一次请求，都按上面的 schema 得到整份名册，逐字节相同。紧凑页与 `since` 令牌是两个不同问题各自的答案，同时出现的请求以 `invalid-args` 拒绝。
 
@@ -315,6 +327,26 @@ curl -s http://127.0.0.1:3080/remote-bridge/pair/token
 
 公网 origin 的 TLS 在公网中间人处终结，因此放在 URL query（`?token=`）里的凭据会被终结 TLS 的中继、Cloudflare 边缘或反代访问日志看到。公网 `pairingUrl` 因此把 bootstrap token 放在 URL fragment（`#token=...`）里，fragment 不会进入 HTTP upgrade 请求行，而公网 WS upgrade 对任何 `token` 查询键一律回 HTTP `403`。公网入口的设备重连使用 `rid = aeadRoutingId(tokenHash(deviceToken))`、secret 为 `tokenHash(deviceToken)`，upgrade 请求既不需要 `?token=` 也不需要 `Authorization`，原始令牌与 token 哈希都不穿过 TLS 终结点；AEAD 握手与内层协议帧只暴露单向路由标识 `rid`，协议载荷全部在密文里。而 `GET /remote-bridge/pair/token` 会像其他路径一样被转发，但它的 loopback 门禁会拒掉这条转发请求，因此配对只能从本机发起。
 
+### 个人自建中继提供方（standalone-v1）
+
+除了上述默认使用的官方中继，配对面板还可由用户显式选择个人自建中继（`standalone-v1`，Whale 协议 §46）。个人自建是独立的提供方，不是官方的第二租约：它从不读写 `relayControlUrl`、`relayPublicSuffix`、`relaySecondaryControlUrl` 或 `relaySecondaryPublicSuffix`，从不按 `id + publicSuffix` 推算入口，从不提交商业 `grant`，也从不启动官方双租约。它使用服务端确认的完整 `publicOrigin`（规范的 `wss://host[:port]`）、`instanceId`、`routeId`（22 个 base64url 字符）、本宿主自己的租约 `id`（`[a-z0-9]{16}`）与 32 字节随机 `secret`，并独立存放于官方注册表之外。个人自建激活时，宿主会结束官方转发——释放并销毁官方租约连接器、释放备用半区、停止 `cloudflared` 隧道进程、撤下公告中的 `relay`，并让 `applyPlan` 跳过隧道、官方认领与 ingress 同步。显式解绑则按当前设置与端口恢复原官方方案，不会让转发永久停在关闭状态。
+
+绑定在 `src/host/standalone-relay.ts` 中严格按以下顺序进行：草稿校验（地址框与邀请中的 `publicOrigin` 必须一致；邀请是单行 JSON、不超过 2 KiB，字段仅限 `relay`、`publicOrigin`、`instanceId`、`invite`、`expiresAt` 及可选 `pin`，`expiresAt` 为未来 Unix 秒）→ 不带凭据、通过已核验 TLS 的 `GET /healthz`（须返回 `{ok:true,relay:"standalone-v1",instanceId,publicOrigin}` 且实例与地址匹配）→ 原子持久化受保护的 `pending` 记录 → `PUT /v1/relay/claim`（请求体仅含 `{instanceId,id,secret,invite?}`，绝不带 `grant`）→ 完整校验响应（`mode:"bridge"`、`instanceId` 与 `publicOrigin` 匹配、`routeId` 语法合法、`expiresAt` 大于当前时间且最多未来 25 小时、`bridge.endpoint` 严格等于无 query 的 `wss://<同一authority>/__relay/connector`、`bridge.instance` 等于租约 `id`、`credential:"lease-secret"`）→ 启动独立反向连接器并等待附挂 → 用户显式确认 → 原子提升 `binding` 与 `activeProvider` → 结束旧官方转发并尽力释放被替换的旧绑定。仅有连接器附挂和有效租约并不会激活提供方或展示可扫二维码；必须经过用户显式确认。
+
+邀请秘密本身绝不落盘、绝不写入日志，也绝不通过任何 HTTP 路由返回。在客户端它通过 password 类型的密码框输入，在开始提交 stage 的那一刻立即清空（不等网络响应返回），并在取消、确认、解绑或关闭时清空。浏览器向本机管理接口发请求显式使用 `redirect: "error"` 与 `mode: "same-origin"`；所有发往个人中继的 HTTPS 调用也一律拒绝 3xx 重定向而不跟随。只有健康核验先通过才会在本地写入 `pending`；持久化失败会在发送任何租约秘密之前中止。若认领响应丢失或结果不明（网络状态码 0 或 HTTP 5xx），恢复流程使用同一份已落盘的 `id` 和 `secret` 重认：复用既有 `pending` 时先不带邀请查询，仅在 `404 unknown-id` 且邀请尚未过期时才回退到带邀请认领，绝不重发过期的邀请。确定的 HTTP 拒绝（如认领返回 400/403/404/409/421/429）或身份/地址不符会清除本地 `pending` 记录，且绝不会向身份不符的对端发送 `release` 或其他租约秘密。租约秘密不会出现在状态 JSON、错误详情或日志中（服务端错误串只放行短 slug 格式，其余一律映射为通用的 `http-<状态码>`；传输异常只记录静态日志句子）。
+
+租约带服务端有效期（预期 24 小时），默认每 6 小时（`refreshMs`）按 `min(refreshMs, remaining/2)` 的间隔续租，续租请求体不带邀请且强制要求 `routeId` 不变。租约到期会停止本地连接器与转发但保留磁盘上的归属记录，之后续租成功会自动恢复转发。限流（429 并尊重 `retryAfterMs`）与网络/5xx 故障按有界指数退避重试（默认基准 30 秒、上限 300 秒）；确定性拒绝（400、403、404、409、421）或连接器附挂认证被拒（401/403）会停止连接器并停止针对该目标的自动秘密重发。续租停止标记按租约槽位隔离：暂存候选 B 续租失败绝不会设置 `#haltedBinding` 或停止活跃绑定 A 的续租定时器。进程退出、插件销毁或 DSH 重启只停止本地连接器与定时器——绝不调用远端释放。若当前已有未确认的 `staged` 暂存草稿或其他实例/地址的 `pending` 记录，再发起 stage 会被 `409 draft-conflict`（`cancel-staged-first`）拒绝，既不覆盖文件，也不会产生 `staged` 与 `pending` 并存的非法状态。
+
+草稿与退出语义明确分离。`cancel` 只释放并移除 `staged` 与 `pending` 草稿，绝不触碰已提交的 `binding`——即使正在从个人自建 A 切到暂存 B 也是如此。`unbind` 先停止本地转发，再调用 `POST /v1/relay/release`（请求体仅 `{instanceId,id,secret}`，返回 200 `{ok:true}` 或 `404 unknown-id` 均视为已释放）；若释放未获确认，本地 `activeProvider` 仍切回 `official`（停止个人自建转发）但保留遗留 `binding` 并置 `releasePending: true`，返回 `released: false`，供用户再次确认解绑时重试远端释放。切换确认（`confirm`）时若被替换旧绑定的释放未获确认，新提供方仍然生效，但动作返回 `ok: true, released: false, detail: "release-unconfirmed"` 并在界面给出可见提示而不静默吞掉。存在结果未确认的写操作时，切换确认与解绑都会返回 `409 write-pending` 且不干扰正在运行的连接器；配对面板通过 `hub.unconfirmedWrites()` 判断未确认写。
+
+持久化位于独立目录 `$DSH_HOME/remote-web-ui-standalone/<profile>.json`，与 `remote-web-ui-registry/` 分开，通过同目录临时文件加重命名原子写入，文件权限 `0o600`。私有目录必须是真实的非符号链接目录（用 `lstat` 检查，遇到符号链接或 junction 时绝不跟随写入），且在 POSIX 上不得对组或其他账号开放（`mode & 0o077 === 0`）；对既有不安全目录或文件绝不静默 `chmod`——须由操作者手动修正权限，Windows 上依靠 `DSH_HOME` 的私有 ACL。文件超过 16 KiB 或不符合 schema 同样视为损坏。损坏文件或符号链接会故障关闭：`isStandaloneActive()` 保持为真以阻止自动回退官方与官方二维码，`pairFacts().ready` 保持为假（入站准入保持关闭），只有用户显式确认 `unbind` 才能在本地重置回 `official`，且不发送任何远端释放秘密（返回 `released: false`、`detail: "state-reset-unreleased"`）。
+
+宿主注册 5 个本地管理路由，均标记 `auth: 'anonymous'` 并自带门禁：`GET /remote-bridge/standalone` 与 `POST /remote-bridge/standalone/stage`、`/confirm`、`/cancel`、`/unbind`。每个路由都执行 `sameOriginLoopbackDenialOf`（socket 来源为回环、`Host` 为回环、无代理转发头、`Sec-Fetch-Site` 非 `cross-site`/`same-site`，且 `Origin` 头若存在则必须与请求 `Host` 一致）；POST 强制要求 `application/json` Content-Type（允许带 `charset=utf-8` 等参数）、8 KiB 真实字节上限与严格的按路由键白名单，方法错误返回 `405` 并带 `Allow` 头，响应统一带 `cache-control: no-store` JSON。响应只包含受限制的公开状态（`provider`、`phase`、`scheduleEnabled`、`releasePending`、`writePending`、安全错误 slug 与租约视图）——绝不包含租约 `secret` 或邀请字符串，且 `staged` 视图刻意省略 `routeId`，避免未确认的草稿被提前用于手机寻址。通过非回环地址打开的浏览器页面既不渲染地址/邀请输入框，也会被 hook 拦截提交邀请（`relay.localOnlyHint`）。
+
+连接器隔离与入站准入依赖进程内部可信标记，而非客户端自报。独立连接器以 pin 或系统信任校验过的 WSS 连接 `bridge.endpoint`，带 `Authorization: Bearer <secret>` 与 `?id=<leaseId>`（不跟随跨源重定向），并向本机 ingress gate 发送 `edgeMarkerHeaders('relay-bridge', true)`：其中包含进程随机生成的 `x-dsh-edge-token`、`x-dsh-edge-origin: relay-bridge` 与 `x-dsh-edge-standalone: standalone-v1`。这三个边缘头既在 `EDGE_REWRITTEN_HEADERS` 中（ingress gate 先剥掉外部伪造副本，核验进程 token 后才重新加盖），也在 `BRIDGE_HOP_BY_HOP` 中（连接器绝不透传客户端伪造的这三个头或 `x-whale-route`）。在独立流上，连接器还会删除上游 `authorization` 与 `cookie`、禁用商业区域边缘车道（`hasRegions` 为假），并拒绝非 `wss:` 端点而不发起拨号。每个连接器都注入按连接器判定的 `allowInbound` 闭包（`() => this.#bindingSlot === slot && this.pairFacts().ready`），在 `ws-open` 与 HTTP `req` 转发前共同检查，因此暂存连接器不能承载业务流量，旧绑定连接器在新绑定提升后也会立即失去准入资格。
+
+在宿主升级入口，带有可信独立内部标记的升级请求只有在当前绑定就绪（`pairFacts().ready`）时才放行，否则一律 HTTP 403，且带独立标记的连接绝不接受 `?token=`。此外，只要个人自建提供方处于已确认激活状态（`isStandaloneActive()`，包括冷启动尚未附挂和租约已过期的阶段，但绝不包含仅有未确认 `staged` 草稿的情况），所有升级路径（包括普通 LAN 直连）都会被强制设为 `publicIngress`：拒绝 `?token=`（403），忽略旧 `Authorization`/Bearer 身份认证，强制要求设备级帧 AEAD。官方模式与仅有未确认暂存的阶段保持原有回环/LAN 鉴权规则不变。
+
 ## 接入栈与安全模型
 
 `@linxin666/dsh-remote-bridge` 拥有完整的公网与局域网接入栈：
@@ -354,8 +386,11 @@ curl -s http://127.0.0.1:3080/remote-bridge/pair/token
 | `cfAccountId` | string | `undefined` | 用于 ingress-sync 的 Cloudflare 账户 ID。 |
 | `cfTunnelId` | string | `undefined` | 用于 ingress-sync 的 Cloudflare 命名隧道 ID。 |
 | `profile` | string | `'desktop'` | 受管 profile 名称（缺省读取 `$DSH_PROFILE` 或 `'desktop'`）。 |
+| `relaySchedule` | boolean | `true` | 在双方协商成功时启用仅独立会话的 `relay.schedule.v1` / 双向 `raw` `pkt` 调度；对非独立连接无影响。 |
 
 本文中的协议级取值——30 秒一次性 bootstrap token、仅 loopback 的 token 端点、10 MiB 单帧上限、固定的 `/ios/v1` 路径——都是协议 v1 常量而非可配置项。配对与吊销保存在 `$DSH_HOME/remote-bridge/devices.json` 设备名册中。
+
+`DSH_REMOTE_RELAY_SCHEDULE` 环境变量可不修改 profile YAML 直接覆盖 `relaySchedule`：去空白转小写后为 `on`、`1`、`true` 或 `yes` 表示开启；`off`、`0`、`false` 或任何其他未知非空值表示关闭；未设置或空白时回落到 `relaySchedule` 配置。关闭该开关只会在后续 `hello` 握手时关闭 `relay.schedule.v1` 与双向 `pkt` 调度，不会切换已配置的中继提供方。
 
 ### 自适应连接
 
@@ -403,7 +438,11 @@ curl -s http://127.0.0.1:3080/remote-bridge/pair/token
 
 开与关是同一段动效的两条腿：卡片保持挂载，把弹窗自己的进场淡入反向播完才卸载；reduced-motion 下这条生命周期换成一段短淡出，而不是干脆没有出场。几何在每种状态里都钉住——二维码的盒子、状态行、地址说明与复制标签都不改高度和宽度——所以倒计时、过期与复制确认都不会挪动它们旁边的元素。
 
-面板对原生路径而言只是显示层。它从不消耗配对码（`pair.begin` 始终是手机那一侧的动作），从不碰名册，也不新增任何 wire 面——信封、方法名、主题名与事件一律不动。本插件不提供任何浏览器配对面或 cookie 门控。
+面板从不消耗设备配对令牌（`pair.begin` 始终是手机那一侧的动作），从不写入设备名册，也不新增任何协议 wire 面——信封、方法名、主题名与事件一律不动。它新增管理的是本机自身的中继提供方绑定：通过上述仅回环管理路由在官方与个人自建之间切换、确认或取消暂存切换，以及显式解绑回官方。本插件依然不提供浏览器客户端配对面或 cookie 门控。
+
+在二维码卡上方，“中继服务”区提供显式的“官方 / 个人自建”切换按钮（`aria-pressed` 反映当前选择，绝不暗中切换）。选择个人自建后显示公开地址文本输入框与 password 遮蔽的邀请输入框（均有关联 `<label>`）、本地化的阶段与错误文案，以及仅在草稿非空且不忙碌时可点的暂存绑定按钮。草稿进入已附挂且租约有效的 `staged` 后，界面展示暂存说明与“确认切换”入口；切换确认与解除绑定都要求先勾选确认框才会启用主按钮，且提示文案明确说明已配对手机不会自动获知新地址、需重新扫码。解除当前中继后本地切回官方且释放未获确认时（`releasePending` 为真），界面展示可重试解绑的提示并在“官方”标签页提供重试入口；而切换或取消后原设置或当前绑定仍生效的释放未确认（`releasePending` 为假）则展示 `relay.previousReleaseUnconfirmed`，明确提示不要解绑当前中继，而应到旧中继服务器核对租约列表并由其管理员按需吊销旧租约。遇到 `write-pending` 时展示专门提示，引导先核对会话状态。邀请草稿在开始提交 stage 时立即清空，在关闭、取消、确认或解绑时也清空，关闭后迟到的结果绝不覆盖再次打开的面板。
+
+配对码严格按 `pairFacts` 与 pair-token 路由生成：个人自建已激活但未就绪时（连接器未附挂或租约已过期），`GET /remote-bridge/pair/token` 完全不铸造令牌，只返回 `{ok:true,token:"",expiresAt:0,relayProvider:"standalone-v1",standaloneOrigin?,standaloneReady:false}`，不带 `url`、`pairingUrl` 或 `origin` 字段。此时面板不绘制二维码 SVG，`data-dsh-qr-value` 为空字符串，禁用复制按钮并展示 `relay.qrNotReady` 引导；绝不会回退展示官方二维码或裸令牌。就绪时，令牌接口铸造一次性令牌并返回格式严格为 `wss://<host>/ios/v1#token=<一次性值>&relay=standalone-v1&route=<routeId>[&pin=<SPKI指纹>][&lan=<百分号编码的ws局域网提示>]` 的 `pairingUrl`（不含 `url` 字段），只有此时面板才绘制二维码并允许复制完全相同的字符串。可选的 `lan` fragment 字段纯粹是局域网直连拨号提示：经百分号编码的 `ws://私网IPv4:显式端口` 来源（严格校验路径为 `/`、无 query、无 fragment）。它绝不随请求行发往中继，直连 LAN 拨号也绝不附带路由头（`X-Whale-Route` 只发给精确绑定的自建中继来源，直连与官方链路均清除该头），且在个人自建激活时直连 LAN 同样强制设备级 AEAD。个人自建发码相关的服务端日志绝不包含令牌、配对 URL、`token=` 或个人中继域名。
 
 ## 会话里的整页卡
 
@@ -468,6 +507,12 @@ dsh plugin --profile web add link:$(pwd)/packages/dsh-remote-bridge
 - **帧级 AEAD 在手机与宿主之间端到端生效。** 临时 P-256 ECDH 加 HKDF-SHA256（以 bootstrap token 或设备 `tokenHash` 作盐）导出相互独立的 `c2s` 与 `s2c` AES-256-GCM 流、双向常量时间确认标签与计数器 nonce，AAD 绑定 transcript 与方向；1024 计数器重放窗口允许有限乱序各接受一次，并拒绝重放、滑出窗口的过时序号、篡改帧以及跨会话或跨方向拼接。
 - **推送只携带标识与类型，绝不携带用户内容。** 桥直连 APNs 载荷含会话 id（`s`）、事件类型（`st`）、深链（`url`）、静态 `DSH` 标题（无 `body`）、提示音、分类（审批分类或提问 FNV 分类）以及可选路由标识（`hostTag`、`approvalId`、`questionKey`）；桥 FCM `data` 与桥推送中继请求（`{event, sessionId, hostTag?, approvalId?, questionKey?, category?}`）携带同一有界路由元数据。会话标题、工作区名以及问题、审批或消息正文绝不进入桥推送载荷或桥中继请求。经服务端中继的 APNs alert 由 Whale Server 按其固定文案重建；手机打开深链后通过自己的会话通道按需拉取详情。
 - **回合结束横幅受聚焦、启动与重复回合闸约束。** APNs 请求还带有按 `(st, s)` 派生的 `apns-collapse-id`（不超过 64 字节），使同一 session 与事件类型的未投递重复推送在设备端合并，而不会把审批合并进回合结束。在插件组合根装配下，启动后 20 秒窗口（`PUSH_STARTUP_QUIET_MS`）内的 `turn-end` 与 `turn-error` 推送被抑制，`approval` 与 `question` 告警立即放行。投递时 `PushNotifier` 还会在 `sessionStatus` 阅读记录显示最新已完成回合已被可见且聚焦的主视图确认（`readTurn >= completedTurn`）时抑制 done 横幅（由 `SessionFocusTracker` 结合 `sessionStatus.follow` 与本地 `session/event` `turn/end` 跟踪；阅读服务缺席或基线未就绪绝不抑制投递）。同一逻辑 `turn`（缺 `turn` 时为同一 `eventSeq`）的重复 done 信号按身份跨时间窗去重（有界 512 条记忆），且被抑制的调用不占用限流时间窗名额；`StandingWatchers` 也执行与实时连接一致的 `sync` 与基线水位闸，重放的 `turn/end` 帧绝不重复告警。
+
+`src/host/standalone-tls.ts` 的独立 TLS 与 pin 绑定从不安装全局根证书、从不全局放宽系统信任、从不从首次未核验网络应答学习 pin，也绝不降级为 `ws://`。规范 `publicOrigin` 只接受不超过 300 字节 ASCII 的 `wss://host[:port]`，主机名为小写 DNS（至少两段，国际化域名使用 A-label）或规范 IP（IPv6 带方括号），省略 443 端口，显式端口限 1–65535；拒绝 userinfo、路径、query、fragment、通配符、回环、未指定地址、链路本地、组播、区域标识、所有 `::` 开头的特殊或映射 IPv6（含 `::1` 与 `::ffff:` 映射）、`localhost`、`.local` 以及官方 `dsh-market.com`、`relay.chatwithai.icu` 及其子域。系统信任路径使用正常 CA 链校验（`rejectUnauthorized: true`）加主机名或 IP SAN 校验（IP 字面量用 `checkIP`，DNS 用 `checkHost`，纯 IP 入口绝不接受只含 DNS SAN 的证书）。
+
+`pin`（叶子公钥 DER SPKI 的 SHA-256 无填充 base64url，43 个字符）只允许用于纯 IP 字面量入口。pin 路径在握手阶段用 `rejectUnauthorized: false` 仅完成 TLS 握手而不发送应用层数据，并在把 socket 交给 HTTP 或 WebSocket 客户端之前同步核验证书：严格有效期（`nowMs` 满足 `from <= nowMs < to`，即 `nowMs === NotAfter` 已算过期）、精确 IP SAN 匹配、P-256 密钥类型、自签信任锚（`subject === issuer` 且 `cert.verify(publicKey)`）以及常量时间 pin 摘要比对。只有全部核验通过后才会发出第一个 HTTP 请求字节或 WSS 升级字节，因此错误 pin 不会发出任何 HTTP 应用数据。租约认领与释放的 HTTPS 请求还额外限制路径白名单（仅 `/healthz`、`/v1/relay/claim`、`/v1/relay/release`）、限制响应字节上限并设置单次请求超时。
+
+注意令牌日志规则按提供方有意区分：官方回环配对保留既有的本地终端日志行（含带 `?token=` 的回环 `ws://` 地址，仅用于本机终端使用；公网来源绝不记录 URL），而个人自建发码只记录静态句子，一次性令牌只出现在回环面板响应与 fragment 二维码中。
 
 ## 已知限制
 

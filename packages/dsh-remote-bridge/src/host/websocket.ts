@@ -122,6 +122,7 @@ export interface UpgradeHandoff {
   readonly edges?: Edge[]
   readonly quic?: DesktopQUIC
   readonly auto?: AutoOptions | false
+  readonly standalone?: boolean
 }
 
 
@@ -143,6 +144,7 @@ export function serveUpgrade(handoff: UpgradeHandoff): WebSocketCarrier {
     ...(handoff.aead === undefined ? {} : { aead: handoff.aead }),
     edges: handoff.edges ?? configuredEdges(process.env.DSH_REMOTE_EDGES),
     auto: handoff.auto ?? autoOptions(process.env.DSH_REMOTE_AUTO_DIRECT),
+    standalone: handoff.standalone === true,
     ...(handoff.quic ? { quic: handoff.quic } : {}),
   })
   let connection: ReturnType<BridgeHub['attach']> | undefined
@@ -205,6 +207,7 @@ export function serveUpgrade(handoff: UpgradeHandoff): WebSocketCarrier {
 
 export class WebSocketCarrier implements BridgeTransport {
   readonly #socket: Duplex
+  readonly standalone: boolean
   #chunks: Buffer[] = []
   #queuedBytes = 0
   #fragments: Buffer[] = []
@@ -242,9 +245,11 @@ export class WebSocketCarrier implements BridgeTransport {
   constructor(socket: Duplex, options: {
     readonly aead?: WebSocketAeadOptions; readonly edges?: Edge[]; readonly quic?: DesktopQUIC
     readonly auto?: AutoOptions | false | undefined; readonly webrtc?: ReturnType<typeof webRtcOptions>
+    readonly standalone?: boolean
   } = {}) {
     this.#socket = socket
-    const edges = options.edges ?? []
+    this.standalone = options.standalone === true
+    const edges = this.standalone ? [] : (options.edges ?? [])
     this.hasRegions = edges.length > 0
     this.quicReady = () => options.quic?.ready() === true
     this.hasAuto = !!options.auto

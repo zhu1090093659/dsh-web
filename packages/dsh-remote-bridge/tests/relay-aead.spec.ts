@@ -117,6 +117,42 @@ function pumpPure(pair: PurePair, until: () => boolean, maxRounds = 20): void {
 }
 
 describe('relay AEAD session: handshake authentication and splice refusal', () => {
+  it('operator receives a multi-image prompt and the following heartbeat on the same sealed session', () => {
+    // Given six uploads in one request, large enough to exercise the unsliced relay path
+    const pair = pureSessionPair()
+    pair.initiator.start()
+    pumpPure(pair, () => pair.initiator.ready && pair.responder.ready)
+    const prompt = requestFrame(7, 'session.prompt', {
+      sessionId: 's-1', requestId: 'r-1', text: 'Review the screenshots',
+      attachments: Array.from({ length: 6 }, (_, i) => ({
+        mediaType: 'image/jpeg', data: Buffer.alloc(768 * 1024, i).toString('base64'),
+      })),
+    })
+    const ping = '{"t":"ping","ts":120}'
+    // When the phone delivers the sealed frames in order
+    pair.initiator.send(prompt)
+    pair.initiator.send(ping)
+    expect(pair.toHost[0]?.length).toBeGreaterThan(8 * 1024 * 1024)
+    pumpPure(pair, () => pair.hostPlaintext.length === 2)
+    // Then neither the delivery nor the subsequent request needs a reconnect
+    expect(pair.hostPlaintext).toEqual([prompt, ping])
+    expect(pair.responder.ready).toBe(true)
+  })
+
+  it('operator rejects malformed long or non-canonical encodings without delivering a prefix', () => {
+    // Given a valid long prefix and tails that a permissive Node decoder accepts
+    const prefix = 'abcd'.repeat(256 * 1024)
+    const tails = ['', 'A', 'AB', 'AA=', 'AA==', '+/', '/w', 'AA\n', 'AA ', 'ñ', '==']
+    // When the envelope carries padding, invalid tail bits, a wrong alphabet or a truncated quartet
+    const invalid = tails.map(suffix => decodeAeadEnvelopeText(JSON.stringify({ t: 'aead', d: suffix ? prefix + suffix : '' })))
+    // Then all are invalid; each legal remainder still decodes exactly
+    expect(invalid.map(frame => frame.kind)).toEqual(tails.map(() => 'invalid'))
+    for (const size of [1, 2, 3, 4096, 4097, 4098]) {
+      const bytes = Buffer.alloc(size, 255)
+      expect(base64UrlDecode(bytes.toString('base64url'))?.equals(bytes)).toBe(true)
+    }
+  })
+
   it('operator establishes keys, flushes queued outbox sealed and exchanges inner frames both ways', () => {
     // Given an initiator that queues an inner request before starting the handshake
     const pair = pureSessionPair()

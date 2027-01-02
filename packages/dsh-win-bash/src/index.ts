@@ -58,6 +58,7 @@ export {
   shellArgv,
   shellEnvironment,
   shellTempDir,
+  type ShellRegistryOptions,
   sweepOrphanShellTempDirs,
   type ShellTempSweep,
   type ShellTempSweepOptions,
@@ -93,7 +94,7 @@ export const inject = ['tools', 'subprocess']
 
 /** Install pwsh replacement only here so a rejected mount never changes the host shell surface. */
 export function registerWinBash(ctx: Context, config: WinBashConfig, runtime: RuntimeReady): void {
-  const shells = new ShellRegistry(ctx.subprocess)
+  const shells = new ShellRegistry(ctx.subprocess, () => Date.now(), { idleTimeoutMs: config.idleTimeoutMs })
   const tool = buildWinBashTool(ctx, config, runtime, shells)
 
   ctx.effect(() => {

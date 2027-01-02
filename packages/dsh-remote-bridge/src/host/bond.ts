@@ -109,14 +109,17 @@ export function createBond(edges: Edge[], primary: Lane, deliver: (text: string)
     let localRepairs = 4
     for (const entry of waiting.values()) {
       if (now - entry.first > waitingTimeoutMs) {
-        // A direct copy that failed to return cannot tear down a live primary session. Only
-        // the already sealed W1 packet moves; the RPC is never re-issued or re-sealed.
+        // A delayed receipt is congestion, not session death: a large ordered frame can hold
+        // this acknowledgement behind it. Move only the sealed W1 packet to primary when
+        // possible; otherwise keep retrying it instead of tearing down the live session.
         const fallback = lanes.get(primary)
-        if (entry.lane === primary || fallback === undefined || !primary.send(entry.packet)) { fail(); return }
-        const previous = lanes.get(entry.lane)
-        if (previous !== undefined) previous.avoid = now + 10_000
-        entry.lane = primary; entry.at = now; entry.first = now; entry.repaired = true
-        continue
+        if (entry.lane !== primary && fallback !== undefined && primary.send(entry.packet)) {
+          const previous = lanes.get(entry.lane)
+          if (previous !== undefined) previous.avoid = now + 10_000
+          entry.lane = primary; entry.at = now; entry.first = now; entry.repaired = true
+          continue
+        }
+        entry.first = now
       }
       const s = lanes.get(entry.lane)
       if (s && now - entry.at < s.timing.repairAfter) continue

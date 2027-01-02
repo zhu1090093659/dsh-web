@@ -7,6 +7,7 @@ import type { DeviceRoster, PushEnvironment, PushLiveActivityToken, PushRegistra
 import { ROSTER_DELTA_MAX_ROWS, RemoteBridgeDeltas, type DeltaRow } from './delta.ts'
 import { followEventSeq, isSyncFollowFrame, shouldAnnounceTurnEnd } from './reconcile.ts'
 import { deltaOfFollowFrame, MessageIndex, oldestEntrySeq, pageTurns, readFollowBaseline, SpawnCallIndex, ToolCallIndex, trimUnrenderedEntries, turnsAbove, turnsOfRecords, type FollowBaseline, type SnapshotTurn } from './dsh-frames.ts'
+import { FRAME_PACKET_MAX_QUEUED_CHARS, FRAME_PACKET_MAX_QUEUED_ITEMS, FramePacketAssembler, FramePacketScheduler, encodeFramePackets, isFramePacketText, isOrderedWriteMethod, responsePacketLane, type PacketLane } from './frame-packet.ts'
 import { EventSequence, FRAME_TOO_LARGE, MAX_FRAME_BYTES, decodeClientFrame, encodeFrame, errorFrame, responseFrame, type ReqFrame, type ServerFrame } from './envelope.ts'
 import type { RemoteBridgeMethodResult, RemoteBridgeRegistry } from './extension.ts'
 import { OpsService, PROMPT_FILE_MAX_RECEIPT_CHARS, PROMPT_FILE_MAX_RECEIPTS, type OpsOptions } from './ops.ts'
@@ -29,6 +30,8 @@ import {
   CAP_COMMANDS,
   CAP_DELTA,
   CAP_FRAME_DEFLATE,
+  CAP_FRAME_PACKET,
+  CAP_RELAY_SCHEDULE,
   CAP_JOBS,
   CAP_PUSH,
   CAP_PUSH_FCM,
@@ -172,6 +175,7 @@ export interface BridgeTransport {
   send(text: string): void
   close(code: number, reason: string): void
   frameDeflate?(declared: boolean): void
+  readonly standalone?: boolean
   hasRegions?: boolean
   quicReady?: () => boolean
   hasAuto?: boolean
@@ -207,6 +211,8 @@ export interface BridgeConnectionOptions {
   readonly onDeclare?: (connection: BridgeConnection) => void
   readonly heartbeatMs?: number
   readonly extensions?: RemoteBridgeRegistry
+  readonly standaloneProviderActive?: () => boolean
+  readonly relayScheduleEnabled?: () => boolean
   readonly squads?: SquadTransport
   readonly push?: PushNotifier
   readonly liveActivity?: LiveActivityNotifier
@@ -330,11 +336,26 @@ function optionalText(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined
 }
 
-function projectedTitleOf(item: Readonly<Record<string, unknown>>): string | undefined {
+function projectionValues(item: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> | undefined {
   const projections = isRecord(item.projections) ? item.projections : undefined
-  if (projections === undefined) return undefined
-  const values = isRecord(projections.values) ? projections.values : undefined
-  return values === undefined ? undefined : optionalText(values.title)
+  return isRecord(projections?.values) ? projections.values : undefined
+}
+
+function childLabelsOf(items: readonly unknown[]): Map<string, Map<string, string>> {
+  const byParent = new Map<string, Map<string, string>>()
+  for (const item of items) {
+    if (!isRecord(item) || typeof item.sessionId !== 'string') continue
+    const catalog = projectionValues(item)?.subagentCatalog
+    if (!Array.isArray(catalog) || catalog.length === 0) continue
+    const labels = new Map<string, string>()
+    for (const child of catalog) {
+      if (!isRecord(child) || typeof child.id !== 'string') continue
+      const label = optionalText(child.label)?.trim() || optionalText(child.name)?.trim()
+      if (label) labels.set(child.id, label)
+    }
+    byParent.set(item.sessionId, labels)
+  }
+  return byParent
 }
 
 function pageNumber(value: unknown): number | undefined {
@@ -693,6 +714,15 @@ export class BridgeConnection {
   readonly #attachmentWhitelists = new Map<string, AttachmentWhitelist>()
   readonly #attachmentLookups = new Map<string, Promise<AttachmentLookup>>()
   #capabilities: ReadonlySet<string> = new Set()
+  readonly #inboundAssembler = new FramePacketAssembler()
+  #framePackets = false
+  #helloPacketsReady = false
+  #schedulePackets = false
+  readonly #packetQueue: Array<{ text: string; orderedWrite: boolean }> = []
+  #packetQueueChars = 0
+  #packetQueueWriteItems = 0
+  #packetPumpScheduled = false
+  #packetScheduler: FramePacketScheduler | undefined
 
   readonly #lineage = new Map<string, string>()
 
@@ -737,6 +767,7 @@ export class BridgeConnection {
   #lastSendAt = 0
   #disposed = false
   #activeRequests = 0
+  #activeWrites = 0
   #closeAfterResponse: { readonly close: { readonly code: number; readonly reason: string }; readonly onClose: (() => void) | undefined } | undefined
   #closeAfterResponseTimer: NodeJS.Timeout | undefined
 
@@ -788,6 +819,10 @@ export class BridgeConnection {
     return this.#disposed
   }
 
+  get unconfirmedWrites(): number {
+    return this.#activeWrites + (this.#packetScheduler?.queuedOrderedWrites ?? 0) + this.#packetQueueWriteItems
+  }
+
 
 
 
@@ -810,7 +845,7 @@ export class BridgeConnection {
     const period = this.#options.heartbeatMs ?? IDLE_PING_MS
     this.#heartbeat = setInterval(() => {
       if (this.#options.now() - this.#lastSendAt < period) return
-      this.#send({ t: 'ping', ts: this.#options.now() })
+      this.#send({ t: 'ping', ts: this.#options.now() }, 'control')
 
 
       this.#armLivenessDeadline()
@@ -831,20 +866,35 @@ export class BridgeConnection {
 
   async handleText(text: string): Promise<void> {
     if (this.#disposed) return
-
-
+    let inbound = text
+    if (isFramePacketText(inbound)) {
+      if (!this.#schedulePackets) {
+        this.#options.log('dropped a packet frame before relay scheduling was negotiated')
+        return
+      }
+      const assembled = this.#inboundAssembler.accept(inbound, { rawOnly: true })
+      if (assembled.kind === 'pending') return
+      if (assembled.kind === 'invalid') {
+        this.#options.log('dropped an invalid packet frame (' + this.#inboundAssembler.lastError + ')')
+        return
+      }
+      inbound = assembled.text
+    }
     this.#clearLivenessDeadline()
-    const outcome = decodeClientFrame(text)
+    const outcome = decodeClientFrame(inbound)
     if (!outcome.ok) {
       this.#send(errorFrame(outcome.id, outcome.code, outcome.msg))
       return
     }
     const frame = outcome.frame
     if (frame.t === 'ping') {
-      this.#send({ t: 'pong', ts: frame.ts })
+      this.#send({ t: 'pong', ts: frame.ts }, 'control')
       return
     }
     if (frame.t === 'pong') return
+    const replyLane = responsePacketLane(frame.m)
+    const writeRequest = isOrderedWriteMethod(frame.m)
+    if (writeRequest) this.#activeWrites += 1
     const holdSession = frame.m === METHOD_SESSION_SNAPSHOT && typeof frame.p.sessionId === 'string' && frame.p.sessionId !== ''
       ? frame.p.sessionId
       : undefined
@@ -859,13 +909,15 @@ export class BridgeConnection {
       const answer = await this.#dispatch(frame)
       if (answer.ok) {
         if (holdSession !== undefined && isRecord(answer.r) && typeof answer.r.lastSeq === 'number') answeredLastSeq = answer.r.lastSeq
-        this.#send(responseFrame(frame.id, answer.r))
-      } else this.#send(errorFrame(frame.id, answer.code, answer.msg))
+        this.#send(responseFrame(frame.id, answer.r), replyLane, writeRequest)
+        if (frame.m === METHOD_HELLO && answer.ok && this.#framePackets) this.#helloPacketsReady = true
+      } else this.#send(errorFrame(frame.id, answer.code, answer.msg), replyLane, writeRequest)
     } catch (error) {
       this.#options.log(`${frame.m} failed unexpectedly: ${failureText(error)}`)
-      this.#send(errorFrame(frame.id, CODE_INTERNAL, failureText(error)))
+      this.#send(errorFrame(frame.id, CODE_INTERNAL, failureText(error)), replyLane, writeRequest)
     } finally {
       this.#activeRequests -= 1
+      if (writeRequest) this.#activeWrites -= 1
       if (holdSession !== undefined) this.#releaseDeltaHold(holdSession, answeredLastSeq)
       if (this.#activeRequests === 0) this.#armCloseAfterResponse()
     }
@@ -909,6 +961,10 @@ export class BridgeConnection {
   dispose(close?: { readonly code: number; readonly reason: string }): void {
     if (this.#disposed) return
     this.#disposed = true
+    this.#clearPacketQueue()
+    this.#packetScheduler?.dispose()
+    this.#packetScheduler = undefined
+    this.#inboundAssembler.reset()
     if (this.#closeAfterResponseTimer !== undefined) {
       clearTimeout(this.#closeAfterResponseTimer)
       this.#closeAfterResponseTimer = undefined
@@ -1095,7 +1151,7 @@ export class BridgeConnection {
     }
 
 
-    if (frame.m === METHOD_RELAY_GRANT && this.#options.relay === undefined) {
+    if (frame.m === METHOD_RELAY_GRANT && this.#relayFace() === undefined) {
       return refusal(CODE_UNKNOWN_METHOD, `unknown method ${frame.m}`)
     }
 
@@ -1274,12 +1330,21 @@ export class BridgeConnection {
     return this.#options.routeCatalog?.()
   }
 
+  #relayFace(): RelayTierFace | undefined {
+    if (this.#transport.standalone === true || this.#options.standaloneProviderActive?.() === true) return undefined
+    return this.#options.relay
+  }
+
+  #isStandaloneSession(): boolean {
+    return this.#transport.standalone === true || this.#options.standaloneProviderActive?.() === true
+  }
+
   #servedCapabilities(): string[] {
     const capabilities = [...SERVED_CAPABILITIES]
 
 
 
-    if (this.#options.relay !== undefined) capabilities.push(CAP_RELAY_TIER)
+    if (this.#relayFace() !== undefined) capabilities.push(CAP_RELAY_TIER)
     for (const capability of this.#options.extensions?.capabilities() ?? []) {
       if (!capabilities.includes(capability)) capabilities.push(capability)
     }
@@ -1289,7 +1354,13 @@ export class BridgeConnection {
   #hello(payload: Readonly<Record<string, unknown>>): DispatchOutcome {
     const proto = payload.proto
     if (proto !== PROTO) return refusal(CODE_PROTO_UNSUPPORTED, `this bridge speaks protocol ${PROTO}`)
+    this.#inboundAssembler.reset()
+    this.#clearPacketQueue()
+    this.#packetScheduler?.reset()
     this.#capabilities = capabilitiesOf(payload.cap)
+    this.#framePackets = this.#capabilities.has(CAP_FRAME_PACKET)
+    this.#helloPacketsReady = false
+    this.#schedulePackets = this.#framePackets && this.declares(CAP_RELAY_SCHEDULE) && this.#isStandaloneSession() && this.#options.relayScheduleEnabled?.() !== false
 
 
     this.#transport.frameDeflate?.(this.#capabilities.has(CAP_FRAME_DEFLATE))
@@ -1298,9 +1369,11 @@ export class BridgeConnection {
     this.#options.onDeclare?.(this)
 
 
-    const relayOrigin = this.#options.relay?.origin()
+    const relayOrigin = this.#relayFace()?.origin()
     const transport = this.#routes()
     const capabilities = this.#servedCapabilities()
+    if (this.#framePackets && !capabilities.includes(CAP_FRAME_PACKET)) capabilities.push(CAP_FRAME_PACKET)
+    if (this.#schedulePackets && !capabilities.includes(CAP_RELAY_SCHEDULE)) capabilities.push(CAP_RELAY_SCHEDULE)
     if (transport !== undefined) capabilities.push(CAP_TRANSPORT_P2P, METHOD_TRANSPORT_ROUTES)
     if (transport !== undefined && this.declares(METHOD_TRANSPORT_BOND) && this.#transport.openBond) {
       const direct = this.declares(CAP_DIRECT_QUIC) && this.#transport.quicReady?.() === true
@@ -1437,6 +1510,7 @@ export class BridgeConnection {
 
 
     const archived = this.#options.sessionMeta.archiveSet()
+    const childLabels = childLabelsOf(items)
     const sessions: SessionRow[] = []
     for (const item of items) {
       if (!isRecord(item) || typeof item.sessionId !== 'string') continue
@@ -1449,6 +1523,11 @@ export class BridgeConnection {
       if (archived?.has(item.sessionId) === true) continue
       const cwd = optionalText(item.cwd)
       const parentSessionId = optionalText(item.parentSessionId)
+      const values = projectionValues(item)
+      const title = optionalText(values?.title)?.trim() || this.#options.sessionMeta.cachedTitle(item.sessionId)?.trim()
+      const childLabel = item.origin === 'subagent' && parentSessionId !== undefined
+        ? (isRecord(values?.subagent) && optionalText(values.subagent.label)?.trim()) || childLabels.get(parentSessionId)?.get(item.sessionId)
+        : undefined
       sessions.push({
         id: item.sessionId,
 
@@ -1457,7 +1536,7 @@ export class BridgeConnection {
 
 
 
-        title: projectedTitleOf(item) ?? this.#options.sessionMeta.cachedTitle(item.sessionId) ?? '',
+        title: title || childLabel || '',
         updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : 0,
         agentRunning: item.running === true,
         ...(cwd === undefined ? {} : { cwd }),
@@ -3095,7 +3174,7 @@ export class BridgeConnection {
   }
 
   async #relayGrant(payload: Readonly<Record<string, unknown>>): Promise<DispatchOutcome> {
-    const relay = this.#options.relay
+    const relay = this.#relayFace()
 
 
     if (relay === undefined) return refusal(CODE_UNKNOWN_METHOD, `unknown method ${METHOD_RELAY_GRANT}`)
@@ -3632,12 +3711,12 @@ export class BridgeConnection {
       this.#options.log(`dropped a ${topic} event past ${MAX_FRAME_BYTES} bytes`)
       return false
     }
-    return this.#write(text)
+    return this.#write(text, 'events')
   }
 
-  #send(frame: ServerFrame): void {
+  #send(frame: ServerFrame, lane: PacketLane = 'events', orderedWrite = false): void {
     if (this.#disposed) return
-    this.#write(encodeFrame(frame))
+    this.#write(encodeFrame(frame), lane, orderedWrite)
   }
 
 
@@ -3650,14 +3729,70 @@ export class BridgeConnection {
 
 
 
-  #write(text: string): boolean {
+  #write(text: string, lane: PacketLane, orderedWrite = false): boolean {
+    if (this.#disposed) return false
+    if (this.#framePackets && this.#helloPacketsReady && this.#schedulePackets) {
+      this.#packetScheduler ??= new FramePacketScheduler({
+        send: part => this.#writeNow(part),
+        onDrop: reason => { if (!this.#disposed) this.#options.log('packet schedule dropped a frame: ' + reason) },
+      })
+      return this.#packetScheduler.push(text, lane, orderedWrite)
+    }
+    // Without negotiated frame.packet.v1, or before hello answer, keep exact synchronous original write path.
+    if (!this.#framePackets || !this.#helloPacketsReady) return this.#writeNow(text)
+    let parts: string[]
+    try { parts = encodeFramePackets(text) }
+    catch (error) {
+      this.#options.log(`could not packetize a frame: ${failureText(error)}`)
+      return false
+    }
+    let addedChars = 0
+    for (const part of parts) addedChars += part.length
+    if (this.#packetQueue.length + parts.length > FRAME_PACKET_MAX_QUEUED_ITEMS
+      || this.#packetQueueChars + addedChars > FRAME_PACKET_MAX_QUEUED_CHARS) {
+      this.#options.log('packet frame queue budget exceeded')
+      return false
+    }
+    if (!this.#packetPumpScheduled && this.#packetQueue.length === 0 && parts.length === 1) {
+      return this.#writeNow(parts[0]!)
+    }
+    for (let index = 0; index < parts.length; index += 1) this.#packetQueue.push({ text: parts[index]!, orderedWrite: orderedWrite && index === parts.length - 1 })
+    this.#packetQueueChars += addedChars
+    if (orderedWrite) this.#packetQueueWriteItems += 1
+    this.#pumpPackets()
+    return true
+  }
+
+  #clearPacketQueue(): void {
+    this.#packetQueue.length = 0
+    this.#packetQueueChars = 0
+    this.#packetQueueWriteItems = 0
+  }
+
+  #writeNow(text: string): boolean {
     try {
       this.#transport.send(text)
-    } catch (error) {
-      this.#options.log(`could not write a frame: ${failureText(error)}`)
+    } catch {
+      this.#options.log('could not write a frame')
       return false
     }
     this.#lastSendAt = this.#options.now()
     return true
+  }
+
+  #pumpPackets(): void {
+    if (this.#packetPumpScheduled || this.#packetQueue.length === 0) return
+    this.#packetPumpScheduled = true
+    setImmediate(() => {
+      this.#packetPumpScheduled = false
+      if (this.#disposed) { this.#clearPacketQueue(); return }
+      const item = this.#packetQueue.shift()
+      if (item !== undefined) {
+        this.#packetQueueChars -= item.text.length
+        if (item.orderedWrite) this.#packetQueueWriteItems -= 1
+        this.#writeNow(item.text)
+      }
+      if (this.#packetQueue.length > 0) this.#pumpPackets()
+    })
   }
 }

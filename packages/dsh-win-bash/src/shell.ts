@@ -180,6 +180,10 @@ export class ShellUnavailableError extends Error {
   }
 }
 
+export interface ShellRegistryOptions {
+  readonly idleTimeoutMs?: number
+}
+
 interface LiveShell {
   readonly handle: SubprocessHandle
   /** Recorded because only teardown knows when the directory became garbage. */
@@ -189,6 +193,11 @@ interface LiveShell {
   exitCode: number | null
   /** Collected readers are non-consuming, so each stream resumes at its own whole-stream offset. */
   cursor: ShellCursor
+}
+
+interface IdleShell {
+  readonly shell: LiveShell
+  readonly timer: NodeJS.Timeout
 }
 
 interface ShellCursor {
@@ -288,13 +297,19 @@ export function tailBytes(text: string, budget: number): { text: string, truncat
 /** Agent objects key shells so their own disposal hooks release the process. */
 export class ShellRegistry {
   private readonly shells = new Map<object, LiveShell>()
+  private readonly idleShells = new Map<object, IdleShell>()
+  private readonly restartNotices = new WeakMap<object, string>()
   private readonly queues = new WeakMap<object, Promise<void>>()
   private readonly running = new WeakMap<object, number>()
+  private readonly idleTimeoutMs: number
 
   constructor(
     private readonly subprocess: SubprocessRuntime,
     private readonly now: () => number = () => Date.now(),
-  ) {}
+    options: ShellRegistryOptions = {},
+  ) {
+    this.idleTimeoutMs = options.idleTimeoutMs ?? 0
+  }
 
   get size(): number {
     return this.shells.size
@@ -317,16 +332,24 @@ export class ShellRegistry {
     command: string,
     budget: RunBudget,
   ): Promise<ShellResult> {
+    this.clearIdle(owner)
     this.running.set(owner, (this.running.get(owner) ?? 0) + 1)
     const previous = this.queues.get(owner) ?? Promise.resolve()
     const current = previous.then(() => this.runSerialized(owner, runtime, cwd, command, budget))
-    const settled = current.then(() => undefined, () => undefined)
+    const noticed = current.then(
+      result => this.announceRestart(owner, result),
+      (error: unknown) => { throw this.announceRestartError(owner, error) },
+    )
+    const settled = noticed.then(() => undefined, () => undefined)
     this.queues.set(owner, settled)
     try {
-      return await current
+      return await noticed
     } finally {
       const remaining = (this.running.get(owner) ?? 1) - 1
-      if (remaining <= 0) this.running.delete(owner)
+      if (remaining <= 0) {
+        this.running.delete(owner)
+        this.armIdle(owner)
+      }
       else this.running.set(owner, remaining)
     }
   }
@@ -508,8 +531,62 @@ export class ShellRegistry {
     }
   }
 
+  private armIdle(owner: object): void {
+    if (this.idleTimeoutMs <= 0 || (this.running.get(owner) ?? 0) > 0) return
+    const shell = this.shells.get(owner)
+    if (shell === undefined || shell.exited) return
+    this.clearIdle(owner)
+    const pending: IdleShell = {
+      shell,
+      timer: setTimeout(() => { this.expireIdle(owner, pending) }, this.idleTimeoutMs),
+    }
+    pending.timer.unref?.()
+    this.idleShells.set(owner, pending)
+  }
+
+  private expireIdle(owner: object, pending: IdleShell): void {
+    // A cleared timer may already be queued; record identity rejects that stale callback after a renewed interval.
+    if (this.idleShells.get(owner) !== pending) return
+    this.idleShells.delete(owner)
+    if (this.shells.get(owner) !== pending.shell || pending.shell.exited || (this.running.get(owner) ?? 0) > 0) return
+    this.restartNotices.set(owner,
+      '[the previous persistent bash shell was stopped after ' + this.idleTimeoutMs.toString() + ' ms of inactivity;'
+      + ' a replacement shell starts with fresh state, so the previous current directory, exported variables, functions and shell history are gone]')
+    void this.dispose(owner, 'the persistent shell exceeded its idle timeout')
+  }
+
+  private clearIdle(owner: object): void {
+    const pending = this.idleShells.get(owner)
+    if (pending === undefined) return
+    this.idleShells.delete(owner)
+    clearTimeout(pending.timer)
+  }
+
+  private takeRestartNotice(owner: object): string | undefined {
+    const notice = this.restartNotices.get(owner)
+    if (notice !== undefined) this.restartNotices.delete(owner)
+    return notice
+  }
+
+  private announceRestart(owner: object, result: ShellResult): ShellResult {
+    const notice = this.takeRestartNotice(owner)
+    if (notice === undefined) return result
+    return { ...result, stderr: notice + (result.stderr === '' ? '' : '\n' + result.stderr) }
+  }
+
+  private announceRestartError(owner: object, error: unknown): unknown {
+    const notice = this.takeRestartNotice(owner)
+    if (notice === undefined) return error
+    if (error instanceof Error) {
+      error.message += '\n' + notice
+      return error
+    }
+    return new Error(String(error) + '\n' + notice)
+  }
+
   /** Terminate the managed range so descendants cannot survive the shell. */
   async dispose(owner: object, reason: string): Promise<void> {
+    this.clearIdle(owner)
     const shell = this.shells.get(owner)
     if (shell === undefined) return
     this.shells.delete(owner)
@@ -517,6 +594,8 @@ export class ShellRegistry {
   }
 
   async disposeAll(reason: string): Promise<void> {
+    for (const pending of this.idleShells.values()) clearTimeout(pending.timer)
+    this.idleShells.clear()
     const shells = [...this.shells.values()]
     this.shells.clear()
     await Promise.allSettled(shells.map(shell => terminate(shell, reason)))

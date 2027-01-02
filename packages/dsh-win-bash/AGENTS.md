@@ -60,8 +60,11 @@ packages/AGENTS.md 的全局/包级规则。
   契约保持原样；完整性核验只在挂载期选树，不参与会话模式判定。
 - **帧协议改动必须带协议单测**：`src/protocol.ts` 的 heredoc 框架决定了「命令语法错误不会
   卡死 shell」这一核心保证；`tests/protocol.spec.ts` 的 fixture 必须按 bash 实际写出的字节构造。
-- **恢复策略对外可见**：shell 退出、超时、中止都会销毁该 shell，且必须在下一次调用的结果或错误里
+- **恢复策略对外可见**：shell 退出、超时、中止、空闲回收都会销毁该 shell，且必须在下一次调用的结果或错误里
   说明状态已丢失；不得静默换壳。
+- **空闲回收只针对空闲 shell**：每次调用开始（包括排队时）取消旧计时器，同一 owner 的最后一条命令
+  结束后才重新计时；回调必须核对登记记录身份，防止已清除但已排队的旧回调提前杀掉续用的 shell。
+  `idleTimeoutMs` 默认 600000，0 表示关闭；到期回收托管进程范围，下一次结果或错误携带一次性状态丢失提示。
 - **截断事实属于模型可见契约**：`src/shell.ts` 算出的 `stdoutTruncated`/`stderrTruncated`/
   `stdoutLostHead`/`stderrLostHead`/`frameOverflow`/spill 路径必须在 `src/tool.ts` 的
   `output.schema` 里声明，并由 `renderResult` 写进模型读到的文本。可见文本是流的**尾部**，
